@@ -27,6 +27,15 @@ describe('index.html splash markup', () => {
     expect(html).toContain('NotebookAssistant');
   });
 
+  it('completes all drawing strokes within 1.3s and isolates A crossbar before stroke 3', () => {
+    const strokeMatches = [...html.matchAll(/--d:\s*([\d.]+)s;\s*--t:\s*([\d.]+)s/g)];
+    expect(strokeMatches.length).toBe(6);
+    for (const [, d, t] of strokeMatches) {
+      expect(Number(d) + Number(t)).toBeLessThanOrEqual(1.3);
+    }
+    expect(html).toContain('id="nsMaskACrossbarCutout"');
+  });
+
   it('uses no hardcoded absolute filesystem paths', () => {
     expect(html).not.toMatch(/[A-Za-z]:\\/);
   });
@@ -50,11 +59,11 @@ describe('splash controller', () => {
     new Function(extractController())();
     window.__NA_SPLASH__!.ready();
 
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(1400);
     expect(document.getElementById('na-splash')?.classList.contains('ns-exit')).toBe(false);
     expect(document.documentElement.getAttribute('data-splash')).toBe('active');
 
-    vi.advanceTimersByTime(1100);
+    vi.advanceTimersByTime(600);
     expect(document.getElementById('na-splash')?.classList.contains('ns-exit')).toBe(true);
     expect(document.documentElement.getAttribute('data-splash')).toBe('done');
 

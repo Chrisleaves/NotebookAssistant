@@ -97,7 +97,7 @@
         background: radial-gradient(closest-side, var(--ns-halo), transparent 72%);
         opacity: 0;
         pointer-events: none;
-        animation: nsHaloIn 1.3s ease 1.9s forwards, nsBreath 3.4s ease-in-out 3.2s infinite;
+        animation: nsHaloIn 0.4s ease 0.88s forwards, nsBreath 2.8s ease-in-out 1.28s infinite;
       }
 
       #na-splash-svg {
@@ -107,22 +107,31 @@
         overflow: visible;
       }
 
-      /* ===== 手写笔迹：遮罩笔画沿路径逐段显现 ===== */
+      /* ===== 手写笔迹：遮罩笔画沿路径逐段显现（起始 opacity:0 避免圆头笔帽提前露点） ===== */
       .ns-pen {
-        stroke-dasharray: 1 2;
-        stroke-dashoffset: 1.02;
-        animation: nsDraw var(--t) cubic-bezier(0.55, 0.12, 0.32, 1) var(--d) forwards;
+        stroke-dasharray: 1.04 2;
+        stroke-dashoffset: 1.06;
+        opacity: 0;
+        animation: nsDraw var(--t) cubic-bezier(0.5, 0.1, 0.3, 1) var(--d) forwards;
       }
       @keyframes nsDraw {
-        to {
+        0% {
+          stroke-dashoffset: 1.06;
+          opacity: 0;
+        }
+        1% {
+          opacity: 1;
+        }
+        100% {
           stroke-dashoffset: 0;
+          opacity: 1;
         }
       }
 
       /* A 字形外描边在底座出现前与背景同色，出现后与底座同色 */
       .ns-a-edge {
         stroke: var(--ns-bg);
-        animation: nsEdge 0.6s ease 2.35s forwards;
+        animation: nsEdge 0.28s ease 0.96s forwards;
       }
       @keyframes nsEdge {
         to {
@@ -132,30 +141,40 @@
 
       /* 底部弧线（LOGO 笔锋） */
       .ns-swoosh {
-        stroke-dasharray: 1 2;
-        stroke-dashoffset: 1.02;
-        animation: nsDraw 0.55s cubic-bezier(0.4, 0.1, 0.3, 1) 2.05s forwards;
+        stroke-dasharray: 1.04 2;
+        stroke-dashoffset: 1.06;
+        opacity: 0;
+        animation: nsDraw 0.26s cubic-bezier(0.4, 0.1, 0.3, 1) 0.88s forwards;
       }
 
-      /* 圆角底座：描边先画，随后底色浅入 */
+      /* 圆角底座：描边先画，随后底色浅入（全部在 1.3s 内画好） */
       .ns-plate-fill {
         opacity: 0;
-        animation: nsFade 0.7s ease 2.3s forwards;
+        animation: nsFade 0.28s ease 0.96s forwards;
       }
       .ns-plate-edge {
         /* 圆角矩形的 pathLength 归一化存在细微误差：虚线略长于 1 以保证首尾无缝闭合 */
         stroke-dasharray: 1.06 2;
         stroke-dashoffset: 1.08;
-        animation: nsDrawEdge 1s cubic-bezier(0.4, 0.1, 0.2, 1) 2.15s forwards;
+        opacity: 0;
+        animation: nsDrawEdge 0.44s cubic-bezier(0.4, 0.1, 0.2, 1) 0.82s forwards;
       }
       @keyframes nsDrawEdge {
-        to {
+        0% {
+          stroke-dashoffset: 1.08;
+          opacity: 0;
+        }
+        1% {
+          opacity: 1;
+        }
+        100% {
           stroke-dashoffset: 0;
+          opacity: 1;
         }
       }
       .ns-plate-ring {
         opacity: 0;
-        animation: nsFade 0.7s ease 2.6s forwards;
+        animation: nsFade 0.26s ease 1.02s forwards;
       }
       @keyframes nsFade {
         to {
@@ -163,11 +182,11 @@
         }
       }
 
-      /* ===== 持续闪光：斜向高光循环扫过字形 ===== */
+      /* ===== 持续闪光：1.28s 画完后立刻进入不间断循环扫光 ===== */
       .ns-shine {
         opacity: 0;
         transform-origin: 0 0;
-        animation: nsShine 2.4s cubic-bezier(0.45, 0.05, 0.35, 1) 2.7s infinite;
+        animation: nsShine 2s cubic-bezier(0.45, 0.05, 0.35, 1) 1.28s infinite;
       }
       @keyframes nsShine {
         0% {
@@ -225,8 +244,8 @@
         -webkit-text-fill-color: transparent;
         opacity: 0;
         transform: translateY(8px);
-        animation: nsWordIn 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) 2.55s forwards,
-          nsWordShine 2.4s cubic-bezier(0.45, 0.05, 0.35, 1) 3.1s infinite;
+        animation: nsWordIn 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) 0.92s forwards,
+          nsWordShine 2s cubic-bezier(0.45, 0.05, 0.35, 1) 1.42s infinite;
         user-select: none;
       }
       @keyframes nsWordIn {
@@ -312,16 +331,16 @@
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <path class="ns-pen" pathLength="1" stroke-width="0.085" style="--d: 0.3s; --t: 0.36s"
+                <path class="ns-pen" pathLength="1" stroke-width="0.085" style="--d: 0.05s; --t: 0.19s"
                   d="M .062 0 C .08 .1 .092 .22 .102 .34 S .108 .44 .106 .5" />
-                <path class="ns-pen" pathLength="1" stroke-width="0.085" style="--d: 0.64s; --t: 0.5s"
+                <path class="ns-pen" pathLength="1" stroke-width="0.085" style="--d: 0.22s; --t: 0.25s"
                   d="M .008 .532 C .05 .543 .1 .56 .135 .545 C .16 .532 .152 .5 .158 .474 C .24 .34 .35 .18 .415 .02" />
-                <path class="ns-pen" pathLength="1" stroke-width="0.065" style="--d: 1.1s; --t: 0.34s"
+                <path class="ns-pen" pathLength="1" stroke-width="0.065" style="--d: 0.44s; --t: 0.18s"
                   d="M .437 0 C .438 .15 .438 .3 .445 .4 C .452 .46 .456 .52 .472 .545 C .485 .56 .5 .562 .512 .553" />
               </g>
             </mask>
 
-            <!-- 笔迹遮罩 A：左升笔 → 右粗下笔带尾 → 横杠 -->
+            <!-- 笔迹遮罩 A：左升笔 → 右粗下笔带尾 → 黑色横杠隔离层（彻底杜绝横杠两端提前露点） → 横杠一笔划出 -->
             <mask id="nsMaskA" maskUnits="userSpaceOnUse" x="-8" y="-8" width="80" height="80">
               <g
                 transform="matrix(45.7668 0 0 -45.7668 29.6627 43.1334)"
@@ -330,12 +349,15 @@
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <path class="ns-pen" pathLength="1" stroke-width="0.085" style="--d: 1.36s; --t: 0.36s"
-                  d="M -.005 0 C .06 .08 .12 .25 .19 .405 C .22 .47 .245 .52 .268 .552" />
-                <path class="ns-pen" pathLength="1" stroke-width="0.1" style="--d: 1.7s; --t: 0.4s"
-                  d="M .278 .556 C .3 .46 .32 .36 .345 .24 C .365 .15 .385 .07 .405 .028 C .418 .002 .44 .005 .47 .014 C .492 .02 .507 .024 .52 .024" />
-                <path class="ns-pen" pathLength="1" stroke-width="0.055" style="--d: 2.06s; --t: 0.22s"
-                  d="M .09 .236 C .15 .232 .24 .233 .31 .236" />
+                <path class="ns-pen" pathLength="1" stroke-width="0.072" style="--d: 0.58s; --t: 0.19s"
+                  d="M .015 -.005 C .065 .10 .112 .225 .162 .345 C .205 .445 .238 .515 .265 .556" />
+                <path class="ns-pen" pathLength="1" stroke-width="0.088" style="--d: 0.75s; --t: 0.21s"
+                  d="M .280 .556 C .305 .45 .328 .345 .348 .236 C .368 .145 .390 .068 .412 .025 C .426 .002 .458 .010 .520 .024" />
+                <!-- 隔离层：严格遮蔽左右两竖向横杠内侧溢出的圆笔宽度，保证横杠落笔前完全不可见 -->
+                <polygon id="nsMaskACrossbarCutout" fill="#000" stroke="none"
+                  points="0.131,0.195 0.308,0.200 0.300,0.272 0.143,0.270" />
+                <path class="ns-pen" pathLength="1" stroke-width="0.068" style="--d: 0.94s; --t: 0.15s"
+                  d="M .082 .235 C .155 .233 .235 .234 .318 .236" />
               </g>
             </mask>
 
@@ -385,7 +407,7 @@
         var splash = document.getElementById('na-splash');
         if (!splash) return;
 
-        var MIN_MS = 3000; // 至少看完手写 + 一次闪光
+        var MIN_MS = 1900; // 1.3s 内画完 + 至少一次闪光扫过
         var HARD_MS = 15000; // 兜底：无论如何不会卡死在开屏
         var SLOW_MS = 6000; // 加载偏慢时显示轻提示
         var t0 = Date.now();

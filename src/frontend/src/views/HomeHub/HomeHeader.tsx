@@ -1,0 +1,92 @@
+import { Moon, Plus, Search, Settings, Sun, Wifi, WifiOff } from 'lucide-react';
+import { useAppStore } from '@/stores/useAppStore';
+import { BrandLogo } from '@/components/BrandLogo';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+
+interface HomeHeaderProps {
+  onCreateClick: () => void;
+}
+
+export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
+  const { theme, setTheme, openSettings, setSearchOpen, backendStatus, useMock } = useAppStore();
+
+  const toggleQuickTheme = () => {
+    setTheme(theme === 'dark' ? 'light' : 'dark');
+  };
+
+  return (
+    <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-elevated/95 px-5 backdrop-blur-sm">
+      {/* Brand */}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <BrandLogo className="h-7 w-7 shadow-subtle rounded-[7px]" />
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-sm font-semibold tracking-tight text-foreground">
+            NotebookAssistant
+          </span>
+          {useMock ? (
+            <Badge variant="accent" title="当前处于 VITE_USE_MOCK=1 独立 Mock 模式">
+              Mock 预览态
+            </Badge>
+          ) : backendStatus === 'ready' ? (
+            <Badge variant="zeroloss">
+              <Wifi className="h-3 w-3" aria-hidden="true" />
+              本地引擎已就绪
+            </Badge>
+          ) : (
+            <Badge variant="warning">
+              <WifiOff className="h-3 w-3" aria-hidden="true" />
+              {backendStatus === 'connecting' ? '连接引擎中' : '引擎离线'}
+            </Badge>
+          )}
+        </div>
+      </div>
+
+      {/* Prominent Global Search Trigger */}
+      <button
+        type="button"
+        onClick={() => setSearchOpen(true)}
+        className="flex h-8 w-full max-w-md items-center justify-between gap-2 rounded-md border border-border bg-canvas px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
+      >
+        <span className="flex items-center gap-2 truncate">
+          <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="truncate">跨 Notebook 全局检索文档、笔记与原文片段...</span>
+        </span>
+        <kbd className="shrink-0 rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          Ctrl+K
+        </kbd>
+      </button>
+
+      {/* Actions */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleQuickTheme}
+          aria-label={theme === 'dark' ? '切换浅色纸张主题' : '切换深色护眼主题'}
+          title={theme === 'dark' ? '切换浅色纸张主题' : '切换深色护眼主题'}
+        >
+          {theme === 'dark' ? (
+            <Sun className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+          ) : (
+            <Moon className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+          )}
+        </Button>
+
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => openSettings('providers')}
+        >
+          <Settings className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+          模型与 API 设置
+        </Button>
+
+        <Button size="sm" onClick={onCreateClick}>
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
+          新建 Notebook
+        </Button>
+      </div>
+    </header>
+  );
+}

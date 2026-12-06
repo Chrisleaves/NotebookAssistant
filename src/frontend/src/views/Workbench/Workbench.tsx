@@ -1,0 +1,244 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
+import { fetchNotebookTree } from '@/api/endpoints/tree';
+import { watchNotebookDir } from '@/api/tauriBridge';
+import type { TreeFileNode, TreeNode } from '@/api/types';
+import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
+import { ProjectTree } from '@/views/Workbench/LeftTreePane/ProjectTree';
+import { CenterCanvasPane } from '@/views/Workbench/CenterCanvasPane/CenterCanvasPane';
+import { RightAgentPane } from '@/views/Workbench/RightAgentPane/RightAgentPane';
+import { pushToast } from '@/components/ui/toast';
+
+interface WorkbenchProps {
+  notebookId: string;
+}
+
+function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
+  const out: TreeFileNode[] = [];
+  for (const n of nodes) {
+    if (n.node_type === 'file') out.push(n);
+    else out.push(...flattenFiles(n.children));
+  }
+  return out;
+}
+
+export function Workbench({ notebookId }: WorkbenchProps) {
+  const queryClient = useQueryClient();
+  const {
+    leftWidth,
+    rightWidth,
+    leftCollapsed,
+    rightCollapsed,
+    setLeftWidth,
+    setRightWidth,
+    toggleLeftCollapsed,
+    toggleRightCollapsed,
+    tabs,
+    openDocumentTab,
+  } = useWorkbenchStore();
+
+  const draggingSideRef = useRef<'left' | 'right' | null>(null);
+  const startXRef = useRef(0);
+  const startWidthRef = useRef(0);
+
+  const notebookQuery = useQuery({
+    queryKey: ['notebook', notebookId],
+    queryFn: () => getNotebook(notebookId),
+  });
+
+  const allNotebooksQuery = useQuery({
+    queryKey: ['notebooks', { archived: false }],
+    queryFn: () => listNotebooks({ archived: false }),
+  });
+
+  const treeQuery = useQuery({
+    queryKey: ['tree', notebookId],
+    queryFn: () => fetchNotebookTree(notebookId),
+  });
+
+  const availableNotes = useMemo(
+    () => (treeQuery.data ? flattenFiles(treeQuery.data.zones.notes) : []),
+    [treeQuery.data]
+  );
+
+  const availableSources = useMemo(
+    () => (treeQuery.data ? flattenFiles(treeQuery.data.zones.sources) : []),
+    [treeQuery.data]
+  );
+
+  // Auto-open first PDF source on fresh notebook entry for immediate orientation
+  useEffect(() => {
+    if (!treeQuery.data || tabs.length > 0) return;
+    const preferredPdf = availableSources.find((f) => f.file_ext === '.pdf');
+    const fallback = preferredPdf || availableNotes[0] || availableSources[0];
+    if (fallback) {
+      openDocumentTab({
+        documentId: fallback.id,
+        title: fallback.name,
+        zone: fallback.zone,
+        fileExt: fallback.file_ext,
+        relPath: fallback.rel_path,
+      });
+    }
+  }, [treeQuery.data, tabs.length, availableSources, availableNotes, openDocumentTab]);
+
+  // Tauri native filesystem watcher (graceful no-op in browser mode)
+  useEffect(() => {
+    const rootPath = notebookQuery.data?.root_path;
+    if (!rootPath) return;
+    let dispose: (() => void) | undefined;
+    void watchNotebookDir(notebookId, rootPath, () => {
+      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      pushToast('检测到本地文件变动，已自动同步工程树', 'info');
+    }).then((fn) => {
+      dispose = fn;
+    });
+    return () => {
+      dispose?.();
+    };
+  }, [notebookId, notebookQuery.data?.root_path, queryClient]);
+
+  // Keyboard shortcuts: Ctrl+B (left pane), Ctrl+J (right pane)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'b') {
+        e.preventDefault();
+        toggleLeftCollapsed();
+      } else if (key === 'j') {
+        e.preventDefault();
+        toggleRightCollapsed();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [toggleLeftCollapsed, toggleRightCollapsed]);
+
+  // Pointer drag resizers
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!draggingSideRef.current) return;
+      const delta = e.clientX - startXRef.current;
+      if (draggingSideRef.current === 'left') {
+        setLeftWidth(startWidthRef.current + delta);
+      } else {
+        setRightWidth(startWidthRef.current - delta);
+      }
+    };
+    const onMouseUp = () => {
+      if (!draggingSideRef.current) return;
+      draggingSideRef.current = null;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [setLeftWidth, setRightWidth]);
+
+  const startDrag = (side: 'left' | 'right', clientX: number) => {
+    draggingSideRef.current = side;
+    startXRef.current = clientX;
+    startWidthRef.current = side === 'left' ? leftWidth : rightWidth;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-canvas overflow-hidden">
+      <WorkbenchTopBar
+        notebook={notebookQuery.data}
+        allNotebooks={allNotebooksQuery.data?.items ?? []}
+      />
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Pane: Project Tree */}
+        {!leftCollapsed && (
+          <>
+            <div style={{ width: leftWidth }} className="h-full shrink-0 overflow-hidden">
+              <ProjectTree
+                notebookId={notebookId}
+                tree={treeQuery.data}
+                isLoading={treeQuery.isLoading}
+                onRefresh={() => void treeQuery.refetch()}
+              />
+            </div>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整左栏工程树宽度"
+              tabIndex={0}
+              onMouseDown={(e) => startDrag('left', e.clientX)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') setLeftWidth(leftWidth - 16);
+                if (e.key === 'ArrowRight') setLeftWidth(leftWidth + 16);
+              }}
+              className="w-[3px] shrink-0 cursor-col-resize bg-border/80 hover:bg-accent transition-colors focus-visible:bg-accent"
+            />
+          </>
+        )}
+
+        {/* Center Pane: Multi-Tab Canvas */}
+        <CenterCanvasPane
+          notebookId={notebookId}
+          availableNotes={availableNotes}
+          onQuickOpenFirstSource={
+            availableSources[0]
+              ? () => {
+                  const s = availableSources[0];
+                  openDocumentTab({
+                    documentId: s.id,
+                    title: s.name,
+                    zone: s.zone,
+                    fileExt: s.file_ext,
+                    relPath: s.rel_path,
+                  });
+                }
+              : undefined
+          }
+          onQuickOpenFirstNote={
+            availableNotes[0]
+              ? () => {
+                  const n = availableNotes[0];
+                  openDocumentTab({
+                    documentId: n.id,
+                    title: n.name,
+                    zone: n.zone,
+                    fileExt: n.file_ext,
+                    relPath: n.rel_path,
+                  });
+                }
+              : undefined
+          }
+        />
+
+        {/* Right Pane: Ask & Studio */}
+        {!rightCollapsed && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整右栏研读面板宽度"
+              tabIndex={0}
+              onMouseDown={(e) => startDrag('right', e.clientX)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') setRightWidth(rightWidth + 16);
+                if (e.key === 'ArrowRight') setRightWidth(rightWidth - 16);
+              }}
+              className="w-[3px] shrink-0 cursor-col-resize bg-border/80 hover:bg-accent transition-colors focus-visible:bg-accent"
+            />
+            <div style={{ width: rightWidth }} className="h-full shrink-0 overflow-hidden">
+              <RightAgentPane notebookId={notebookId} />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

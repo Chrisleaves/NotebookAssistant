@@ -1,0 +1,893 @@
+"""Level 2 project tree, source import/upload/reindex, scope, preview/raw stream, notes, and node CRUD."""
+
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from app.api.deps import AppContainer, get_container, get_request_id, require_auth
+from app.core.envelope import AppError, ErrorCode, generate_id, ok
+from app.core.security import (
+    SUPPORTED_SOURCE_EXTS,
+    VALID_ZONES,
+    infer_zone,
+    normalize_rel_path,
+    resolve_safe_path,
+    sha256_bytes,
+    sha256_file,
+    validate_supported_extension,
+)
+from app.parsers.base import format_scoped_anchor
+from app.parsers.indexer import index_single_document, run_batch_index_job
+from app.parsers.md_parser import extract_frontmatter_and_body
+from app.storage.atomic_io import atomic_write_bytes, atomic_write_text, safe_delete_path
+
+router = APIRouter(
+    prefix="/api/v1/notebooks/{notebook_id}",
+    tags=["tree"],
+    dependencies=[Depends(require_auth)],
+)
+
+
+# ----------------------------------------------------------------------
+# Request Schemas
+# ----------------------------------------------------------------------
+class ImportSourcesRequest(BaseModel):
+    file_paths: list[str]
+    target_dir: str = "sources"
+    copy_into_notebook: bool = True
+
+
+class ReindexRequest(BaseModel):
+    enable_vision: bool = False
+    vision_pages: list[int] = Field(default_factory=list)
+
+
+class UpdateScopeRequest(BaseModel):
+    source_ids: list[str]
+
+
+class CreateNoteRequest(BaseModel):
+    rel_path: str
+    content: str = ""
+
+
+class UpdateNoteRequest(BaseModel):
+    content: str
+    expected_mtime_ns: int | None = None
+
+
+class CreateFolderRequest(BaseModel):
+    rel_path: str
+
+
+class RenameNodeRequest(BaseModel):
+    old_rel_path: str
+    new_rel_path: str
+
+
+class DeleteNodeRequest(BaseModel):
+    rel_path: str
+    permanent: bool = False
+
+
+# ----------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------
+def _media_type_for_ext(ext: str) -> str:
+    ext = ext.lower()
+    mapping = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".md": "text/markdown; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+    }
+    if ext in mapping:
+        return mapping[ext]
+    guessed, _ = mimetypes.guess_type(f"file{ext}")
+    return guessed or "application/octet-stream"
+
+
+def _build_zone_tree(
+    *,
+    nb_root: Path,
+    zone_dir: Path,
+    zone_name: str,
+    docs_by_rel: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Recursively build hierarchical folder/file nodes matching 01-API-CONTRACT.md §3.3."""
+    if not zone_dir.exists() or not zone_dir.is_dir():
+        return []
+
+    folders: list[dict[str, Any]] = []
+    files: list[dict[str, Any]] = []
+
+    for child in sorted(zone_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if child.name.startswith(".") or ".tmp." in child.name:
+            continue
+        rel_posix = child.relative_to(nb_root).as_posix()
+        if child.is_dir():
+            sub_children = _build_zone_tree(
+                nb_root=nb_root,
+                zone_dir=child,
+                zone_name=zone_name,
+                docs_by_rel=docs_by_rel,
+            )
+            folders.append(
+                {
+                    "id": f"dir_{rel_posix.replace('/', '_')}",
+                    "name": child.name,
+                    "rel_path": rel_posix,
+                    "node_type": "folder",
+                    "children": sub_children,
+                }
+            )
+        elif child.is_file():
+            doc = docs_by_rel.get(rel_posix)
+            stat = child.stat()
+            if doc is not None:
+                files.append(
+                    {
+                        "id": doc["id"],
+                        "name": doc["name"],
+                        "rel_path": doc["rel_path"],
+                        "node_type": "file",
+                        "zone": doc["zone"],
+                        "file_ext": doc["file_ext"],
+                        "size_bytes": doc["size_bytes"],
+                        "page_count": doc["page_count"],
+                        "token_count": doc["token_count"],
+                        "index_status": doc["index_status"],
+                        "scanned_pages": doc["scanned_pages"],
+                        "error_message": doc["error_message"],
+                        "selected_in_scope": doc["selected_in_scope"],
+                        "updated_at": doc["updated_at"],
+                    }
+                )
+            else:
+                files.append(
+                    {
+                        "id": f"fs_{rel_posix.replace('/', '_')}",
+                        "name": child.name,
+                        "rel_path": rel_posix,
+                        "node_type": "file",
+                        "zone": zone_name,
+                        "file_ext": child.suffix.lower(),
+                        "size_bytes": stat.st_size,
+                        "page_count": 0,
+                        "token_count": 0,
+                        "index_status": "pending",
+                        "scanned_pages": [],
+                        "error_message": None,
+                        "selected_in_scope": False,
+                        "updated_at": "",
+                    }
+                )
+
+    return [*folders, *files]
+
+
+def _pick_non_colliding_path(target_dir: Path, filename: str, incoming_sha: str) -> tuple[Path, bool]:
+    """Return (dest_path, is_duplicate_identical_file)."""
+    candidate = target_dir / filename
+    if not candidate.exists():
+        return candidate, False
+    if candidate.is_file() and sha256_file(candidate) == incoming_sha:
+        return candidate, True
+
+    stem = Path(filename).stem
+    ext = Path(filename).suffix
+    idx = 1
+    while True:
+        alt = target_dir / f"{stem}_{idx}{ext}"
+        if not alt.exists():
+            return alt, False
+        if alt.is_file() and sha256_file(alt) == incoming_sha:
+            return alt, True
+        idx += 1
+
+
+def _build_note_response(nb_root: Path, db, doc: dict[str, Any]) -> dict[str, Any]:
+    abs_path = resolve_safe_path(nb_root, doc["rel_path"])
+    if not abs_path.exists():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"笔记文件不存在: {doc['rel_path']}",
+            status_code=404,
+            details={"document_id": doc["id"]},
+        )
+    content = abs_path.read_text(encoding="utf-8")
+    stat = abs_path.stat()
+    frontmatter_dict, _, _ = extract_frontmatter_and_body(content)
+    outgoing, backlinks = db.get_note_links(doc["id"])
+    return {
+        "document_id": doc["id"],
+        "rel_path": doc["rel_path"],
+        "content": content,
+        "frontmatter": frontmatter_dict,
+        "mtime_ns": stat.st_mtime_ns,
+        "outgoing_links": outgoing,
+        "backlinks": backlinks,
+    }
+
+
+# ----------------------------------------------------------------------
+# Tree & Scope
+# ----------------------------------------------------------------------
+@router.get("/tree")
+async def get_project_tree(
+    notebook_id: str,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    entry, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    docs = db.list_documents()
+    docs_by_rel = {d["rel_path"]: d for d in docs}
+
+    zones: dict[str, list[dict[str, Any]]] = {
+        "sources": _build_zone_tree(
+            nb_root=nb_root,
+            zone_dir=nb_root / "sources",
+            zone_name="sources",
+            docs_by_rel=docs_by_rel,
+        ),
+        "notes": _build_zone_tree(
+            nb_root=nb_root,
+            zone_dir=nb_root / "notes",
+            zone_name="notes",
+            docs_by_rel=docs_by_rel,
+        ),
+        "studio": _build_zone_tree(
+            nb_root=nb_root,
+            zone_dir=nb_root / "studio",
+            zone_name="studio",
+            docs_by_rel=docs_by_rel,
+        ),
+    }
+
+    # For mounted external folders, surface root-level files/folders outside notes/studio under sources
+    if entry.get("storage_mode") == "mounted":
+        for child in sorted(nb_root.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if child.name.startswith(".") or child.name in VALID_ZONES:
+                continue
+            rel_posix = child.relative_to(nb_root).as_posix()
+            if child.is_dir():
+                zones["sources"].append(
+                    {
+                        "id": f"dir_{rel_posix.replace('/', '_')}",
+                        "name": child.name,
+                        "rel_path": rel_posix,
+                        "node_type": "folder",
+                        "children": _build_zone_tree(
+                            nb_root=nb_root,
+                            zone_dir=child,
+                            zone_name="sources",
+                            docs_by_rel=docs_by_rel,
+                        ),
+                    }
+                )
+            elif child.is_file() and child.suffix.lower() in SUPPORTED_SOURCE_EXTS:
+                doc = docs_by_rel.get(rel_posix)
+                if doc:
+                    zones["sources"].append(
+                        {
+                            "id": doc["id"],
+                            "name": doc["name"],
+                            "rel_path": doc["rel_path"],
+                            "node_type": "file",
+                            "zone": doc["zone"],
+                            "file_ext": doc["file_ext"],
+                            "size_bytes": doc["size_bytes"],
+                            "page_count": doc["page_count"],
+                            "token_count": doc["token_count"],
+                            "index_status": doc["index_status"],
+                            "scanned_pages": doc["scanned_pages"],
+                            "error_message": doc["error_message"],
+                            "selected_in_scope": doc["selected_in_scope"],
+                            "updated_at": doc["updated_at"],
+                        }
+                    )
+
+    settings = container.workspace.get_settings_raw()
+    limit = int(settings["grounding_defaults"].get("zero_loss_token_limit", 48000))
+    scope = db.get_scope_summary(zero_loss_token_limit=limit)
+
+    return ok(
+        {
+            "notebook_id": notebook_id,
+            "zones": zones,
+            "scope_summary": {
+                "selected_count": scope["selected_count"],
+                "total_tokens": scope["total_tokens"],
+                "recommended_mode": scope["recommended_mode"],
+            },
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.patch("/scope")
+async def update_scope(
+    notebook_id: str,
+    payload: UpdateScopeRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, _, db = container.workspace.get_notebook_db(notebook_id)
+    settings = container.workspace.get_settings_raw()
+    limit = int(settings["grounding_defaults"].get("zero_loss_token_limit", 48000))
+    scope = db.set_scope(payload.source_ids, zero_loss_token_limit=limit)
+    return ok(
+        {
+            "selected_source_ids": scope["selected_source_ids"],
+            "total_tokens": scope["total_tokens"],
+            "recommended_mode": scope["recommended_mode"],
+        },
+        request_id=get_request_id(request),
+    )
+
+
+# ----------------------------------------------------------------------
+# Source Import, Upload, Reindex, Preview, Raw
+# ----------------------------------------------------------------------
+@router.post("/sources/import")
+async def import_sources(
+    notebook_id: str,
+    payload: ImportSourcesRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    if not payload.file_paths:
+        raise AppError(ErrorCode.VALIDATION_ERROR, "导入文件列表不能为空", status_code=400)
+
+    target_rel = normalize_rel_path(payload.target_dir or "sources")
+    zone = infer_zone(target_rel, allow_root_as_sources=False)
+    target_dir_abs = resolve_safe_path(nb_root, target_rel)
+    target_dir_abs.mkdir(parents=True, exist_ok=True)
+
+    imported: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    to_index: list[tuple[str, str]] = []
+
+    for raw_fp in payload.file_paths:
+        src_path = Path(raw_fp).expanduser().resolve()
+        if not src_path.exists() or not src_path.is_file():
+            raise AppError(
+                ErrorCode.SOURCE_NOT_FOUND,
+                f"待导入的源文件不存在: {raw_fp}",
+                status_code=404,
+                details={"file_path": raw_fp},
+            )
+        ext = validate_supported_extension(src_path.name)
+        file_bytes = src_path.read_bytes()
+        digest = sha256_bytes(file_bytes)
+
+        if payload.copy_into_notebook:
+            dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, src_path.name, digest)
+            rel_posix = dest_path.relative_to(nb_root).as_posix()
+            if is_dup and db.get_document_by_rel_path(rel_posix) is not None:
+                skipped.append({"file_path": raw_fp, "rel_path": rel_posix, "reason": "duplicate"})
+                continue
+            if not dest_path.exists():
+                atomic_write_bytes(dest_path, file_bytes)
+        else:
+            if not src_path.is_relative_to(nb_root):
+                dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, src_path.name, digest)
+                rel_posix = dest_path.relative_to(nb_root).as_posix()
+                if not dest_path.exists():
+                    atomic_write_bytes(dest_path, file_bytes)
+            else:
+                dest_path = src_path
+                rel_posix = dest_path.relative_to(nb_root).as_posix()
+
+        stat = dest_path.stat()
+        doc = db.upsert_document_placeholder(
+            doc_id=generate_id("doc"),
+            rel_path=rel_posix,
+            zone=zone,
+            name=dest_path.name,
+            file_ext=ext,
+            sha256=digest,
+            size_bytes=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            index_status="indexing",
+            selected_in_scope=1,
+        )
+        imported.append(
+            {
+                "document_id": doc["id"],
+                "rel_path": doc["rel_path"],
+                "index_status": "indexing",
+            }
+        )
+        to_index.append((doc["id"], doc["rel_path"]))
+
+    job = container.job_bus.create_job(
+        notebook_id, "import_index", message=f"准备索引 {len(to_index)} 份文件"
+    )
+    if to_index:
+        asyncio.create_task(
+            run_batch_index_job(
+                job_id=job.job_id,
+                notebook_id=notebook_id,
+                notebook_root=nb_root,
+                db=db,
+                job_bus=container.job_bus,
+                items=to_index,
+            )
+        )
+    else:
+        container.job_bus.update_job(
+            job.job_id, status="completed", progress=1.0, message="无可索引的新文件", result={"succeeded": [], "failed": []}
+        )
+
+    container.workspace.touch_notebook(notebook_id)
+    return ok(
+        {
+            "job_id": job.job_id,
+            "imported": imported,
+            "skipped": skipped,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.post("/sources/upload")
+async def upload_sources(
+    notebook_id: str,
+    request: Request,
+    files: list[UploadFile] = File(...),
+    target_dir: str = Form(default="sources"),
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    if not files:
+        raise AppError(ErrorCode.VALIDATION_ERROR, "上传文件列表不能为空", status_code=400)
+
+    target_rel = normalize_rel_path(target_dir or "sources")
+    zone = infer_zone(target_rel, allow_root_as_sources=False)
+    target_dir_abs = resolve_safe_path(nb_root, target_rel)
+    target_dir_abs.mkdir(parents=True, exist_ok=True)
+
+    imported: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    to_index: list[tuple[str, str]] = []
+
+    for upload in files:
+        safe_name = Path(upload.filename or "untitled").name
+        ext = validate_supported_extension(safe_name)
+        data = await upload.read()
+        digest = sha256_bytes(data)
+
+        dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, safe_name, digest)
+        rel_posix = dest_path.relative_to(nb_root).as_posix()
+        if is_dup and db.get_document_by_rel_path(rel_posix) is not None:
+            skipped.append({"filename": safe_name, "rel_path": rel_posix, "reason": "duplicate"})
+            continue
+
+        if not dest_path.exists():
+            atomic_write_bytes(dest_path, data)
+        stat = dest_path.stat()
+        doc = db.upsert_document_placeholder(
+            doc_id=generate_id("doc"),
+            rel_path=rel_posix,
+            zone=zone,
+            name=dest_path.name,
+            file_ext=ext,
+            sha256=digest,
+            size_bytes=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            index_status="indexing",
+            selected_in_scope=1,
+        )
+        imported.append(
+            {
+                "document_id": doc["id"],
+                "rel_path": doc["rel_path"],
+                "index_status": "indexing",
+            }
+        )
+        to_index.append((doc["id"], doc["rel_path"]))
+
+    job = container.job_bus.create_job(
+        notebook_id, "upload_index", message=f"准备索引 {len(to_index)} 份上传文件"
+    )
+    if to_index:
+        asyncio.create_task(
+            run_batch_index_job(
+                job_id=job.job_id,
+                notebook_id=notebook_id,
+                notebook_root=nb_root,
+                db=db,
+                job_bus=container.job_bus,
+                items=to_index,
+            )
+        )
+    else:
+        container.job_bus.update_job(
+            job.job_id, status="completed", progress=1.0, message="无新上传文件需要索引", result={"succeeded": [], "failed": []}
+        )
+
+    container.workspace.touch_notebook(notebook_id)
+    return ok(
+        {
+            "job_id": job.job_id,
+            "imported": imported,
+            "skipped": skipped,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.post("/sources/{document_id}/reindex")
+async def reindex_source(
+    notebook_id: str,
+    document_id: str,
+    payload: ReindexRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到文档: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    updated = await asyncio.to_thread(
+        index_single_document,
+        db=db,
+        notebook_id=notebook_id,
+        notebook_root=nb_root,
+        document_id=document_id,
+        rel_path=doc["rel_path"],
+        job_bus=container.job_bus,
+    )
+
+    settings = container.workspace.get_settings_raw()
+    threshold = int(settings["grounding_defaults"].get("vision_confirm_page_threshold", 5))
+    scanned_pages = updated.get("scanned_pages") or []
+
+    if not payload.enable_vision and len(scanned_pages) > threshold:
+        raise AppError(
+            ErrorCode.VISION_CONFIRMATION_REQUIRED,
+            f"检测到 {len(scanned_pages)} 页扫描/图示页（超过阈值 {threshold}），请确认后启用视觉识别",
+            status_code=409,
+            details={
+                "document_id": document_id,
+                "scanned_pages": scanned_pages,
+                "threshold": threshold,
+            },
+        )
+
+    return ok(
+        {
+            "document_id": updated["id"],
+            "rel_path": updated["rel_path"],
+            "index_status": updated["index_status"],
+            "page_count": updated["page_count"],
+            "token_count": updated["token_count"],
+            "scanned_pages": scanned_pages,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.get("/sources/{document_id}/preview")
+async def preview_source(
+    notebook_id: str,
+    document_id: str,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, _, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到文档: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    units = db.list_units(document_id)
+    formatted_units = [
+        {
+            "unit_id": u["id"],
+            "anchor_code": format_scoped_anchor(1, u["anchor_code"]),
+            "unit_type": u["unit_type"],
+            "page_no": u["page_no"],
+            "heading_path": u["heading_path"],
+            "bbox": u["bbox"],
+            "content": u["content"],
+        }
+        for u in units
+    ]
+
+    return ok(
+        {
+            "document_id": doc["id"],
+            "name": doc["name"],
+            "file_ext": doc["file_ext"],
+            "raw_url": f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/raw",
+            "page_count": doc["page_count"],
+            "scanned_pages": doc["scanned_pages"],
+            "units": formatted_units,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.get("/sources/{document_id}/raw")
+async def raw_source_stream(
+    notebook_id: str,
+    document_id: str,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到文档: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+    abs_path = resolve_safe_path(nb_root, doc["rel_path"])
+    if not abs_path.exists() or not abs_path.is_file():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"原始文件缺失: {doc['rel_path']}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+    return FileResponse(
+        path=abs_path,
+        media_type=_media_type_for_ext(doc["file_ext"]),
+        filename=doc["name"],
+    )
+
+
+# ----------------------------------------------------------------------
+# Markdown Notes CRUD
+# ----------------------------------------------------------------------
+@router.get("/notes/{document_id}")
+async def get_note(
+    notebook_id: str,
+    document_id: str,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到笔记: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+    return ok(_build_note_response(nb_root, db, doc), request_id=get_request_id(request))
+
+
+@router.post("/notes")
+async def create_note(
+    notebook_id: str,
+    payload: CreateNoteRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    rel_norm = normalize_rel_path(payload.rel_path)
+    if not rel_norm.lower().endswith(".md"):
+        rel_norm = f"{rel_norm}.md"
+    zone = infer_zone(rel_norm, allow_root_as_sources=False)
+    if zone != "notes":
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "新建笔记路径必须位于 notes/ 目录下",
+            status_code=400,
+            details={"rel_path": rel_norm},
+        )
+
+    abs_path = resolve_safe_path(nb_root, rel_norm)
+    atomic_write_text(abs_path, payload.content)
+    stat = abs_path.stat()
+    doc = db.upsert_document_placeholder(
+        doc_id=generate_id("doc"),
+        rel_path=rel_norm,
+        zone="notes",
+        name=abs_path.name,
+        file_ext=".md",
+        sha256=sha256_file(abs_path),
+        size_bytes=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        index_status="indexing",
+        selected_in_scope=1,
+    )
+    index_single_document(
+        db=db,
+        notebook_id=notebook_id,
+        notebook_root=nb_root,
+        document_id=doc["id"],
+        rel_path=rel_norm,
+        job_bus=container.job_bus,
+    )
+    container.workspace.touch_notebook(notebook_id)
+    updated_doc = db.get_document(doc["id"]) or doc
+    return ok(_build_note_response(nb_root, db, updated_doc), request_id=get_request_id(request))
+
+
+@router.put("/notes/{document_id}")
+async def update_note(
+    notebook_id: str,
+    document_id: str,
+    payload: UpdateNoteRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到笔记: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+    abs_path = resolve_safe_path(nb_root, doc["rel_path"])
+    if abs_path.exists() and payload.expected_mtime_ns is not None:
+        current_mtime = abs_path.stat().st_mtime_ns
+        if current_mtime != payload.expected_mtime_ns:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                "笔记已被外部程序修改，存在写入冲突，请刷新后重试或覆盖保存",
+                status_code=409,
+                details={
+                    "reason": "note_mtime_conflict",
+                    "expected_mtime_ns": payload.expected_mtime_ns,
+                    "current_mtime_ns": current_mtime,
+                },
+            )
+
+    atomic_write_text(abs_path, payload.content)
+    index_single_document(
+        db=db,
+        notebook_id=notebook_id,
+        notebook_root=nb_root,
+        document_id=document_id,
+        rel_path=doc["rel_path"],
+        job_bus=container.job_bus,
+    )
+    container.workspace.touch_notebook(notebook_id)
+    updated_doc = db.get_document(document_id) or doc
+    return ok(_build_note_response(nb_root, db, updated_doc), request_id=get_request_id(request))
+
+
+# ----------------------------------------------------------------------
+# Folders & Tree Node Rename / Delete
+# ----------------------------------------------------------------------
+@router.post("/folders")
+async def create_folder(
+    notebook_id: str,
+    payload: CreateFolderRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    rel_norm = normalize_rel_path(payload.rel_path)
+    infer_zone(rel_norm, allow_root_as_sources=False)
+    abs_dir = resolve_safe_path(nb_root, rel_norm)
+    abs_dir.mkdir(parents=True, exist_ok=True)
+    container.workspace.touch_notebook(notebook_id)
+    return ok(
+        {
+            "id": f"dir_{rel_norm.replace('/', '_')}",
+            "name": abs_dir.name,
+            "rel_path": rel_norm,
+            "node_type": "folder",
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.patch("/nodes/rename")
+async def rename_node(
+    notebook_id: str,
+    payload: RenameNodeRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    old_norm = normalize_rel_path(payload.old_rel_path)
+    new_norm = normalize_rel_path(payload.new_rel_path)
+
+    if old_norm in VALID_ZONES or new_norm in VALID_ZONES:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "禁止重命名根分区目录 (sources/notes/studio)",
+            status_code=400,
+        )
+
+    new_zone = infer_zone(new_norm, allow_root_as_sources=False)
+    old_abs = resolve_safe_path(nb_root, old_norm)
+    new_abs = resolve_safe_path(nb_root, new_norm)
+
+    if not old_abs.exists():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"待重命名路径不存在: {old_norm}",
+            status_code=404,
+            details={"old_rel_path": old_norm},
+        )
+    if new_abs.exists():
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            f"目标路径已存在: {new_norm}",
+            status_code=409,
+            details={"new_rel_path": new_norm},
+        )
+
+    new_abs.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old_abs), str(new_abs))
+    db.rename_paths(old_norm, new_norm, new_zone=new_zone)
+    container.workspace.touch_notebook(notebook_id)
+
+    return ok(
+        {
+            "old_rel_path": old_norm,
+            "new_rel_path": new_norm,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.delete("/nodes")
+async def delete_node(
+    notebook_id: str,
+    request: Request,
+    payload: DeleteNodeRequest = Body(...),
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    rel_norm = normalize_rel_path(payload.rel_path)
+    if rel_norm in VALID_ZONES:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "禁止删除根分区目录 (sources/notes/studio)",
+            status_code=400,
+        )
+
+    abs_target = resolve_safe_path(nb_root, rel_norm)
+    if not abs_target.exists():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"目标文件或目录不存在: {rel_norm}",
+            status_code=404,
+            details={"rel_path": rel_norm},
+        )
+
+    safe_delete_path(abs_target, permanent=payload.permanent)
+    removed_ids = db.delete_documents_by_prefix(rel_norm)
+    container.workspace.touch_notebook(notebook_id)
+
+    return ok(
+        {
+            "rel_path": rel_norm,
+            "deleted": True,
+            "removed_document_ids": removed_ids,
+        },
+        request_id=get_request_id(request),
+    )

@@ -1,0 +1,150 @@
+/* ============================================================================
+ * NotebookAssistant Design Tokens (Three-Layer Architecture)
+ * Derived via ui-ux-pro-max (Minimalism & Swiss Style, Variance 3, Motion 3, Density 8)
+ * Layer 1: Primitive  ->  Layer 2: Semantic (Light / Dark)  ->  Layer 3: Component
+ * ============================================================================ */
+
+:root {
+  /* --- Layer 1: Primitive Typography & Spacing & Radii --- */
+  --font-sans: 'Inter', 'Microsoft YaHei UI', 'PingFang SC', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, ui-monospace, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* --- Layer 2: Semantic Tokens (Light Paper Desk - WCAG AA >= 4.5:1) --- */
+  color-scheme: light;
+  --surface-canvas: 210 40% 98%;          /* #F8FAFC */
+  --surface-sidebar: 216 25% 96%;         /* #F3F5F8 */
+  --surface-elevated: 0 0% 100%;          /* #FFFFFF */
+  --surface-muted: 207 26% 94%;           /* #EAEFF3 */
+
+  --text-primary: 217 33% 17%;            /* #1E293B */
+  --text-secondary: 215 19% 35%;          /* #475569 */
+  --text-muted: 215 16% 45%;              /* #607085 (>=4.7:1 on white) */
+
+  --border-subtle: 214 32% 90%;           /* #E2E8F0 */
+  --border-strong: 213 27% 82%;           /* #CBD5E1 */
+
+  --accent-primary: 221 83% 53%;          /* #2563EB */
+  --accent-primary-hover: 224 76% 48%;    /* #1D4ED8 */
+  --accent-soft: 214 100% 97%;            /* #EFF6FF */
+  --accent-foreground: 0 0% 100%;         /* #FFFFFF */
+  --focus-ring: 221 83% 53%;
+
+  /* Grounding & Status Semantics */
+  --grounding-zeroloss: 161 94% 30%;      /* #059669 */
+  --grounding-zeroloss-bg: 152 81% 96%;   /* #ECFDF5 */
+  --grounding-zeroloss-border: 152 76% 80%;
+
+  --grounding-hybrid: 221 83% 53%;        /* #2563EB */
+  --grounding-hybrid-bg: 214 100% 97%;    /* #EFF6FF */
+  --grounding-hybrid-border: 213 97% 87%;
+
+  --status-warning: 32 95% 38%;           /* #BD6105 (>=4.5:1 on amber-50) */
+  --status-warning-bg: 48 100% 96%;       /* #FFFBEB */
+  --status-warning-border: 48 96% 77%;
+
+  --status-destructive: 0 72% 51%;        /* #DC2626 */
+  --status-destructive-bg: 0 86% 97%;     /* #FEF2F2 */
+
+  /* Citation Highlight Layer */
+  --citation-fill: rgba(250, 204, 21, 0.34);
+  --citation-border: #d97706;
+  --citation-badge-bg: #eff6ff;
+  --citation-badge-text: #1d4ed8;
+  --citation-badge-border: #bfdbfe;
+
+  /* Shadows */
+  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-popover: 0 8px 24px -4px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 20px 44px -12px rgba(15, 23, 42, 0.22);
+
+  /* CodeMirror Syntax Tokens (Light) */
+  --cm-heading: #1d4ed8;
+  --cm-strong: #0f172a;
+  --cm-emphasis: #334155;
+  --cm-link: #2563eb;
+  --cm-code: #0f766e;
+  --cm-quote: #475569;
+  --cm-meta: #64748b;
+
+  /* --- Layer 3: Component Tokens --- */
+  --topbar-height: 40px;
+  --tabbar-height: 36px;
+  --tree-row-height: 28px;
+  --scrim-bg: rgba(15, 23, 42, 0.45);
+}
+
+.dark {
+  /* --- Layer 2: Semantic Tokens (Restful Slate IDE - WCAG AA >= 4.5:1) --- */
+  color-scheme: dark;
+  --surface-canvas: 222 22% 9%;           /* #12151C */
+  --surface-sidebar: 220 22% 11%;         /* #161A22 */
+  --surface-elevated: 221 22% 14%;        /* #1C212C */
+  --surface-muted: 219 22% 18%;           /* #242B38 */
+
+  --text-primary: 212 36% 93%;            /* #E6EDF5 */
+  --text-secondary: 218 17% 68%;          /* #9FAAC0 */
+  --text-muted: 217 15% 58%;              /* #8490A6 (>=4.6:1 on #1C212C) */
+
+  --border-subtle: 220 22% 20%;           /* #283040 */
+  --border-strong: 220 20% 28%;           /* #394458 */
+
+  --accent-primary: 217 91% 60%;          /* #3B82F6 */
+  --accent-primary-hover: 213 94% 68%;    /* #60A5FA */
+  --accent-soft: 222 47% 20%;             /* #1B2A4A */
+  --accent-foreground: 0 0% 100%;
+  --focus-ring: 213 94% 68%;
+
+  /* Grounding & Status Semantics (Dark) */
+  --grounding-zeroloss: 158 64% 58%;      /* #4ADEA8 */
+  --grounding-zeroloss-bg: 162 45% 15%;
+  --grounding-zeroloss-border: 160 45% 26%;
+
+  --grounding-hybrid: 213 94% 68%;        /* #60A5FA */
+  --grounding-hybrid-bg: 222 47% 19%;
+  --grounding-hybrid-border: 221 48% 32%;
+
+  --status-warning: 43 96% 62%;           /* #FCD34D */
+  --status-warning-bg: 36 45% 16%;
+  --status-warning-border: 38 50% 30%;
+
+  --status-destructive: 0 84% 68%;        /* #F87171 */
+  --status-destructive-bg: 0 45% 18%;
+
+  /* Citation Highlight Layer (Dark) */
+  --citation-fill: rgba(250, 204, 21, 0.28);
+  --citation-border: #fbbf24;
+  --citation-badge-bg: rgba(59, 130, 246, 0.18);
+  --citation-badge-text: #93c5fd;
+  --citation-badge-border: rgba(96, 165, 250, 0.35);
+
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 10px 28px -4px rgba(0, 0, 0, 0.55);
+  --shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.72);
+
+  /* CodeMirror Syntax Tokens (Dark - High Contrast >= 5.5:1) */
+  --cm-heading: #93c5fd;
+  --cm-strong: #f8fafc;
+  --cm-emphasis: #cbd5e1;
+  --cm-link: #60a5fa;
+  --cm-code: #5eead4;
+  --cm-quote: #94a3b8;
+  --cm-meta: #9aa5b8;
+
+  --scrim-bg: rgba(2, 6, 23, 0.68);
+}

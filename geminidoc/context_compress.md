@@ -2,7 +2,7 @@
 
 ## 项目概览
 - **工作区**：项目根目录（`./`，根目录已初始化 Git）
-- **当前阶段**：完整方案与前后端契约设计（v1.1）已定稿并落盘至 `Design/`，已明确环境依赖、虚拟环境隔离与相对路径铁律，尚未开始 `src/` 业务编码。
+- **当前阶段**：**`v0.0.1` 里程碑已全量验收并打标签提交至根目录 Git (`main`)**。Phase 1 MVP 后端引擎（`src/backend/`，Conda `NAenv` 31 项 `pytest` + 真实 `testdata/` PDF/PPTX 冒烟 + `uvicorn` 实测全通）与前端工作台及 Tauri 2.0 壳骨架（`src/frontend/`，已接入方案 B3 钢笔花体 `NA` Logo、多尺寸桌面图标与 Apple 风格 LOGO 手写+持续闪光开屏动画及并行预加载，15 项 `vitest` + `tsc -b` + `vite build` 全通）均已完成；`testdata/`（131.95 MB 真实课件）已列入 `.gitignore` 仅留作本地测试资料；本机 Rust `1.100.1` + MSVC 已就绪。
 - **产品定位**：面向 Windows 的本地优先知识工程桌面软件，融合 **NotebookLM（低幻觉溯源研读 + Studio 产物）** 与 **Obsidian（工程化本地目录树 + Markdown 双链）**，使用多厂商自有 API Key（DeepSeek / 小米 MiMo / ChatGPT 等）。
 
 ## 关键架构与技术决策
@@ -13,8 +13,8 @@
 5. **Studio 产物**：两阶段深度报告（`.md` / `.docx`）、强类型 `DeckSchema` JSON → 前端 HTML 实时预览微调 → `python-pptx` 原生导出 `.pptx`、知识卡片/闪卡/思维导图（均带原文档出处链接，可一键沉淀为笔记）。
 6. **开发与打包策略**：Phase 1 & Phase 2 全程先在 `src/backend/` 与 `src/frontend/` 源码态下通过 VSCode 调试运行（开发期固定 `127.0.0.1:18765` + `VITE_USE_MOCK` 支撑并行开发），**完整功能验收后再于 Phase 3 打包独立 `.exe`**。
 7. **环境依赖、虚拟环境与相对路径规范**：
-   - 本机已就绪 `python` (3.13.9) 与 `node` (v24.15.0) / `npm` (11.12.1)；`rustc`/`cargo` 当前未安装（纯 `npm run dev` 前端开发与联调可暂不依赖 Rust，启动 `npm run tauri dev` 桌面窗口前再安装）。
-   - 后端依赖严格隔离在相对路径 `src/backend/.venv/`（通过 `python -m venv .venv` 创建，统一用 `.\.venv\Scripts\python.exe` 运行），不污染全局环境；Windows 下注意用 `python` 而非指向 Microsoft Store 的 `python3`。
+   - 本机已就绪全套工具链：`python` (Conda `NAenv` `3.13.18`)、`node` (`v24.15.0`) / `npm` (`11.12.1`)、`rustc` / `cargo` (`1.100.1`, `stable-x86_64-pc-windows-msvc`) 与 Visual Studio Community 2026 MSVC 构建工具（已完成端到端编译链接实测，具备直接运行 `npm run tauri dev` 条件）。
+   - 后端依赖严格隔离在独立 Conda 环境 **`NAenv`**（Python `3.13.18`，31 项 `pytest` 已实测全通；原 `src/backend/.venv/` 已清理），通过 `conda activate NAenv` 或 `conda run -n NAenv python ...` 调用，不污染全局环境，且零绝对路径硬编码。
    - 源码与配置严禁硬编码绝对路径，开发默认测试工作区使用相对路径 `./local_workspace`；前端 UI 技能包位于 `.agents/skills/ui-ux-pro-max`。
 
 ## 核心设计契约文件（单一事实源）

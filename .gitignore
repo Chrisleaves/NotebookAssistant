@@ -28,6 +28,7 @@ src/frontend/src-tauri/binaries/*.exe
 
 # Local test workspace data & SQLite runtime files
 local_workspace/
+testdata/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

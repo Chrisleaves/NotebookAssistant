@@ -10,15 +10,15 @@
 ## 1. Python 环境依赖、虚拟环境与包清单 (`src/backend/pyproject.toml`)
 
 ### 1.1 系统前置依赖与虚拟环境隔离（必须严格执行）
-- **Python 版本**：`>= 3.11`（推荐 `3.13`；Windows 命令行统一调用 `python`，勿使用指向 Microsoft Store 的 `python3`）。
-- **独立虚拟环境**：所有依赖必须安装在 `src/backend/.venv/` 中，**严禁直接向全局 Python / Anaconda base 安装项目包**，且所有启动与测试命令一律使用相对路径 `.\.venv\Scripts\python.exe`。
+- **Python 版本与 Conda 环境**：`>= 3.11`（当前已创建隔离 Conda 环境 **`NAenv`**，Python `3.13.18`）。
+- **隔离约定**：所有依赖均安装在 Conda 环境 **`NAenv`** 中，**严禁直接向全局 Anaconda `base` 安装项目包**；命令一律通过 `conda activate NAenv` 后调用 `python` 或通过 `conda run -n NAenv python ...` 执行，严禁写死本机解释器绝对路径。
 - **路径规则**：`app/config.py` 中开发期默认 `workspace_root` 基于当前文件相对推导至项目根目录下的 `./local_workspace`（即 `Path(__file__).resolve().parents[3] / "local_workspace"`），支持通过环境变量 `NOTEBOOK_WORKSPACE_ROOT` 覆盖。
 
-### 1.2 虚拟环境初始化命令（工作目录：`src/backend/`）
+### 1.2 Conda 虚拟环境初始化命令（工作目录：`src/backend/`）
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+conda create -n NAenv python=3.13 -y
+conda run -n NAenv python -m pip install --upgrade pip
+conda run -n NAenv python -m pip install -e ".[dev]"
 ```
 
 ### 1.3 核心依赖清单（声明于 `src/backend/pyproject.toml`）
@@ -170,16 +170,17 @@ flowchart TD
 
 ## 7. VSCode 调试与自动化测试规范 (`src/backend/tests/`)
 
-### 7.1 VSCode 本地启动与调试命令（全部采用相对路径）
+### 7.1 VSCode 本地启动与调试命令（使用 Conda 环境 `NAenv`，零绝对路径）
 ```powershell
 # 在相对路径 src/backend 下执行
+conda activate NAenv
 $env:NOTEBOOK_DEV_MODE="1"
 $env:NOTEBOOK_API_TOKEN="dev-local-token"
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
 ```
-启动后可直接访问 `http://127.0.0.1:18765/docs` 调试全部接口；自动化测试同样使用相对虚拟环境运行：
+启动后可直接访问 `http://127.0.0.1:18765/docs` 调试全部接口；自动化测试同样在 `NAenv` 中运行：
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v
+conda run -n NAenv python -m pytest -v
 ```
 
 ### 7.2 必建自动化测试集 (`pytest`)

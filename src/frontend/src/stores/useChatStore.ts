@@ -1,0 +1,176 @@
+import { create } from 'zustand';
+import type {
+  ChatSseEvent,
+  ChatStreamStage,
+  CitationObject,
+  CriticReport,
+  GroundingMode,
+} from '@/api/types';
+
+export interface StreamingDraft {
+  id: string;
+  content: string;
+  reasoning_content: string;
+  grounding_mode: GroundingMode | null;
+  provider_id: string | null;
+  model_id: string | null;
+  citations: CitationObject[];
+  critic_report: CriticReport | null;
+}
+
+interface ChatState {
+  activeSessionId: string | null;
+  strictVerify: boolean;
+  isStreaming: boolean;
+  streamStage: { stage: ChatStreamStage; detail: string } | null;
+  streamingDraft: StreamingDraft | null;
+  streamError: { code: string; message: string; retryable: boolean } | null;
+  abortController: AbortController | null;
+
+  setActiveSession: (sessionId: string | null) => void;
+  setStrictVerify: (enabled: boolean) => void;
+  beginStream: (controller: AbortController) => void;
+  applySseEvent: (evt: ChatSseEvent) => void;
+  endStream: () => void;
+  abortStream: () => void;
+  setStreamError: (err: { code: string; message: string; retryable: boolean } | null) => void;
+  resetForNotebook: () => void;
+}
+
+export const useChatStore = create<ChatState>((set, get) => ({
+  activeSessionId: null,
+  strictVerify: false,
+  isStreaming: false,
+  streamStage: null,
+  streamingDraft: null,
+  streamError: null,
+  abortController: null,
+
+  setActiveSession: (sessionId) => set({ activeSessionId: sessionId, streamError: null }),
+  setStrictVerify: (strictVerify) => set({ strictVerify }),
+
+  beginStream: (controller) =>
+    set({
+      isStreaming: true,
+      abortController: controller,
+      streamError: null,
+      streamStage: { stage: 'retrieving', detail: '正在准备低幻觉溯源上下文...' },
+      streamingDraft: {
+        id: `draft_${Date.now()}`,
+        content: '',
+        reasoning_content: '',
+        grounding_mode: null,
+        provider_id: null,
+        model_id: null,
+        citations: [],
+        critic_report: null,
+      },
+    }),
+
+  applySseEvent: (evt) =>
+    set((s) => {
+      const draft: StreamingDraft = s.streamingDraft ?? {
+        id: `draft_${Date.now()}`,
+        content: '',
+        reasoning_content: '',
+        grounding_mode: null,
+        provider_id: null,
+        model_id: null,
+        citations: [],
+        critic_report: null,
+      };
+
+      switch (evt.event) {
+        case 'meta':
+          return {
+            streamingDraft: {
+              ...draft,
+              id: evt.data.message_id,
+              grounding_mode: evt.data.grounding_mode,
+              provider_id: evt.data.provider_id,
+              model_id: evt.data.model,
+            },
+          };
+        case 'status':
+          return {
+            streamStage: { stage: evt.data.stage, detail: evt.data.detail },
+          };
+        case 'reasoning':
+          return {
+            streamingDraft: {
+              ...draft,
+              reasoning_content: draft.reasoning_content + evt.data.delta,
+            },
+          };
+        case 'token':
+          return {
+            streamingDraft: {
+              ...draft,
+              content: draft.content + evt.data.delta,
+            },
+          };
+        case 'citations':
+          return {
+            streamingDraft: {
+              ...draft,
+              citations: evt.data.items,
+            },
+          };
+        case 'critic':
+          return {
+            streamingDraft: {
+              ...draft,
+              critic_report: evt.data,
+            },
+          };
+        case 'error':
+          return {
+            streamError: evt.data,
+            isStreaming: false,
+            streamStage: null,
+            abortController: null,
+          };
+        case 'done':
+          return {
+            isStreaming: false,
+            streamStage: null,
+            abortController: null,
+          };
+        default:
+          return s;
+      }
+    }),
+
+  endStream: () =>
+    set({
+      isStreaming: false,
+      streamStage: null,
+      streamingDraft: null,
+      abortController: null,
+    }),
+
+  abortStream: () => {
+    const ctrl = get().abortController;
+    ctrl?.abort();
+    set({
+      isStreaming: false,
+      streamStage: null,
+      abortController: null,
+    });
+  },
+
+  setStreamError: (streamError) => set({ streamError }),
+
+  resetForNotebook: () => {
+    const ctrl = get().abortController;
+    ctrl?.abort();
+    set({
+      activeSessionId: null,
+      isStreaming: false,
+      streamStage: null,
+      streamingDraft: null,
+      streamError: null,
+      abortController: null,
+    });
+  },
+}));

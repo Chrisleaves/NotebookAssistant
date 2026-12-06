@@ -17,6 +17,7 @@ import {
   type DeckSlide,
   type DeckSseEvent,
   type ExportPptxResponse,
+  type FetchedProviderModel,
   type GlobalSearchItem,
   type GroundingMode,
   type HealthData,
@@ -28,6 +29,8 @@ import {
   type NotebookSummary,
   type NotebookTreeResponse,
   type NoteDetailResponse,
+  type ProviderFetchModelsRequest,
+  type ProviderFetchModelsResponse,
   type ProviderSecretResponse,
   type ProviderTestRequest,
   type ProviderTestResponse,
@@ -71,8 +74,12 @@ function uid(prefix: string): string {
 function maskKey(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length <= 4) return '****';
-  const prefix = trimmed.startsWith('sk-') ? 'sk-' : trimmed.slice(0, 2);
-  return `${prefix}****${trimmed.slice(-4)}`;
+  for (const prefix of ['sk-', 'ttp-', 'tp-']) {
+    if (trimmed.startsWith(prefix) && trimmed.length >= prefix.length + 5) {
+      return `${prefix}****${trimmed.slice(-4)}`;
+    }
+  }
+  return `****${trimmed.slice(-4)}`;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -93,7 +100,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-let settingsState: SettingsData = {
+const INITIAL_SETTINGS_STATE: SettingsData = {
   workspace_root: './local_workspace',
   theme: 'light',
   grounding_defaults: {
@@ -105,7 +112,7 @@ let settingsState: SettingsData = {
   model_slots: {
     chat: { provider_id: 'deepseek', model: 'deepseek-chat' },
     reasoning: { provider_id: 'deepseek', model: 'deepseek-reasoner' },
-    vision: { provider_id: 'openai', model: 'gpt-4o' },
+    vision: null,
     embedding: null,
   },
   providers: [
@@ -124,7 +131,7 @@ let settingsState: SettingsData = {
       name: 'Xiaomi MiMo',
       protocol: 'openai_compatible',
       base_url: 'https://api.xiaomimimo.com/v1',
-      models: ['mimo-v2-flash'],
+      models: ['mimo-v2.6-pro', 'mimo-v2.6-flash', 'mimo-v2.6-pro-ultraspeed'],
       has_api_key: false,
       masked_key: null,
       builtin: true,
@@ -134,13 +141,15 @@ let settingsState: SettingsData = {
       name: 'OpenAI / ChatGPT',
       protocol: 'openai_compatible',
       base_url: 'https://api.openai.com/v1',
-      models: ['gpt-4o', 'gpt-4.1', 'o3-mini'],
+      models: ['gpt-5', 'gpt-5-mini', 'gpt-5-nano'],
       has_api_key: true,
       masked_key: 'sk-****9a2f',
       builtin: true,
     },
   ],
 };
+
+let settingsState: SettingsData = structuredClone(INITIAL_SETTINGS_STATE);
 
 let usageState: UsageSummary = {
   total_prompt_tokens: 124500,
@@ -1629,6 +1638,10 @@ export const mockAdapter = {
     };
   },
 
+  resetSettings(): void {
+    settingsState = structuredClone(INITIAL_SETTINGS_STATE);
+  },
+
   async getSettings(): Promise<SettingsData> {
     return structuredClone(settingsState);
   },
@@ -1700,13 +1713,122 @@ export const mockAdapter = {
     return { provider_id: providerId, has_api_key: false };
   },
 
+  async fetchProviderModels(
+    providerId: string,
+    payload: ProviderFetchModelsRequest = {}
+  ): Promise<ProviderFetchModelsResponse> {
+    await sleep(100);
+    const provider = settingsState.providers.find((p) => p.id === providerId);
+    const keyOverride = payload.api_key_override?.trim() || '';
+    const urlOverride = payload.base_url_override?.trim() || '';
+
+    if (!provider) {
+      if (payload.persist || !keyOverride || !urlOverride) {
+        throw new ApiError({
+          status: 400,
+          code: 'PROVIDER_NOT_CONFIGURED',
+          message: `未找到厂商配置：${providerId}`,
+        });
+      }
+    } else {
+      const hasKey = Boolean(keyOverride) || Boolean(provider.has_api_key);
+      if (!hasKey) {
+        throw new ApiError({
+          status: 400,
+          code: 'PROVIDER_NOT_CONFIGURED',
+          message: `厂商 ${provider.name} 未配置 API Key`,
+        });
+      }
+    }
+
+    const effectiveBaseUrl = urlOverride || provider?.base_url || '';
+    if (!effectiveBaseUrl) {
+      throw new ApiError({
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Base URL 不能为空',
+      });
+    }
+
+    const catalogByVendor: Record<string, FetchedProviderModel[]> = {
+      deepseek: [
+        { id: 'deepseek-chat', category: 'chat', owned_by: 'deepseek' },
+        { id: 'deepseek-reasoner', category: 'reasoning', owned_by: 'deepseek' },
+      ],
+      mimo: [
+        { id: 'mimo-v2.6-pro', category: 'chat', owned_by: 'xiaomi' },
+        { id: 'mimo-v2.6-flash', category: 'chat', owned_by: 'xiaomi' },
+        { id: 'mimo-v2.6-pro-ultraspeed', category: 'chat', owned_by: 'xiaomi' },
+        { id: 'mimo-v2-tts', category: 'audio', owned_by: 'xiaomi' },
+        { id: 'mimo-v2-asr', category: 'audio', owned_by: 'xiaomi' },
+      ],
+      openai: [
+        { id: 'gpt-5', category: 'chat', owned_by: 'openai' },
+        { id: 'gpt-5-mini', category: 'chat', owned_by: 'openai' },
+        { id: 'gpt-5-nano', category: 'chat', owned_by: 'openai' },
+        { id: 'o4-mini', category: 'reasoning', owned_by: 'openai' },
+        { id: 'text-embedding-3-large', category: 'embedding', owned_by: 'openai' },
+        { id: 'whisper-1', category: 'audio', owned_by: 'openai' },
+        { id: 'gpt-4o-mini-tts', category: 'audio', owned_by: 'openai' },
+        { id: 'gpt-image-1', category: 'other', owned_by: 'openai' },
+      ],
+    };
+
+    const pidLower = providerId.toLowerCase();
+    const urlLower = effectiveBaseUrl.toLowerCase();
+    const matchedVendor =
+      pidLower === 'mimo' || pidLower.startsWith('mimo-') || urlLower.includes('xiaomimimo.com')
+        ? 'mimo'
+        : pidLower === 'deepseek' ||
+            pidLower.startsWith('deepseek-') ||
+            urlLower.includes('deepseek.com')
+          ? 'deepseek'
+          : pidLower === 'openai' ||
+              pidLower.startsWith('openai-') ||
+              urlLower.includes('api.openai.com')
+            ? 'openai'
+            : null;
+
+    const models: FetchedProviderModel[] = matchedVendor
+      ? structuredClone(catalogByVendor[matchedVendor])
+      : provider && provider.models.length > 0
+        ? provider.models.map((id) => ({ id, category: 'chat', owned_by: providerId }))
+        : [
+            { id: `${providerId}-chat`, category: 'chat', owned_by: providerId },
+            { id: `${providerId}-reasoner`, category: 'reasoning', owned_by: providerId },
+            { id: `${providerId}-embed`, category: 'embedding', owned_by: providerId },
+          ];
+
+    if (payload.persist && provider && models.length > 0) {
+      const preferred = models
+        .filter((m) => m.category === 'chat' || m.category === 'reasoning')
+        .map((m) => m.id);
+      provider.models = preferred.length > 0 ? preferred : models.map((m) => m.id);
+    }
+
+    return {
+      provider_id: providerId,
+      models,
+      raw_count: models.length,
+    };
+  },
+
   async testProvider(
     providerId: string,
     payload: ProviderTestRequest
   ): Promise<ProviderTestResponse> {
-    await sleep(320);
+    await sleep(140);
     const provider = settingsState.providers.find((p) => p.id === providerId);
-    const hasKey = Boolean(payload.api_key_override?.trim()) || Boolean(provider?.has_api_key);
+    const keyOverride = payload.api_key_override?.trim() || '';
+    const urlOverride = payload.base_url_override?.trim() || '';
+    if (!provider && (!keyOverride || !urlOverride)) {
+      throw new ApiError({
+        status: 400,
+        code: 'PROVIDER_NOT_CONFIGURED',
+        message: `未找到厂商配置：${providerId}`,
+      });
+    }
+    const hasKey = Boolean(keyOverride) || Boolean(provider?.has_api_key);
     if (!hasKey) {
       throw new ApiError({
         status: 400,
@@ -1714,10 +1836,18 @@ export const mockAdapter = {
         message: `尚未为 ${provider?.name || providerId} 配置 API Key`,
       });
     }
+    const targetModel = (payload.model || '').trim();
+    if (!targetModel) {
+      throw new ApiError({
+        status: 400,
+        code: 'VALIDATION_ERROR',
+        message: '请先选择待测试的模型',
+      });
+    }
     return {
       reachable: true,
       latency_ms: 280 + Math.floor(Math.random() * 140),
-      model: payload.model,
+      model: targetModel,
     };
   },
 

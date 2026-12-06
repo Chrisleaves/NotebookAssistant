@@ -60,10 +60,19 @@
     {
       "label": "frontend:tauri-dev",
       "type": "shell",
-      "windows": {
-        "command": "if (Test-Path \"$env:USERPROFILE\\.cargo\\bin\") { $env:Path = \"$env:USERPROFILE\\.cargo\\bin;$env:Path\" }; npm run tauri dev"
-      },
       "command": "npm run tauri dev",
+      "windows": {
+        "options": {
+          "cwd": "${workspaceFolder}/src/frontend",
+          "env": {
+            "Path": "${env:USERPROFILE}\\.cargo\\bin;${env:Path}",
+            "NOTEBOOK_DEV_MODE": "1",
+            "NOTEBOOK_API_BASE_URL": "http://127.0.0.1:18765",
+            "NOTEBOOK_API_TOKEN": "dev-local-token",
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9222"
+          }
+        }
+      },
       "options": {
         "cwd": "${workspaceFolder}/src/frontend",
         "env": {
@@ -129,10 +138,7 @@
     {
       "label": "frontend:verify",
       "type": "shell",
-      "windows": {
-        "command": "npm run typecheck; if ($LASTEXITCODE -eq 0) { npm test }; if ($LASTEXITCODE -eq 0) { npm run build }"
-      },
-      "command": "npm run typecheck && npm test && npm run build",
+      "command": "npm run verify",
       "options": {
         "cwd": "${workspaceFolder}/src/frontend"
       },

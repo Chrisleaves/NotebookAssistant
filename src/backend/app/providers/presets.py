@@ -1,19 +1,107 @@
-"""Provider presets, dialect detection, and upstream error code mapping."""
+"""Provider presets, dialect detection, model categorization, and upstream error code mapping."""
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
+import httpx
 import openai
 
 from app.core.envelope import AppError, ErrorCode
 
-REASONING_MODEL_KEYWORDS = ("reasoner", "o1", "o3", "r1", "thinking")
+ModelCategory = Literal["chat", "reasoning", "audio", "embedding", "other"]
+
+MIMO_PAYG_BASE_URL = "https://api.xiaomimimo.com/v1"
+MIMO_TOKEN_PLAN_BASE_URL = "https://token-plan-cn.xiaomimimo.com/v1"
+
+CATEGORY_SORT_ORDER: dict[ModelCategory, int] = {
+    "chat": 0,
+    "reasoning": 1,
+    "embedding": 2,
+    "audio": 3,
+    "other": 4,
+}
+
+_VERSION_PATH_RE = re.compile(r"/v\d+[a-z0-9_-]*$", re.IGNORECASE)
+_EMBEDDING_RE = re.compile(
+    r"(embed|embedding|text-similarity|text-search|(^|[-_./:])(bge|e5)($|[-_./:]))",
+    re.IGNORECASE,
+)
+_AUDIO_RE = re.compile(
+    r"(whisper|audio|speech|transcribe|realtime|voice|(^|[-_./:])(tts|asr|stt)($|[-_./:]))",
+    re.IGNORECASE,
+)
+_OTHER_NON_CHAT_RE = re.compile(
+    r"(dall-?e|gpt-image|image-gen|imagen|sora|moderation|rerank|babbage|davinci|curie|"
+    r"(^|[-_./:])ada($|[-_./:])|computer-use|flux|sdxl|midjourney|video|(^|[-_./:])3d($|[-_./:]))",
+    re.IGNORECASE,
+)
+_REASONING_RE = re.compile(
+    r"(reasoner|thinking|(^|[-_./:])(o[1-9]|r1|qwq)($|[-_./:]))",
+    re.IGNORECASE,
+)
+
+
+def is_mimo_provider(provider_id: str | None = None, base_url: str | None = None) -> bool:
+    """Return True when target is Xiaomi MiMo (by provider_id or xiaomimimo.com hostname)."""
+    pid = (provider_id or "").strip().lower()
+    if pid == "mimo" or pid.startswith("mimo-"):
+        return True
+    return "xiaomimimo.com" in (base_url or "").strip().lower()
+
+
+def build_provider_extra_headers(
+    *,
+    provider_id: str | None = None,
+    base_url: str | None = None,
+    api_key: str,
+) -> dict[str, str]:
+    """Return vendor-specific auth headers in addition to standard Authorization: Bearer."""
+    cleaned_key = api_key.strip()
+    if cleaned_key and is_mimo_provider(provider_id=provider_id, base_url=base_url):
+        # MiMo official docs specify `api-key` header; pairing with Bearer supports sk-/tp-/ttp- keys
+        return {"api-key": cleaned_key}
+    return {}
+
+
+def resolve_models_endpoint_urls(base_url: str) -> list[str]:
+    """Build ordered candidate `/models` URLs compatible with or without a `/v1` suffix."""
+    cleaned = base_url.strip().rstrip("/")
+    if not cleaned:
+        return []
+
+    parsed = urlsplit(cleaned)
+    path = parsed.path.rstrip("/")
+
+    if path.endswith("/models"):
+        return [cleaned]
+    if _VERSION_PATH_RE.search(path):
+        return [f"{cleaned}/models"]
+    if not path:
+        return [f"{cleaned}/v1/models", f"{cleaned}/models"]
+    return [f"{cleaned}/models", f"{cleaned}/v1/models"]
+
+
+def classify_model_category(model_id: str) -> ModelCategory:
+    """Classify a fetched model ID so non-chat models (ASR/TTS/Whisper/DALL-E/Embedding) are flagged."""
+    cleaned = model_id.strip()
+    if not cleaned:
+        return "other"
+    if _EMBEDDING_RE.search(cleaned):
+        return "embedding"
+    if _AUDIO_RE.search(cleaned):
+        return "audio"
+    if _OTHER_NON_CHAT_RE.search(cleaned):
+        return "other"
+    if _REASONING_RE.search(cleaned):
+        return "reasoning"
+    return "chat"
 
 
 def is_reasoning_model(model_id: str) -> bool:
-    lower = model_id.lower()
-    return any(kw in lower for kw in REASONING_MODEL_KEYWORDS)
+    return classify_model_category(model_id) == "reasoning"
 
 
 def is_retryable_openai_error(exc: BaseException) -> bool:
@@ -30,6 +118,72 @@ def is_retryable_openai_error(exc: BaseException) -> bool:
     if isinstance(exc, openai.APIStatusError) and exc.status_code >= 500:
         return True
     return False
+
+
+def map_http_status_error(
+    status_code: int,
+    body_text: str,
+    provider_id: str,
+    headers: Any = None,
+) -> AppError:
+    """Map raw HTTP status responses (e.g. from /models fetch) to standard API-CONTRACT error codes."""
+    snippet = body_text.strip()[:300]
+    if status_code in (401, 403):
+        return AppError(
+            ErrorCode.PROVIDER_AUTH_FAILED,
+            f"厂商 {provider_id} API Key 无效或无权访问，请检查密钥、计费端点与余额",
+            status_code=status_code,
+            details={"provider_id": provider_id, "status_code": status_code, "reason": snippet},
+            retryable=False,
+        )
+    if status_code == 429:
+        details: dict[str, Any] = {"provider_id": provider_id, "status_code": 429}
+        retry_after = headers.get("retry-after") if headers is not None else None
+        if retry_after and str(retry_after).isdigit():
+            details["retry_after_sec"] = int(retry_after)
+        return AppError(
+            ErrorCode.PROVIDER_RATE_LIMITED,
+            f"厂商 {provider_id} API 触发限流，请稍后重试",
+            status_code=429,
+            details=details,
+            retryable=True,
+        )
+    if status_code == 504:
+        return AppError(
+            ErrorCode.PROVIDER_UPSTREAM_ERROR,
+            f"厂商 {provider_id} 请求超时，请稍后重试",
+            status_code=504,
+            details={"provider_id": provider_id, "status_code": 504, "reason": snippet},
+            retryable=True,
+        )
+    return AppError(
+        ErrorCode.PROVIDER_UPSTREAM_ERROR,
+        f"厂商 {provider_id} 拉取模型失败 (HTTP {status_code}): {snippet or '上游返回异常'}",
+        status_code=502,
+        details={"provider_id": provider_id, "status_code": status_code, "reason": snippet},
+        retryable=status_code >= 500,
+    )
+
+
+def map_httpx_error(exc: Exception, provider_id: str) -> AppError:
+    """Map httpx transport/timeout errors to standard API-CONTRACT error codes."""
+    if isinstance(exc, AppError):
+        return exc
+    if isinstance(exc, httpx.TimeoutException):
+        return AppError(
+            ErrorCode.PROVIDER_UPSTREAM_ERROR,
+            f"厂商 {provider_id} 请求超时，请检查网络或 Base URL 后重试",
+            status_code=504,
+            details={"provider_id": provider_id, "reason": str(exc)},
+            retryable=True,
+        )
+    return AppError(
+        ErrorCode.PROVIDER_UPSTREAM_ERROR,
+        f"厂商 {provider_id} 上游连接失败: {exc}",
+        status_code=502,
+        details={"provider_id": provider_id, "reason": str(exc)},
+        retryable=True,
+    )
 
 
 def map_openai_error(exc: Exception, provider_id: str) -> AppError:

@@ -1,13 +1,16 @@
 import { create } from 'zustand';
 import type { ThemeMode } from '@/api/types';
 
-export type SettingsTabKey = 'providers' | 'slots' | 'grounding' | 'usage' | 'general';
+export type AppSettingsTabKey = 'general' | 'grounding';
+export type ModelSettingsTabKey = 'models' | 'slots' | 'usage';
 
 interface AppState {
   activeNotebookId: string | null;
   theme: ThemeMode;
-  settingsOpen: boolean;
-  settingsInitialTab: SettingsTabKey;
+  appSettingsOpen: boolean;
+  appSettingsInitialTab: AppSettingsTabKey;
+  modelSettingsOpen: boolean;
+  modelSettingsInitialTab: ModelSettingsTabKey;
   searchOpen: boolean;
   backendStatus: 'connecting' | 'ready' | 'offline';
   useMock: boolean;
@@ -16,8 +19,10 @@ interface AppState {
   openNotebook: (notebookId: string) => void;
   goHome: () => void;
   setTheme: (theme: ThemeMode) => void;
-  openSettings: (tab?: SettingsTabKey) => void;
-  setSettingsOpen: (open: boolean) => void;
+  openAppSettings: (tab?: AppSettingsTabKey) => void;
+  setAppSettingsOpen: (open: boolean) => void;
+  openModelSettings: (tab?: ModelSettingsTabKey) => void;
+  setModelSettingsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setBackendMeta: (meta: {
     status: 'connecting' | 'ready' | 'offline';
@@ -46,8 +51,10 @@ const initialStoredTheme = (): ThemeMode => {
 export const useAppStore = create<AppState>((set) => ({
   activeNotebookId: null,
   theme: initialStoredTheme(),
-  settingsOpen: false,
-  settingsInitialTab: 'providers',
+  appSettingsOpen: false,
+  appSettingsInitialTab: 'general',
+  modelSettingsOpen: false,
+  modelSettingsInitialTab: 'models',
   searchOpen: false,
   backendStatus: 'connecting',
   useMock: import.meta.env.VITE_USE_MOCK === '1',
@@ -62,9 +69,20 @@ export const useAppStore = create<AppState>((set) => ({
     applyThemeToDom(theme);
     set({ theme });
   },
-  openSettings: (tab = 'providers') =>
-    set({ settingsOpen: true, settingsInitialTab: tab }),
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  openAppSettings: (tab = 'general') =>
+    set({
+      appSettingsOpen: true,
+      appSettingsInitialTab: tab,
+      modelSettingsOpen: false,
+    }),
+  setAppSettingsOpen: (open) => set({ appSettingsOpen: open }),
+  openModelSettings: (tab = 'models') =>
+    set({
+      modelSettingsOpen: true,
+      modelSettingsInitialTab: tab,
+      appSettingsOpen: false,
+    }),
+  setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
   setSearchOpen: (open) => set({ searchOpen: open }),
   setBackendMeta: ({ status, useMock, version }) =>
     set((s) => ({

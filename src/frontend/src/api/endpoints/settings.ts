@@ -3,6 +3,8 @@ import { getBackendConfig } from '@/api/tauriBridge';
 import { mockAdapter } from '@/api/mockAdapter';
 import type {
   HealthData,
+  ProviderFetchModelsRequest,
+  ProviderFetchModelsResponse,
   ProviderSecretResponse,
   ProviderTestRequest,
   ProviderTestResponse,
@@ -51,6 +53,25 @@ export async function deleteProviderSecret(providerId: string): Promise<Provider
     `/api/v1/providers/${encodeURIComponent(providerId)}/secret`,
     {
       method: 'DELETE',
+    }
+  );
+}
+
+export async function fetchProviderModels(
+  providerId: string,
+  payload: ProviderFetchModelsRequest = {}
+): Promise<ProviderFetchModelsResponse> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.fetchProviderModels(providerId, payload);
+  return apiRequest<ProviderFetchModelsResponse>(
+    `/api/v1/providers/${encodeURIComponent(providerId)}/models/fetch`,
+    {
+      method: 'POST',
+      body: {
+        api_key_override: payload.api_key_override ?? null,
+        base_url_override: payload.base_url_override ?? null,
+        persist: payload.persist ?? false,
+      },
     }
   );
 }

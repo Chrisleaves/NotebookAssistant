@@ -1,0 +1,212 @@
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  Cpu,
+  KeyRound,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import type { ModelSlots, ProviderConfig } from '@/api/types';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import {
+  getBoundSlotLabels,
+  getVendorBadgeLabel,
+  inferVendorKey,
+} from '@/components/ModelSettingsModal/providerTemplates';
+
+interface ConfiguredModelsListProps {
+  configuredProviders: ProviderConfig[];
+  modelSlots: ModelSlots;
+  deletingId: string | null;
+  onCreateNew: () => void;
+  onEdit: (provider: ProviderConfig) => void;
+  onDelete: (provider: ProviderConfig) => Promise<void>;
+}
+
+export function ConfiguredModelsList({
+  configuredProviders,
+  modelSlots,
+  deletingId,
+  onCreateNew,
+  onEdit,
+  onDelete,
+}: ConfiguredModelsListProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  return (
+    <div className="space-y-3.5" data-testid="configured-models-list">
+      {/* Top Action Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs text-secondary-foreground">
+          {configuredProviders.length > 0 ? (
+            <>
+              已建立 <strong className="text-foreground">{configuredProviders.length}</strong>{' '}
+              份大模型配置（未配置的内置厂商已隐藏，支持同一厂商创建多份不同计费端点配置）。
+            </>
+          ) : (
+            '尚未建立任何大模型配置，点击右侧按钮按向导录入 API Key 并实测连通。'
+          )}
+        </div>
+        <Button size="sm" onClick={onCreateNew} data-testid="new-model-config-btn">
+          <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
+          新建大模型设置
+        </Button>
+      </div>
+
+      {/* Empty State */}
+      {configuredProviders.length === 0 ? (
+        <div
+          data-testid="configured-models-empty"
+          className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-canvas/50 px-6 py-12 text-center space-y-3"
+        >
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent">
+            <Cpu className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+          </div>
+          <div className="space-y-1 max-w-md">
+            <h3 className="text-sm font-semibold text-foreground">还没有已配置的大模型</h3>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              支持 DeepSeek、小米 MiMo（按量 / Token Plan）、OpenAI 及任意 OpenAI 兼容服务。密钥仅存入 Windows 凭据管理器，永不明文落盘。
+            </p>
+          </div>
+          <Button size="sm" onClick={onCreateNew}>
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
+            新建大模型设置
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {configuredProviders.map((provider) => {
+            const vendorKey = inferVendorKey(provider);
+            const vendorLabel = getVendorBadgeLabel(vendorKey);
+            const boundSlots = getBoundSlotLabels(provider.id, modelSlots);
+            const isConfirming = confirmDeleteId === provider.id;
+            const isDeleting = deletingId === provider.id;
+
+            return (
+              <div
+                key={provider.id}
+                data-testid={`configured-card-${provider.id}`}
+                className="rounded-lg border border-border bg-canvas/50 p-3.5 space-y-2.5 transition-colors hover:border-border-strong"
+              >
+                {/* Header Row: Name + Badges + Actions */}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold text-foreground">
+                        {provider.name}
+                      </span>
+                      <Badge variant="accent" className="text-[10px]">
+                        {vendorLabel}
+                      </Badge>
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {provider.id}
+                      </code>
+                      {provider.has_api_key ? (
+                        <Badge variant="zeroloss" className="text-[10px]">
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          已托管 {provider.masked_key}
+                        </Badge>
+                      ) : (
+                        <Badge variant="neutral" className="text-[10px]">
+                          <KeyRound className="h-3 w-3" aria-hidden="true" />
+                          无密钥模式
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="font-mono text-[11px] text-muted-foreground break-all">
+                      {provider.base_url}
+                    </div>
+                  </div>
+
+                  {/* Quick Actions or Inline Delete Confirm */}
+                  {isConfirming ? (
+                    <div className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive-bg/70 px-2.5 py-1 text-[11px]">
+                      <span className="text-destructive font-medium">
+                        确认删除并清除凭据？
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={isDeleting}
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="destructive"
+                        disabled={isDeleting}
+                        onClick={() => {
+                          void onDelete(provider).finally(() => setConfirmDeleteId(null));
+                        }}
+                      >
+                        {isDeleting && (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        )}
+                        确认删除
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => onEdit(provider)}
+                      >
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                        编辑与测试
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={`删除 ${provider.name} 配置`}
+                        onClick={() => setConfirmDeleteId(provider.id)}
+                        className="text-destructive hover:bg-destructive-bg hover:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        删除配置
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Bound Task Slots + Enabled Models */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-muted-foreground">已启用模型：</span>
+                    {provider.models.length === 0 ? (
+                      <span className="italic text-muted-foreground">尚未启用模型</span>
+                    ) : (
+                      provider.models.map((m) => (
+                        <code
+                          key={m}
+                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-secondary-foreground"
+                        >
+                          {m}
+                        </code>
+                      ))
+                    )}
+                  </div>
+
+                  {boundSlots.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-muted-foreground">绑定槽位：</span>
+                      {boundSlots.map((label) => (
+                        <Badge key={label} variant="hybrid" className="text-[10px]">
+                          {label}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

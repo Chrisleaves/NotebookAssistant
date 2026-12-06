@@ -7,7 +7,8 @@ import { signalAppReady } from '@/splash';
 import { applyThemeToDom, useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
-import { SettingsModal } from '@/components/SettingsModal/SettingsModal';
+import { AppSettingsModal } from '@/components/AppSettingsModal/AppSettingsModal';
+import { ModelSettingsModal } from '@/components/ModelSettingsModal/ModelSettingsModal';
 import { GlobalSearchPalette } from '@/components/GlobalSearchPalette';
 import { TooltipProvider } from '@/components/ui/controls';
 import { Toaster } from '@/components/ui/toast';
@@ -103,7 +104,8 @@ function AppShell() {
       ) : (
         <HomeHub />
       )}
-      <SettingsModal />
+      <AppSettingsModal />
+      <ModelSettingsModal />
       <GlobalSearchPalette />
       <Toaster />
     </div>

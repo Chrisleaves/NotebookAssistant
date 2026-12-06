@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ChevronDown,
+  Cpu,
   Moon,
   PanelLeft,
   PanelRight,
@@ -31,8 +32,16 @@ interface WorkbenchTopBarProps {
 }
 
 export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps) {
-  const { goHome, openNotebook, theme, setTheme, openSettings, setSearchOpen, useMock } =
-    useAppStore();
+  const {
+    goHome,
+    openNotebook,
+    theme,
+    setTheme,
+    openAppSettings,
+    openModelSettings,
+    setSearchOpen,
+    useMock,
+  } = useAppStore();
   const { leftCollapsed, rightCollapsed, toggleLeftCollapsed, toggleRightCollapsed, resetForNotebook } =
     useWorkbenchStore();
   const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore();
@@ -137,7 +146,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
       <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
-          onClick={() => openSettings('usage')}
+          onClick={() => openModelSettings('usage')}
           className="hidden lg:flex items-center gap-1.5 rounded-md border border-border bg-canvas px-2 py-1 text-[11px] text-secondary-foreground hover:border-border-strong hover:text-foreground transition-colors tabular-nums cursor-pointer"
           title="当前纳入 Agent 问答作用域的来源数量与 Token 估算（点击查看用量与费用统计）"
         >
@@ -187,13 +196,27 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
         </Button>
 
         <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => openSettings('providers')}
-          aria-label="全局模型与 API 设置"
-          title="全局模型与 API 设置"
+          variant="outline"
+          size="xs"
+          onClick={() => openModelSettings('models')}
+          aria-label="大模型设置"
+          title="大模型设置"
+          className="whitespace-nowrap"
         >
-          <Settings className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+          <Cpu className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden lg:inline">大模型设置</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() => openAppSettings('general')}
+          aria-label="应用设置"
+          title="应用设置"
+          className="whitespace-nowrap"
+        >
+          <Settings className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden lg:inline">应用设置</span>
         </Button>
       </div>
     </header>

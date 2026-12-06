@@ -195,7 +195,7 @@ function CitationFooterChips({
 
 export function AskTab({ notebookId }: AskTabProps) {
   const queryClient = useQueryClient();
-  const { openSettings } = useAppStore();
+  const { openModelSettings } = useAppStore();
   const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore();
   const { jumpToCitation, openDocumentTab } = useWorkbenchStore();
   const {
@@ -595,9 +595,11 @@ export function AskTab({ notebookId }: AskTabProps) {
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => openSettings('providers')}
+                onClick={() =>
+                  openModelSettings(streamError.message.includes('槽位') ? 'slots' : 'models')
+                }
               >
-                前往配置 API Key
+                前往大模型设置
               </Button>
             )}
           </div>

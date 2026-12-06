@@ -471,7 +471,7 @@ class TestAdvancedContractEdgeCases:
         r_missing = await api_client.post(
             "/api/v1/providers/mimo/test",
             headers=auth_headers,
-            json={"model": "mimo-v2-flash"},
+            json={"model": "mimo-v2.6-pro"},
         )
         assert r_missing.status_code == 400
         assert r_missing.json()["error"]["code"] == "PROVIDER_NOT_CONFIGURED"
@@ -498,11 +498,11 @@ class TestAdvancedContractEdgeCases:
         r_ok = await api_client.post(
             "/api/v1/providers/mimo/test",
             headers=auth_headers,
-            json={"model": "mimo-v2-flash", "api_key_override": "sk-temp-override-1111"},
+            json={"model": "mimo-v2.6-pro", "api_key_override": "sk-temp-override-1111"},
         )
         assert r_ok.status_code == 200
         assert r_ok.json()["data"]["reachable"] is True
-        assert r_ok.json()["data"]["model"] == "mimo-v2-flash"
+        assert r_ok.json()["data"]["model"] == "mimo-v2.6-pro"
 
         # 3. Upstream 429 maps to 429 PROVIDER_RATE_LIMITED with retryable=True
         class _RateLimitedCompletions:
@@ -526,7 +526,7 @@ class TestAdvancedContractEdgeCases:
         r_429 = await api_client.post(
             "/api/v1/providers/mimo/test",
             headers=auth_headers,
-            json={"model": "mimo-v2-flash", "api_key_override": "sk-temp-override-1111"},
+            json={"model": "mimo-v2.6-pro", "api_key_override": "sk-temp-override-1111"},
         )
         assert r_429.status_code == 429
         err = r_429.json()["error"]

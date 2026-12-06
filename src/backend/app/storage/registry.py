@@ -28,7 +28,7 @@ BUILTIN_PROVIDERS: list[dict[str, Any]] = [
         "name": "Xiaomi MiMo",
         "protocol": "openai_compatible",
         "base_url": "https://api.xiaomimimo.com/v1",
-        "models": ["mimo-v2-flash"],
+        "models": ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"],
         "masked_key": None,
         "builtin": True,
     },
@@ -37,11 +37,16 @@ BUILTIN_PROVIDERS: list[dict[str, Any]] = [
         "name": "OpenAI / ChatGPT",
         "protocol": "openai_compatible",
         "base_url": "https://api.openai.com/v1",
-        "models": ["gpt-4o", "gpt-4.1", "o3-mini"],
+        "models": ["gpt-5", "gpt-5-mini", "gpt-5-nano"],
         "masked_key": None,
         "builtin": True,
     },
 ]
+
+_LEGACY_BUILTIN_MODELS: dict[str, list[str]] = {
+    "mimo": ["mimo-v2-flash"],
+    "openai": ["gpt-4o", "gpt-4.1", "o3-mini"],
+}
 
 DEFAULT_GROUNDING: dict[str, Any] = {
     "zero_loss_token_limit": 48000,
@@ -53,7 +58,7 @@ DEFAULT_GROUNDING: dict[str, Any] = {
 DEFAULT_MODEL_SLOTS: dict[str, Any] = {
     "chat": {"provider_id": "deepseek", "model": "deepseek-chat"},
     "reasoning": {"provider_id": "deepseek", "model": "deepseek-reasoner"},
-    "vision": {"provider_id": "openai", "model": "gpt-4o"},
+    "vision": None,
     "embedding": None,
 }
 
@@ -145,6 +150,28 @@ class WorkspaceManager:
         data["model_slots"] = slots
         if not data.get("providers"):
             data["providers"] = copy.deepcopy(BUILTIN_PROVIDERS)
+
+        # Safe one-time migration for untouched legacy built-in presets on existing workspaces
+        migrated = False
+        builtin_models_by_id = {p["id"]: list(p["models"]) for p in BUILTIN_PROVIDERS}
+        for provider in data.get("providers") or []:
+            pid = provider.get("id")
+            if pid in _LEGACY_BUILTIN_MODELS and provider.get("models") == _LEGACY_BUILTIN_MODELS[pid]:
+                provider["models"] = list(builtin_models_by_id[pid])
+                migrated = True
+
+        vision_slot = data["model_slots"].get("vision")
+        if (
+            isinstance(vision_slot, dict)
+            and vision_slot.get("provider_id") == "openai"
+            and vision_slot.get("model") == "gpt-4o"
+            and not self.secret_store.has_provider_key("openai")
+        ):
+            data["model_slots"]["vision"] = None
+            migrated = True
+
+        if migrated:
+            atomic_write_json(self.settings_path, data)
         return data
 
     def get_settings_view(self) -> dict[str, Any]:
@@ -233,6 +260,27 @@ class WorkspaceManager:
             if p["id"] == provider_id:
                 return p
         return None
+
+    def update_provider_models(self, provider_id: str, models: list[str]) -> list[str]:
+        raw = self.get_settings_raw()
+        provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
+        if provider is None:
+            raise AppError(
+                ErrorCode.PROVIDER_NOT_CONFIGURED,
+                f"未找到模型厂商配置: {provider_id}",
+                status_code=400,
+                details={"provider_id": provider_id},
+            )
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for m in models:
+            cleaned = str(m).strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                deduped.append(cleaned)
+        provider["models"] = deduped
+        atomic_write_json(self.settings_path, raw)
+        return deduped
 
     def set_provider_secret(self, provider_id: str, api_key: str) -> dict[str, Any]:
         raw = self.get_settings_raw()

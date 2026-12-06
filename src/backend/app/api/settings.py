@@ -33,9 +33,16 @@ class ProviderSecretRequest(BaseModel):
     api_key: str
 
 
+class ProviderFetchModelsRequest(BaseModel):
+    api_key_override: str | None = None
+    base_url_override: str | None = None
+    persist: bool = False
+
+
 class ProviderTestRequest(BaseModel):
     model: str | None = None
     api_key_override: str | None = None
+    base_url_override: str | None = None
 
 
 @router.get("/settings")
@@ -78,6 +85,22 @@ async def delete_provider_secret(
     return ok(result, request_id=get_request_id(request))
 
 
+@router.post("/providers/{provider_id}/models/fetch")
+async def fetch_provider_models(
+    provider_id: str,
+    payload: ProviderFetchModelsRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    result = await container.gateway.fetch_models(
+        provider_id=provider_id,
+        api_key_override=payload.api_key_override,
+        base_url_override=payload.base_url_override,
+        persist=payload.persist,
+    )
+    return ok(result, request_id=get_request_id(request))
+
+
 @router.post("/providers/{provider_id}/test")
 async def test_provider(
     provider_id: str,
@@ -89,6 +112,7 @@ async def test_provider(
         provider_id=provider_id,
         model=payload.model,
         api_key_override=payload.api_key_override,
+        base_url_override=payload.base_url_override,
     )
     return ok(result, request_id=get_request_id(request))
 

@@ -14,15 +14,16 @@ SERVICE_NAME = "NotebookAssistant.LLMProviders"
 
 
 def mask_api_key(api_key: str) -> str:
-    """Return a masked representation keeping only prefix (if sk-) and last 4 characters."""
+    """Return a masked representation keeping only common prefix (sk-/tp-/ttp-) and last 4 chars."""
     key = api_key.strip()
     if not key:
         return ""
     if len(key) <= 4:
         return "****"
     tail = key[-4:]
-    if key.startswith("sk-") and len(key) >= 8:
-        return f"sk-****{tail}"
+    for prefix in ("sk-", "ttp-", "tp-"):
+        if key.startswith(prefix) and len(key) >= len(prefix) + 5:
+            return f"{prefix}****{tail}"
     return f"****{tail}"
 
 

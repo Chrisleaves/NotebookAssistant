@@ -103,11 +103,16 @@ class TestVisionFallbackAndReindex:
         assert r_no_key.status_code == 400
         assert r_no_key.json()["error"]["code"] == "PROVIDER_NOT_CONFIGURED"
 
-        # Configure OpenAI key for vision slot
+        # Configure OpenAI key & explicitly bind vision slot (no hardcoded gpt-4o default)
         await api_client.put(
             "/api/v1/providers/openai/secret",
             headers=auth_headers,
             json={"api_key": "sk-vision-test-9999"},
+        )
+        await api_client.put(
+            "/api/v1/settings",
+            headers=auth_headers,
+            json={"model_slots": {"vision": {"provider_id": "openai", "model": "gpt-5-mini"}}},
         )
 
         # Subscribe to thread-safe JobEventBus to capture SSE events
@@ -118,7 +123,7 @@ class TestVisionFallbackAndReindex:
 
         async def mock_vision(target: ResolvedModelTarget, page_no: int, png_bytes: bytes):
             api_call_counter["count"] += 1
-            assert target.model == "gpt-4o"
+            assert target.model == "gpt-5-mini"
             assert page_no == 3
             assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
             return (

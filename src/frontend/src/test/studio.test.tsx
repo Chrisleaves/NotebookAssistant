@@ -34,7 +34,7 @@ import { CardsWall } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/Cards
 import { MindmapView } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/MindmapView';
 import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import { VisionConfirmDialog } from '@/views/Workbench/LeftTreePane/VisionConfirmDialog';
-import { SettingsModal } from '@/components/SettingsModal/SettingsModal';
+import { ModelSettingsModal } from '@/components/ModelSettingsModal/ModelSettingsModal';
 
 function makeQueryClient() {
   return new QueryClient({
@@ -431,11 +431,11 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     );
   });
 
-  it('displays /usage/summary stats tab in SettingsModal with day range switching', async () => {
-    useAppStore.getState().openSettings('usage');
+  it('displays /usage/summary stats tab in ModelSettingsModal with day range switching', async () => {
+    useAppStore.getState().openModelSettings('usage');
     render(
       <QueryClientProvider client={makeQueryClient()}>
-        <SettingsModal />
+        <ModelSettingsModal />
       </QueryClientProvider>
     );
 
@@ -452,7 +452,7 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
       expect(screen.getByText('预估总费用')).toBeInTheDocument();
     });
     act(() => {
-      useAppStore.getState().setSettingsOpen(false);
+      useAppStore.getState().setModelSettingsOpen(false);
     });
   });
 

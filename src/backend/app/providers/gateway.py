@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, AsyncIterator
 
+import httpx
 import openai
 from tenacity import (
     AsyncRetrying,
@@ -15,7 +16,16 @@ from tenacity import (
 )
 
 from app.core.envelope import AppError, ErrorCode
-from app.providers.presets import is_retryable_openai_error, map_openai_error
+from app.providers.presets import (
+    CATEGORY_SORT_ORDER,
+    build_provider_extra_headers,
+    classify_model_category,
+    is_retryable_openai_error,
+    map_http_status_error,
+    map_httpx_error,
+    map_openai_error,
+    resolve_models_endpoint_urls,
+)
 from app.storage.registry import WorkspaceManager
 
 
@@ -129,13 +139,174 @@ class ProviderGateway:
                 return self.resolve_target(slot=fallback)
             raise
 
-    def create_async_client(self, *, base_url: str, api_key: str, timeout: float = 60.0) -> openai.AsyncOpenAI:
+    def create_async_client(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        provider_id: str | None = None,
+        timeout: float = 60.0,
+    ) -> openai.AsyncOpenAI:
+        extra_headers = build_provider_extra_headers(
+            provider_id=provider_id,
+            base_url=base_url,
+            api_key=api_key,
+        )
         return openai.AsyncOpenAI(
             api_key=api_key,
-            base_url=base_url,
+            base_url=base_url.rstrip("/"),
             timeout=timeout,
             max_retries=0,
+            default_headers=extra_headers or None,
         )
+
+    def create_http_client(self, *, timeout: float = 20.0) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+
+    async def fetch_models(
+        self,
+        *,
+        provider_id: str,
+        api_key_override: str | None = None,
+        base_url_override: str | None = None,
+        persist: bool = False,
+    ) -> dict[str, Any]:
+        """Fetch live model list from `<base_url>/models` with category classification."""
+        provider = self.workspace.get_provider(provider_id)
+        cleaned_key_override = (api_key_override or "").strip()
+        cleaned_url_override = (base_url_override or "").strip()
+
+        if provider is None:
+            # Allow transient pre-save model fetch for a newly allocated provider ID when overrides are supplied
+            if persist or not cleaned_key_override or not cleaned_url_override:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"未找到厂商配置: {provider_id}",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            api_key = cleaned_key_override
+            effective_base_url = cleaned_url_override
+        else:
+            api_key = cleaned_key_override or self.workspace.secret_store.get_provider_key(
+                provider_id
+            )
+            if not api_key:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"厂商 {provider['name']} 未配置 API Key",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            effective_base_url = cleaned_url_override or str(provider.get("base_url") or "").strip()
+        candidate_urls = resolve_models_endpoint_urls(effective_base_url)
+        if not candidate_urls:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                "Base URL 不能为空",
+                status_code=400,
+                details={"provider_id": provider_id},
+            )
+
+        headers: dict[str, str] = {
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            **build_provider_extra_headers(
+                provider_id=provider_id,
+                base_url=effective_base_url,
+                api_key=api_key,
+            ),
+        }
+
+        http_client = self.create_http_client(timeout=20.0)
+        try:
+            response: httpx.Response | None = None
+            for idx, url in enumerate(candidate_urls):
+                response = await http_client.get(url, headers=headers)
+                if response.status_code == 404 and idx + 1 < len(candidate_urls):
+                    continue
+                break
+
+            assert response is not None
+            if response.status_code >= 400:
+                raise map_http_status_error(
+                    response.status_code,
+                    response.text,
+                    provider_id,
+                    headers=response.headers,
+                )
+
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise AppError(
+                    ErrorCode.PROVIDER_UPSTREAM_ERROR,
+                    f"厂商 {provider_id} /models 返回了非 JSON 响应",
+                    status_code=502,
+                    details={"provider_id": provider_id, "reason": str(exc)},
+                    retryable=False,
+                ) from exc
+
+            if isinstance(payload, dict):
+                raw_items = payload.get("data")
+                if raw_items is None:
+                    raw_items = payload.get("models")
+            elif isinstance(payload, list):
+                raw_items = payload
+            else:
+                raw_items = None
+
+            if not isinstance(raw_items, list):
+                raise AppError(
+                    ErrorCode.PROVIDER_UPSTREAM_ERROR,
+                    f"厂商 {provider_id} /models 返回格式缺少标准 data 列表",
+                    status_code=502,
+                    details={"provider_id": provider_id},
+                    retryable=False,
+                )
+
+            raw_count = len(raw_items)
+            models_out: list[dict[str, str]] = []
+            seen_ids: set[str] = set()
+            for item in raw_items:
+                if isinstance(item, dict):
+                    mid = str(item.get("id") or "").strip()
+                    owned_by = str(item.get("owned_by") or "").strip()
+                elif isinstance(item, str):
+                    mid = item.strip()
+                    owned_by = ""
+                else:
+                    continue
+                if not mid or mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                category = classify_model_category(mid)
+                models_out.append(
+                    {
+                        "id": mid,
+                        "category": category,
+                        "owned_by": owned_by,
+                    }
+                )
+
+            models_out.sort(key=lambda m: CATEGORY_SORT_ORDER.get(m["category"], 99))  # type: ignore[arg-type]
+
+            if persist and models_out:
+                preferred = [m["id"] for m in models_out if m["category"] in ("chat", "reasoning")]
+                to_persist = preferred or [m["id"] for m in models_out]
+                self.workspace.update_provider_models(provider_id, to_persist)
+
+            return {
+                "provider_id": provider_id,
+                "models": models_out,
+                "raw_count": raw_count,
+            }
+        except AppError:
+            raise
+        except Exception as exc:
+            raise map_httpx_error(exc, provider_id) from exc
+        finally:
+            await http_client.aclose()
 
     async def test_connectivity(
         self,
@@ -143,28 +314,41 @@ class ProviderGateway:
         provider_id: str,
         model: str | None = None,
         api_key_override: str | None = None,
+        base_url_override: str | None = None,
     ) -> dict[str, Any]:
         provider = self.workspace.get_provider(provider_id)
+        cleaned_key_override = (api_key_override or "").strip()
+        cleaned_url_override = (base_url_override or "").strip().rstrip("/")
+        cleaned_model = (model or "").strip()
+
         if provider is None:
-            raise AppError(
-                ErrorCode.PROVIDER_NOT_CONFIGURED,
-                f"未找到厂商配置: {provider_id}",
-                status_code=400,
-                details={"provider_id": provider_id},
+            # Allow transient pre-save connectivity test for a newly allocated provider ID
+            if not cleaned_key_override or not cleaned_url_override:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"未找到厂商配置: {provider_id}",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            api_key = cleaned_key_override
+            effective_base_url = cleaned_url_override
+            target_model = cleaned_model
+        else:
+            api_key = cleaned_key_override or self.workspace.secret_store.get_provider_key(
+                provider_id
             )
-
-        api_key = (api_key_override or "").strip() or self.workspace.secret_store.get_provider_key(provider_id)
-        if not api_key:
-            raise AppError(
-                ErrorCode.PROVIDER_NOT_CONFIGURED,
-                f"厂商 {provider['name']} 未配置 API Key",
-                status_code=400,
-                details={"provider_id": provider_id},
+            if not api_key:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"厂商 {provider['name']} 未配置 API Key",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            target_model = cleaned_model or (
+                provider["models"][0] if provider.get("models") else ""
             )
+            effective_base_url = cleaned_url_override or provider["base_url"]
 
-        target_model = (model or "").strip() or (
-            provider["models"][0] if provider.get("models") else ""
-        )
         if not target_model:
             raise AppError(
                 ErrorCode.VALIDATION_ERROR,
@@ -172,19 +356,38 @@ class ProviderGateway:
                 status_code=400,
                 details={"provider_id": provider_id},
             )
+        if not effective_base_url:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                "Base URL 不能为空",
+                status_code=400,
+                details={"provider_id": provider_id},
+            )
 
         client = self.create_async_client(
-            base_url=provider["base_url"],
+            base_url=effective_base_url,
             api_key=api_key,
+            provider_id=provider_id,
             timeout=20.0,
         )
         start = time.perf_counter()
         try:
-            await client.chat.completions.create(
-                model=target_model,
-                messages=[{"role": "user", "content": "ping"}],
-                max_tokens=1,
-            )
+            try:
+                await client.chat.completions.create(
+                    model=target_model,
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=1,
+                )
+            except openai.BadRequestError as exc:
+                err_lower = str(exc).lower()
+                if "max_tokens" in err_lower or "max_completion_tokens" in err_lower:
+                    await client.chat.completions.create(
+                        model=target_model,
+                        messages=[{"role": "user", "content": "ping"}],
+                        max_completion_tokens=16,
+                    )
+                else:
+                    raise
             latency_ms = int((time.perf_counter() - start) * 1000)
             return {
                 "reachable": True,
@@ -204,7 +407,11 @@ class ProviderGateway:
         temperature: float = 0.1,
     ) -> AsyncIterator[StreamDelta]:
         """Stream OpenAI-compatible chat completion with exponential retry and DeepSeek reasoning support."""
-        client = self.create_async_client(base_url=target.base_url, api_key=target.api_key)
+        client = self.create_async_client(
+            base_url=target.base_url,
+            api_key=target.api_key,
+            provider_id=target.provider_id,
+        )
 
         async def _open_stream(include_usage: bool):
             kwargs: dict[str, Any] = {
@@ -283,6 +490,7 @@ class ProviderGateway:
         client = self.create_async_client(
             base_url=target.base_url,
             api_key=target.api_key,
+            provider_id=target.provider_id,
             timeout=timeout,
         )
 

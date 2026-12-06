@@ -1,4 +1,4 @@
-import { Moon, Plus, Search, Settings, Sun, Wifi, WifiOff } from 'lucide-react';
+import { Cpu, Moon, Plus, Search, Settings, Sun, Wifi, WifiOff } from 'lucide-react';
 import { useAppStore } from '@/stores/useAppStore';
 import { BrandLogo } from '@/components/BrandLogo';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,15 @@ interface HomeHeaderProps {
 }
 
 export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
-  const { theme, setTheme, openSettings, setSearchOpen, backendStatus, useMock } = useAppStore();
+  const {
+    theme,
+    setTheme,
+    openAppSettings,
+    openModelSettings,
+    setSearchOpen,
+    backendStatus,
+    useMock,
+  } = useAppStore();
 
   const toggleQuickTheme = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
@@ -76,10 +84,25 @@ export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => openSettings('providers')}
+          onClick={() => openModelSettings('models')}
+          aria-label="大模型设置"
+          title="大模型设置（API Key、拉取模型、任务槽位与用量）"
+          className="whitespace-nowrap"
         >
-          <Settings className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-          模型与 API 设置
+          <Cpu className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden md:inline">大模型设置</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => openAppSettings('general')}
+          aria-label="应用设置"
+          title="应用设置（主题外观、工作区目录与低幻觉策略）"
+          className="whitespace-nowrap"
+        >
+          <Settings className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden md:inline">应用设置</span>
         </Button>
 
         <Button size="sm" onClick={onCreateClick}>

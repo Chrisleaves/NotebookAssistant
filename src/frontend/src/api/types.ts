@@ -136,9 +136,30 @@ export interface ProviderSecretResponse {
   masked_key?: string | null;
 }
 
+export type ProviderModelCategory = 'chat' | 'reasoning' | 'audio' | 'embedding' | 'other';
+
+export interface FetchedProviderModel {
+  id: string;
+  category: ProviderModelCategory;
+  owned_by: string;
+}
+
+export interface ProviderFetchModelsRequest {
+  api_key_override?: string | null;
+  base_url_override?: string | null;
+  persist?: boolean;
+}
+
+export interface ProviderFetchModelsResponse {
+  provider_id: string;
+  models: FetchedProviderModel[];
+  raw_count: number;
+}
+
 export interface ProviderTestRequest {
   model: string;
   api_key_override?: string | null;
+  base_url_override?: string | null;
 }
 
 export interface ProviderTestResponse {

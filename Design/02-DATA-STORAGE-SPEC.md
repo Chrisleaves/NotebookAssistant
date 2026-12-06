@@ -1,14 +1,15 @@
 # 数据存储、目录树与数据库详细规范 (Data Storage Specification)
 
-> **版本**：v1.0  
+> **版本**：v1.1  
 > **定位**：定义本地文件系统结构、JSON 配置文件 Schema、SQLite 完整建表 DDL、密钥安全托管规范与原子写入/并发策略。  
-> **核心理念**：**Local-First（本地优先、透明可读）**——所有用户的原始文档、Markdown 笔记、Studio 产物均以标准文件落地在真实目录中；SQLite 仅保存可重建的索引、对话记录与元数据缓存，即使脱离本软件，用户数据仍可被 Obsidian / Word / PowerPoint / Git 直接访问。
+> **核心理念**：**Local-First（本地优先、透明可读）**——所有用户的原始文档、Markdown 笔记、Studio 产物均以标准文件落地在真实目录中；SQLite 仅保存可重建的索引、对话记录与元数据缓存，即使脱离本软件，用户数据仍可被 Obsidian / Word / PowerPoint / Git 直接访问。  
+> **路径原则**：项目源码与配置文件一律采用**相对路径**（开发期默认工作区为项目根目录下的 `./local_workspace`），禁止写死任何本机盘符或绝对路径；正式版运行时由用户在界面动态选择工作区目录。
 
 ---
 
 ## 1. 全局工作区与单本 Notebook 物理目录结构
 
-首次启动软件时引导确认全局工作区根目录 `WorkspaceRoot`（Windows 默认建议 `%USERPROFILE%\Documents\NotebookAssistant` 或用户自定义路径如 `D:\NotebookAssistant_Data`）。
+首次启动软件时引导确认全局工作区根目录 `WorkspaceRoot`（开发调试期默认使用相对路径 `./local_workspace`；正式版默认使用系统文档目录下的 `NotebookAssistant` 子目录，支持用户在设置中自由更改）。
 
 ```text
 <WorkspaceRoot>/                          # 全局统一工作区根目录（大厅扫描此处）
@@ -86,7 +87,7 @@
       "pinned": true,
       "archived": false,
       "storage_mode": "managed",
-      "root_path": "D:\\NotebookAssistant_Data\\notebooks\\nb_01JF0A11",
+      "root_path": "notebooks/nb_01JF0A11",
       "created_at": "2026-12-06T05:10:00Z",
       "updated_at": "2026-12-06T06:00:00Z"
     }
@@ -99,7 +100,7 @@
 ```json
 {
   "schema_version": 1,
-  "workspace_root": "D:\\NotebookAssistant_Data",
+  "workspace_root": "./local_workspace",
   "theme": "system",
   "grounding_defaults": {
     "zero_loss_token_limit": 48000,

@@ -1,8 +1,8 @@
 # 前后端通信与接口契约规范 (API & IPC Contract)
 
-> **版本**：v1.0  
+> **版本**：v1.1  
 > **定位**：前后端双对话并行开发的**唯一接口契约（Single Source of Truth）**。  
-> **规则**：任何一侧不得私自修改本文档约定的路径、字段名、错误码或 SSE 事件结构；如需演进，须先更新本文档再同步另一侧。
+> **规则**：任何一侧不得私自修改本文档约定的路径、字段名、错误码或 SSE 事件结构；源码与配置中严禁硬编码绝对路径，以下 JSON 中的路径均为开发默认相对路径或运行时用户动态选择的路径示例。
 
 ---
 
@@ -105,7 +105,7 @@
   "version": "0.1.0",
   "python_version": "3.13.9",
   "dev_mode": true,
-  "workspace_root": "D:\\NotebookAssistant_Data"
+  "workspace_root": "./local_workspace"
 }
 ```
 
@@ -113,7 +113,7 @@
 - **Response `data`**:
 ```json
 {
-  "workspace_root": "D:\\NotebookAssistant_Data",
+  "workspace_root": "./local_workspace",
   "theme": "system",
   "grounding_defaults": {
     "zero_loss_token_limit": 48000,
@@ -208,7 +208,7 @@
       "pinned": true,
       "archived": false,
       "storage_mode": "managed",
-      "root_path": "D:\\NotebookAssistant_Data\\notebooks\\nb_01JF0A11",
+      "root_path": "notebooks/nb_01JF0A11",
       "stats": {
         "source_count": 8,
         "note_count": 5,
@@ -299,7 +299,7 @@
 - **Request Body**:
 ```json
 {
-  "file_paths": ["C:\\Users\\Alice\\Docs\\方案.docx", "C:\\Users\\Alice\\Docs\\汇报.pptx"],
+  "file_paths": ["<RUNTIME_PICKED_DIR>/方案.docx", "<RUNTIME_PICKED_DIR>/汇报.pptx"],
   "target_dir": "sources/specs",
   "copy_into_notebook": true
 }

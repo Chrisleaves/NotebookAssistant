@@ -1,15 +1,27 @@
 # Python 后端引擎、低幻觉 Agent 与 Studio 详细设计
 
-> **版本**：v1.0  
+> **版本**：v1.1  
 > **受众**：负责实现 `src/backend/` 的**后端开发对话**。  
 > **必须前置阅读**：`Design/00-MASTER-DESIGN.md`、`Design/01-API-CONTRACT.md`、`Design/02-DATA-STORAGE-SPEC.md`。  
-> **目录边界**：后端开发对话严格仅在 `e:\VScodeProject\NotebookAssistant\src\backend\` 下编写代码与测试。
+> **目录边界**：后端开发对话严格仅在相对路径 `src/backend/` 下编写代码与测试，严禁硬编码任何本机绝对路径。
 
 ---
 
-## 1. Python 技术栈与依赖清单 (`src/backend/pyproject.toml`)
+## 1. Python 环境依赖、虚拟环境与包清单 (`src/backend/pyproject.toml`)
 
-本地 Windows 开发环境为 `E:\Anaconda\python.exe`（Python 3.13.9，注意不要调用指向 Microsoft Store 的 `python3`）。
+### 1.1 系统前置依赖与虚拟环境隔离（必须严格执行）
+- **Python 版本**：`>= 3.11`（推荐 `3.13`；Windows 命令行统一调用 `python`，勿使用指向 Microsoft Store 的 `python3`）。
+- **独立虚拟环境**：所有依赖必须安装在 `src/backend/.venv/` 中，**严禁直接向全局 Python / Anaconda base 安装项目包**，且所有启动与测试命令一律使用相对路径 `.\.venv\Scripts\python.exe`。
+- **路径规则**：`app/config.py` 中开发期默认 `workspace_root` 基于当前文件相对推导至项目根目录下的 `./local_workspace`（即 `Path(__file__).resolve().parents[3] / "local_workspace"`），支持通过环境变量 `NOTEBOOK_WORKSPACE_ROOT` 覆盖。
+
+### 1.2 虚拟环境初始化命令（工作目录：`src/backend/`）
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+### 1.3 核心依赖清单（声明于 `src/backend/pyproject.toml`）
 
 | 分类 | 核心依赖包 | 用途 |
 |---|---|---|
@@ -158,14 +170,17 @@ flowchart TD
 
 ## 7. VSCode 调试与自动化测试规范 (`src/backend/tests/`)
 
-### 7.1 VSCode 本地启动与调试命令
+### 7.1 VSCode 本地启动与调试命令（全部采用相对路径）
 ```powershell
-# 在 e:\VScodeProject\NotebookAssistant\src\backend 下执行
+# 在相对路径 src/backend 下执行
 $env:NOTEBOOK_DEV_MODE="1"
 $env:NOTEBOOK_API_TOKEN="dev-local-token"
-E:\Anaconda\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
 ```
-启动后可直接访问 `http://127.0.0.1:18765/docs` 调试全部接口。
+启动后可直接访问 `http://127.0.0.1:18765/docs` 调试全部接口；自动化测试同样使用相对虚拟环境运行：
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
 
 ### 7.2 必建自动化测试集 (`pytest`)
 1. `tests/test_security_and_storage.py`：路径穿越拦截、`atomic_io` 原子替换、SQLite WAL 迁移与并发读写。

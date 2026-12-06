@@ -1,8 +1,8 @@
 # NotebookAssistant — 总体架构设计与工程蓝图 (Master Design)
 
-> **版本**：v1.0  
+> **版本**：v1.1  
 > **日期**：2026-12-06  
-> **工作区**：`e:\VScodeProject\NotebookAssistant`  
+> **工作区**：项目根目录（`./`，所有脚本、源码与配置一律以相对路径为主，严禁硬编码绝对路径）  
 > **文档定位**：本项目最高层级的设计总纲与跨模块导航索引，供前后端**双对话并行开发**及后续各阶段验收使用。
 
 ---
@@ -59,14 +59,32 @@ flowchart LR
 | 桌面壳 | **Tauri 2.0** (Rust + Windows WebView2) | 复用 Windows 原生 WebView2，内存占用显著低于 Electron，原生系统集成好 |
 | 前端工作台 | **React 19 + TypeScript + Vite + Tailwind CSS + shadcn/ui** | 完美复用工作区已安装的 `.agents/skills/ui-ux-pro-max` / `ui-styling` / `design-system` 技能 |
 | 编辑器与预览 | **CodeMirror 6 / TipTap**（Markdown 双链）+ **PDF.js**（坐标高亮） | 支持 Obsidian 风格编辑、`[[双链]]` 与点击引用跳页高亮 |
-| 后端服务 | **Python 3.13 + FastAPI + Uvicorn + Pydantic v2** | 本机已具备 `E:\Anaconda\python.exe` (3.13.9)，开发期零门槛且可直接使用 Swagger 调试 |
+| 后端服务 | **Python 3.11+ (3.13) + FastAPI + Uvicorn + Pydantic v2** | 在 `src/backend/.venv` 中独立隔离安装依赖，开发期零污染全局环境且自带 Swagger 调试 |
 | 文档与产物引擎 | **PyMuPDF (`fitz`) + `python-docx` + `python-pptx` + `markitdown`** | 精准提取 PDF `bbox`、单页渲染 PNG、Word/PPT 表格与备注，并可编译原生可编辑 `.pptx` |
 | Agent 框架 | **PydanticAI (`pydantic-ai`)** + 自研低幻觉校验状态机 | 极轻、强类型、原生支持所有 OpenAI-Compatible 模型与工具/结构化输出约束 |
 | 本地存储 | **真实本地文件系统 + SQLite (WAL + FTS5)** + **Windows 凭据管理器** | 数据完全归用户所有，兼容 Obsidian 直接打开，单文件索引库便携无外部数据库依赖 |
 
 ---
 
-## 3. GitHub 开源参考项目清单
+## 3. 环境依赖与虚拟环境隔离规范
+
+### 3.1 系统级前置依赖清单
+
+| 组件 | 版本要求 | 适用阶段 | 隔离与安装方式 |
+|---|---|---|---|
+| **Python** | `>= 3.11`（推荐 `3.13`） | Phase 1 起（后端必须） | Windows 下使用 `python` 命令（勿用指向 Microsoft Store 的 `python3`）；在 `src/backend/` 下运行 `python -m venv .venv` 创建项目专属虚拟环境，不污染全局环境 |
+| **Node.js + npm** | Node `>= 20 LTS` + npm `>= 10` | Phase 1 起（前端必须） | 在 `src/frontend/` 下通过 `npm install` 安装至局部 `node_modules/` 并提交 `package-lock.json` |
+| **Rust (`rustup` / `cargo`) + Windows MSVC Build Tools** | Rust Stable + VS C++ 构建工具 | 启动 Tauri 桌面窗口 (`npm run tauri dev`) 与 Phase 3 `.exe` 打包时必须 | 纯前端 UI 与联调期可先使用 `npm run dev` 暂不依赖 Rust；进入桌面壳调试前安装 `rustup` 与 MSVC 工具链 |
+| **Windows WebView2 Runtime** | 系统内置（Win10/11 默认已装） | Tauri 运行与最终交付 | 无需额外打包 Chromium |
+
+### 3.2 路径规范铁律（Relative-Path First）
+1. **源码、脚本与配置文件中严禁硬编码绝对路径**（如盘符路径或个人用户名路径），统一基于项目根目录 `./` 或 `Path(__file__).resolve()` 推导相对路径。
+2. 后端虚拟环境解释器统一以相对路径 `.\.venv\Scripts\python.exe` 调用（工作目录为 `src/backend/`）。
+3. 开发与测试阶段的默认数据工作区统一指向项目根目录下的相对路径 `./local_workspace`（已写入 `.gitignore`，不会误提交至 Git）；正式运行时由用户在桌面端动态选择工作区目录。
+
+---
+
+## 4. GitHub 开源参考项目清单
 
 设计方案吸收了以下经过验证的开源项目思路（按模块取其所长，不引入冗余重框架）：
 
@@ -83,26 +101,28 @@ flowchart LR
 
 ---
 
-## 4. 源码仓库目录规范（`src/` 优先开发结构）
+## 5. 源码仓库目录规范（`src/` 优先开发结构）
 
 ```text
-e:\VScodeProject\NotebookAssistant\
+./                                    # 项目根目录（根目录初始化 Git）
 ├── .agents/                          # 已安装的项目级 UI/UX Skills
-├── .gitignore                        # 忽略构建产物、venv、缓存、临时测试文件与本地数据
-├── .vscode/                          # (Phase 1 创建) VSCode launch.json 与 tasks.json 一键联调配置
+├── .gitignore                        # 忽略构建产物、.venv、node_modules、local_workspace 与缓存
+├── .vscode/                          # (Phase 1 创建) VSCode launch.json 与 tasks.json（全部使用 ${workspaceFolder} 相对路径）
 ├── Design/                           # 【单一事实源】前后端共享设计文档与接口/数据契约
-│   ├── 00-MASTER-DESIGN.md           # 本文档：总纲、目录结构、并行开发与路线图
+│   ├── 00-MASTER-DESIGN.md           # 本文档：总纲、环境依赖、目录规范、并行开发与路线图
 │   ├── 01-API-CONTRACT.md            # 前后端 REST / SSE / Tauri IPC 完整接口契约
 │   ├── 02-DATA-STORAGE-SPEC.md       # 本地目录结构、JSON Schema、SQLite 完整 DDL 与密钥规范
-│   ├── 03-AGENT-AND-STUDIO-DESIGN.md # 后端架构、多格式解析、低幻觉 Agent 与 Studio 管线设计
-│   └── 04-FRONTEND-AND-TAURI-DESIGN.md # 前端 UI 架构、组件树、编辑器/PDF 高亮与最终打包规范
+│   ├── 03-AGENT-AND-STUDIO-DESIGN.md # 后端架构、虚拟环境、多格式解析、低幻觉 Agent 与 Studio 管线设计
+│   └── 04-FRONTEND-AND-TAURI-DESIGN.md # 前端 UI 架构、依赖规范、编辑器/PDF 高亮与最终打包规范
 ├── geminidoc/                        # 项目进度日志 (update.md) 与上下文压缩记录 (context_compress.md)
+├── local_workspace/                  # (开发期自动创建，已 gitignore) 默认测试用 Notebook 数据目录
 └── src/                              # 业务源码根目录（开发期直接在 VSCode 运行与断点调试）
     ├── backend/                      # 【后端对话独占目录】Python FastAPI + AI/文档引擎
-    │   ├── pyproject.toml
+    │   ├── .venv/                    # (后端初始化时创建，已 gitignore) 项目独立 Python 虚拟环境
+    │   ├── pyproject.toml            # Python 依赖声明与版本约束
     │   ├── app/
     │   │   ├── main.py               # FastAPI 入口、中间件、生命周期、CORS 与异常统一封装
-    │   │   ├── config.py             # 运行模式 (DEV/PROD)、端口、鉴权 Token 与工作区路径配置
+    │   │   ├── config.py             # 运行模式 (DEV/PROD)、端口、鉴权 Token 与相对默认工作区路径配置
     │   │   ├── api/                  # v1 路由层 (health, settings, notebooks, tree, chat, studio, jobs)
     │   │   ├── core/                 # 统一响应、错误码、安全路径校验、Windows keyring 密钥库
     │   │   ├── storage/              # WorkspaceRegistry、SQLite 连接池、DDL 迁移与原子文件写入
@@ -114,6 +134,7 @@ e:\VScodeProject\NotebookAssistant\
     │   └── tests/                    # pytest 单元测试、文档解析基准集、低幻觉回归测试集
     └── frontend/                     # 【前端对话独占目录】React + TypeScript + Tauri 2.0 桌面壳
         ├── package.json
+        ├── package-lock.json
         ├── vite.config.ts
         ├── tailwind.config.ts
         ├── src/                      # React 前端源码（大厅、三栏工作台、编辑器、PDF 高亮、API/SSE Client）
@@ -125,7 +146,7 @@ e:\VScodeProject\NotebookAssistant\
 
 ---
 
-## 5. 双对话前后端并行开发协作指南
+## 6. 双对话前后端并行开发协作指南
 
 **结论：完全可以、且非常推荐开两个独立对话同步实现前端与后端。**  
 由于 `src/backend/` 与 `src/frontend/` 物理目录彻底分离，且通信协议完全收口于 HTTP REST + SSE，只要遵守以下 4 条协作铁律，两个对话几乎零冲突：
@@ -140,24 +161,24 @@ e:\VScodeProject\NotebookAssistant\
    - `feat/frontend`：前端对话专属分支；
    - 每完成一个 Phase 的小里程碑，先联调通过再合并回 `main`。
 3. **独立调试与无缝联调（VSCode 开发模式，不提前打包 `.exe`）**：
-   - **后端独立调试**：在 VSCode 中直接运行 `E:\Anaconda\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765`（环境变量 `NOTEBOOK_DEV_MODE=1`、`NOTEBOOK_API_TOKEN=dev-local-token`），打开 `http://127.0.0.1:18765/docs` 即可通过 Swagger 交互式验证所有接口，并运行 `pytest` 自动化测试。
-   - **前端独立开发（Mock 模式）**：在后端尚未就绪时，前端设置 `VITE_USE_MOCK=1`，使用严格匹配 `01-API-CONTRACT.md` 的本地 Mock Adapter 独立开发 UI、工程树交互、PDF 预览与 Studio 画布。
-   - **前后端实时联调**：设置 `VITE_USE_MOCK=0`、`VITE_API_BASE_URL=http://127.0.0.1:18765`、`VITE_API_TOKEN=dev-local-token`，在 VSCode 中同时启动 Uvicorn 与 `npm run tauri dev`（弹出原生 Windows 桌面窗口 + Vite HMR 热重载），即时断点联调。
+   - **后端独立调试**：在 `src/backend/` 中使用隔离虚拟环境运行 `.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765`（环境变量 `NOTEBOOK_DEV_MODE=1`、`NOTEBOOK_API_TOKEN=dev-local-token`、默认相对工作区 `../../local_workspace`），打开 `http://127.0.0.1:18765/docs` 即可通过 Swagger 交互式验证所有接口，并运行 `.\.venv\Scripts\python.exe -m pytest`。
+   - **前端独立开发（Mock 模式）**：在后端尚未就绪（或未安装 Rust）时，前端设置 `VITE_USE_MOCK=1`，执行 `npm run dev` 使用严格匹配 `01-API-CONTRACT.md` 的本地 Mock Adapter 独立开发并验收 UI。
+   - **前后端实时联调**：设置 `VITE_USE_MOCK=0`、`VITE_API_BASE_URL=http://127.0.0.1:18765`、`VITE_API_TOKEN=dev-local-token`，在 VSCode 中同时启动 Uvicorn 与 `npm run dev`（或安装 Rust 后运行 `npm run tauri dev` 弹出原生 Windows 桌面窗口）实时断点联调。
 4. **共享文件提醒**：
-   - 两个对话若同时修改 `geminidoc/update.md` 可能出现轻度行冲突，建议每次里程碑结束时按各自模块分段追加，合并分支时保留双方记录。
+   - 两个对话若同时修改 `geminidoc/update.md` 可能出现轻度行冲突，建议每次里程碑结束时错峰追加记录；同目录并行时禁止擅自执行 `git checkout` 切换分支。
 
 ---
 
-## 6. VSCode 调试期 vs 最终独立 `.exe` 打包策略
+## 7. VSCode 调试期 vs 最终独立 `.exe` 打包策略
 
 | 阶段 | 运行形态 | Python 后端启动方式 | 前端启动方式 | 打包动作 |
 |---|---|---|---|---|
-| **Phase 1 & Phase 2（全部功能开发与联调）** | VSCode 源码调试 | 直接运行 `E:\Anaconda\python.exe` + `uvicorn --reload`（支持 VSCode Python 断点调试） | `npm run tauri dev`（或纯 UI 期 `npm run dev`） | **完全不打包 `.exe`** |
-| **Phase 3（完整功能验收通过后）** | 独立 Windows 桌面安装包 | PyInstaller / Nuitka 打包 `src/backend/` 为 `notebook-engine-x86_64-pc-windows-msvc.exe` 作为 Tauri Sidecar | `npm run tauri build` 生成单一 NSIS `.exe` / `.msi` 安装包 | **功能全部稳定后再统一执行** |
+| **Phase 1 & Phase 2（全部功能开发与联调）** | VSCode 源码调试 | `src/backend` 内通过相对路径 `.\.venv\Scripts\python.exe -m uvicorn ... --reload` 启动 | `npm run dev`（无 Rust 即可开发）/ 安装 Rust 后 `npm run tauri dev` | **完全不打包 `.exe`** |
+| **Phase 3（完整功能验收通过后）** | 独立 Windows 桌面安装包 | 基于 `src/backend/.venv` 用 PyInstaller / Nuitka 打包为 Tauri Sidecar 可执行文件 | `npm run tauri build` 生成单一 NSIS `.exe` / `.msi` 安装包 | **功能全部稳定后再统一执行** |
 
 ---
 
-## 7. 分阶段实施路线图
+## 8. 分阶段实施路线图
 
 ### Phase 1：MVP 核心闭环（可运行、可溯源、低幻觉）
 - **后端 (`src/backend/`)**：FastAPI 骨架 + Bearer 鉴权 + Windows `keyring` 密钥托管；Workspace Registry 与单本 `.notebook/index.sqlite` 初始化；电子版 PDF/DOCX/PPTX/MD 解析器 + SQLite FTS5；DeepSeek/MiMo/ChatGPT 统一路由；PydanticAI **全量直注（Zero-Loss）+ 强制引用校验** SSE 流式对话。
@@ -174,7 +195,7 @@ e:\VScodeProject\NotebookAssistant\
 
 ---
 
-## 8. 设计文档导航
+## 9. 设计文档导航
 
 - [01-API-CONTRACT.md](./01-API-CONTRACT.md) — **必读（前后端共享）**：连接握手、统一响应/错误码、全量 REST 接口 Schema、SSE 流式事件协议、Tauri IPC 命令清单
 - [02-DATA-STORAGE-SPEC.md](./02-DATA-STORAGE-SPEC.md) — **必读（前后端共享）**：全局目录与单本工程树规范、JSON 配置文件 Schema、SQLite 完整建表 DDL、密钥托管与原子写入规范

@@ -1,15 +1,21 @@
 # 前端工作台与 Tauri 2.0 桌面壳详细设计
 
-> **版本**：v1.0  
+> **版本**：v1.1  
 > **受众**：负责实现 `src/frontend/` 的**前端开发对话**。  
 > **必须前置阅读**：`Design/00-MASTER-DESIGN.md`、`Design/01-API-CONTRACT.md`、`Design/02-DATA-STORAGE-SPEC.md`，并在着手编写 UI 样式前调用项目级技能 `.agents/skills/ui-ux-pro-max/SKILL.md`（Windows 环境使用 `python .agents/skills/ui-ux-pro-max/scripts/search.py ...`）。  
-> **目录边界**：前端开发对话严格仅在 `e:\VScodeProject\NotebookAssistant\src\frontend\` 下编写代码与测试。
+> **目录边界**：前端开发对话严格仅在相对路径 `src/frontend/` 下编写代码与测试，严禁硬编码任何本机绝对路径。
 
 ---
 
-## 1. 技术栈与项目目录 (`src/frontend/`)
+## 1. 环境依赖、技术栈与项目目录 (`src/frontend/`)
 
-### 核心技术栈
+### 1.1 系统前置依赖与隔离方式
+- **Node.js & npm**：`Node.js >= 20 LTS`、`npm >= 10`（所有依赖局部安装于 `src/frontend/node_modules/` 并通过 `package-lock.json` 锁定版本，不安装全局污染包）。
+- **Tauri 2.0 桌面构建依赖**：`Rust (rustup / cargo)` + `Windows Visual Studio C++ Build Tools` + `WebView2 Runtime`（Win10/11 默认自带）。
+  - **重要说明**：在仅运行 `npm run dev` 开发前端界面、Mock 调试或通过浏览器与本地后端联调时，**不需要预先安装 Rust**；待需要运行 `npm run tauri dev` 弹出独立桌面窗口或进入 Phase 3 打包 `.exe` 时再安装 Rust 工具链即可。
+- **相对路径原则**：模块导入统一使用相对路径或 Vite 别名 `@/`（指向 `./src`），配置文件禁止写入任何本机盘符绝对路径。
+
+### 1.2 核心技术栈
 - **桌面壳**：Tauri 2.0 (`@tauri-apps/api`, `@tauri-apps/plugin-dialog`, `@tauri-apps/plugin-shell`)
 - **UI 框架**：React 19 + TypeScript (strict) + Vite + Tailwind CSS + shadcn/ui (Radix UI) + `lucide-react`
 - **状态管理**：`zustand`（轻量模块化 Store，适合三栏高频联动）+ `@tanstack/react-query`（服务端状态缓存与自动刷新）

@@ -26,5 +26,15 @@
   - 新增 `.gitignore` 并初始化根目录 Git 仓库
   - 更新 `geminidoc/update.md` 与 `geminidoc/context_compress.md`
 - **遗留待办**：
-  - 开启**后端开发对话**（分支 `feat/backend`，限定 `src/backend/`）与**前端开发对话**（分支 `feat/frontend`，限定 `src/frontend/`）同步实施 Phase 1 MVP。
+  - 开启**后端开发对话**（独占 `src/backend/`，初始化时创建 `src/backend/.venv`）与**前端开发对话**（独占 `src/frontend/`）同步实施 Phase 1 MVP。
+  - 待需要运行 `npm run tauri dev` 桌面窗口及 Phase 3 打包前，在本机补装 Rust (`rustup`) 与 Visual Studio C++ Build Tools。
   - 待 Phase 1 & Phase 2 功能在 VSCode 中完整调试验收后，再执行 Phase 3 独立 `.exe` 打包。
+
+## 2026-12-06（设计文档 v1.1：环境依赖、虚拟环境与相对路径规范修订）
+- **完成任务**：
+  1. 全面审计 `Design/*.md` 与本机工具链现状（`python 3.13.9`、`node v24.15.0`、`npm 11.12.1` 已就绪；`rustc`/`cargo` 待桌面壳阶段按需安装）。
+  2. 在 `Design/00`、`03`、`04` 中补齐完整系统级环境依赖清单与后端独立虚拟环境隔离规范（`src/backend/.venv` + 相对路径 `.\.venv\Scripts\python.exe`）。
+  3. 清除全部 5 份设计文档中的工程与解释器硬编码绝对路径，统一改为相对路径（`./`、`src/backend/`、`src/frontend/`、`./local_workspace`），并提交至根目录 Git。
+- **改动文件**：
+  - 更新 `Design/00-MASTER-DESIGN.md`、`Design/01-API-CONTRACT.md`、`Design/02-DATA-STORAGE-SPEC.md`、`Design/03-AGENT-AND-STUDIO-DESIGN.md`、`Design/04-FRONTEND-AND-TAURI-DESIGN.md`
+  - 同步更新 `geminidoc/update.md` 与 `geminidoc/context_compress.md`

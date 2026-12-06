@@ -143,10 +143,15 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
         pushToast(`成功导入 ${res.imported.length} 份来源文档`, 'success');
       }
       if (res.skipped.length > 0) {
+        const formatSkipped = (s: (typeof res.skipped)[number]) => {
+          const label = s.filename || s.name || s.rel_path || s.file_path || s.path || '未知文件';
+          const reason = s.reason === 'duplicate' ? '内容重复已跳过' : s.reason;
+          return `${label}: ${reason}`;
+        };
         pushToast(
-          `跳过 ${res.skipped.length} 个不支持的文件`,
+          `跳过 ${res.skipped.length} 份文件`,
           'warning',
-          res.skipped.map((s) => `${s.name || s.path}: ${s.reason}`).join('；')
+          res.skipped.map(formatSkipped).join('；')
         );
       }
     } catch (err) {
@@ -166,7 +171,16 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
         pushToast(`拖拽导入 ${res.imported.length} 份文档并已纳入作用域`, 'success');
       }
       if (res.skipped.length > 0) {
-        pushToast(`已跳过 ${res.skipped.length} 份不支持格式文件`, 'warning');
+        pushToast(
+          `已跳过 ${res.skipped.length} 份重复或不支持的文件`,
+          'warning',
+          res.skipped
+            .map((s) => {
+              const label = s.filename || s.name || s.rel_path || s.file_path || s.path || '文件';
+              return `${label}: ${s.reason === 'duplicate' ? '内容重复' : s.reason}`;
+            })
+            .join('；')
+        );
       }
     } catch (err) {
       pushToast('拖拽导入失败', 'error', (err as Error).message);

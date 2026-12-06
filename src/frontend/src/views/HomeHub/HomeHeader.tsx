@@ -18,24 +18,24 @@ export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
   return (
     <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border bg-elevated/95 px-5 backdrop-blur-sm">
       {/* Brand */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <BrandLogo className="h-7 w-7 shadow-subtle rounded-[7px]" />
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex shrink-0 items-center gap-2.5">
+        <BrandLogo className="h-7 w-7 shrink-0 shadow-subtle rounded-[7px]" />
+        <div className="flex items-center gap-2 whitespace-nowrap">
           <span className="text-sm font-semibold tracking-tight text-foreground">
             NotebookAssistant
           </span>
           {useMock ? (
-            <Badge variant="accent" title="当前处于 VITE_USE_MOCK=1 独立 Mock 模式">
+            <Badge variant="accent" className="shrink-0 whitespace-nowrap" title="当前处于 VITE_USE_MOCK=1 独立 Mock 模式">
               Mock 预览态
             </Badge>
           ) : backendStatus === 'ready' ? (
-            <Badge variant="zeroloss">
-              <Wifi className="h-3 w-3" aria-hidden="true" />
+            <Badge variant="zeroloss" className="shrink-0 whitespace-nowrap">
+              <Wifi className="h-3 w-3 shrink-0" aria-hidden="true" />
               本地引擎已就绪
             </Badge>
           ) : (
-            <Badge variant="warning">
-              <WifiOff className="h-3 w-3" aria-hidden="true" />
+            <Badge variant="warning" className="shrink-0 whitespace-nowrap">
+              <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
               {backendStatus === 'connecting' ? '连接引擎中' : '引擎离线'}
             </Badge>
           )}
@@ -46,7 +46,7 @@ export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        className="flex h-8 w-full max-w-md items-center justify-between gap-2 rounded-md border border-border bg-canvas px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
+        className="flex h-8 min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-md border border-border bg-canvas px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
       >
         <span className="flex items-center gap-2 truncate">
           <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />

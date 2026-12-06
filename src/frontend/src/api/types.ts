@@ -292,7 +292,14 @@ export interface ImportedSourceItem {
 export interface ImportSourcesResponse {
   job_id: string;
   imported: ImportedSourceItem[];
-  skipped: Array<{ path?: string; name?: string; reason: string }>;
+  skipped: Array<{
+    file_path?: string;
+    filename?: string;
+    rel_path?: string;
+    path?: string;
+    name?: string;
+    reason: string;
+  }>;
 }
 
 export interface ReindexSourceRequest {
@@ -530,6 +537,35 @@ export interface JobStatusResponse {
   message: string;
   result?: unknown;
 }
+
+export type NotebookEventFrame =
+  | {
+      event: 'index_progress';
+      data: { job_id: string; document_id: string; rel_path: string; progress: number };
+    }
+  | {
+      event: 'index_completed';
+      data: {
+        document_id: string;
+        rel_path: string;
+        index_status: IndexStatus;
+        page_count: number;
+        token_count: number;
+        scanned_pages: number[];
+      };
+    }
+  | {
+      event: 'index_failed';
+      data: { document_id: string; rel_path: string; code?: string; error: string };
+    }
+  | {
+      event: 'vision_needed';
+      data: { document_id: string; rel_path: string; scanned_pages: number[] };
+    }
+  | {
+      event: 'fs_external_change';
+      data: { rel_paths?: string[]; paths?: string[] };
+    };
 
 export interface BackendConnectionConfig {
   base_url: string;

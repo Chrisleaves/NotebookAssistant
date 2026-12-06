@@ -30,59 +30,68 @@ pub fn get_backend_connection() -> BackendConnection {
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn pick_files(
     app: AppHandle,
     multiple: bool,
     extensions: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let clean_exts: Vec<String> = extensions
-        .into_iter()
-        .map(|e| e.trim_start_matches('.').to_string())
-        .filter(|e| !e.is_empty())
-        .collect();
-    let ext_refs: Vec<&str> = clean_exts.iter().map(|s| s.as_str()).collect();
-
-    let mut builder = app.dialog().file();
-    if !ext_refs.is_empty() {
-        builder = builder.add_filter("Supported Documents", &ext_refs);
-    }
-
-    if multiple {
-        let picked = builder.blocking_pick_files();
-        Ok(picked
-            .unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(move || {
+        let clean_exts: Vec<String> = extensions
             .into_iter()
-            .filter_map(|p| p.into_path().ok())
-            .map(|p| p.to_string_lossy().to_string())
-            .collect())
-    } else {
-        let picked = builder.blocking_pick_file();
-        Ok(picked
-            .and_then(|p| p.into_path().ok())
-            .map(|p| vec![p.to_string_lossy().to_string()])
-            .unwrap_or_default())
-    }
+            .map(|e| e.trim_start_matches('.').to_string())
+            .filter(|e| !e.is_empty())
+            .collect();
+        let ext_refs: Vec<&str> = clean_exts.iter().map(|s| s.as_str()).collect();
+
+        let mut builder = app.dialog().file();
+        if !ext_refs.is_empty() {
+            builder = builder.add_filter("Supported Documents", &ext_refs);
+        }
+
+        if multiple {
+            let picked = builder.blocking_pick_files();
+            Ok(picked
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|p| p.into_path().ok())
+                .map(|p| p.to_string_lossy().to_string())
+                .collect())
+        } else {
+            let picked = builder.blocking_pick_file();
+            Ok(picked
+                .and_then(|p| p.into_path().ok())
+                .map(|p| vec![p.to_string_lossy().to_string()])
+                .unwrap_or_default())
+        }
+    })
+    .await
+    .map_err(|e| format!("File picker task failed: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub async fn pick_directory(
     app: AppHandle,
     default_path: Option<String>,
 ) -> Result<Option<String>, String> {
-    let mut builder = app.dialog().file();
-    if let Some(path) = default_path {
-        if !path.trim().is_empty() {
-            builder = builder.set_directory(path);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut builder = app.dialog().file();
+        if let Some(path) = default_path {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() && std::path::Path::new(trimmed).exists() {
+                builder = builder.set_directory(trimmed);
+            }
         }
-    }
-    let picked = builder.blocking_pick_folder();
-    Ok(picked
-        .and_then(|p| p.into_path().ok())
-        .map(|p| p.to_string_lossy().to_string()))
+        let picked = builder.blocking_pick_folder();
+        Ok(picked
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("Directory picker task failed: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -100,7 +109,7 @@ pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn open_with_default_app(abs_path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -117,7 +126,7 @@ pub fn open_with_default_app(abs_path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn watch_notebook_dir(
     app: AppHandle,
     registry: State<'_, WatcherRegistry>,
@@ -127,7 +136,7 @@ pub fn watch_notebook_dir(
     registry.watch(app, notebook_id, root_path)
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn unwatch_notebook_dir(
     registry: State<'_, WatcherRegistry>,
     notebook_id: String,

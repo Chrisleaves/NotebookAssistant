@@ -159,7 +159,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
-  setStreamError: (streamError) => set({ streamError }),
+  setStreamError: (streamError) =>
+    set((s) =>
+      streamError
+        ? {
+            streamError,
+            isStreaming: false,
+            streamStage: null,
+            abortController: null,
+            streamingDraft:
+              s.streamingDraft && (s.streamingDraft.content || s.streamingDraft.reasoning_content)
+                ? s.streamingDraft
+                : null,
+          }
+        : { streamError: null }
+    ),
 
   resetForNotebook: () => {
     const ctrl = get().abortController;

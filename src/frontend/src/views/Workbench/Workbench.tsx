@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
+import { subscribeNotebookEvents } from '@/api/endpoints/events';
 import { fetchNotebookTree } from '@/api/endpoints/tree';
 import { watchNotebookDir } from '@/api/tauriBridge';
 import type { TreeFileNode, TreeNode } from '@/api/types';
@@ -91,6 +92,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     let dispose: (() => void) | undefined;
     void watchNotebookDir(notebookId, rootPath, () => {
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
       pushToast('检测到本地文件变动，已自动同步工程树', 'info');
     }).then((fn) => {
       dispose = fn;
@@ -99,6 +101,59 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       dispose?.();
     };
   }, [notebookId, notebookQuery.data?.root_path, queryClient]);
+
+  // Real-time per-notebook SSE events (index_completed / index_failed / vision_needed / fs_external_change)
+  useEffect(() => {
+    const controller = new AbortController();
+    let reconnectTimer: number | undefined;
+    let cancelled = false;
+
+    const connect = async () => {
+      try {
+        await subscribeNotebookEvents(
+          notebookId,
+          (evt) => {
+            if (evt.event === 'index_completed') {
+              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
+              void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+              void queryClient.invalidateQueries({
+                queryKey: ['preview', notebookId, evt.data.document_id],
+              });
+            } else if (evt.event === 'index_failed') {
+              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              pushToast('文档解析失败', 'error', evt.data.error);
+            } else if (evt.event === 'vision_needed') {
+              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              const fileName = evt.data.rel_path.split('/').pop() || evt.data.rel_path;
+              pushToast(
+                `检测到 ${evt.data.scanned_pages.length} 页扫描页`,
+                'warning',
+                `${fileName} 可在左栏点击橙色徽章按需触发视觉识别`
+              );
+            } else if (evt.event === 'fs_external_change') {
+              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+            }
+          },
+          controller.signal
+        );
+      } catch (err) {
+        if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        reconnectTimer = window.setTimeout(() => {
+          if (!cancelled) void connect();
+        }, 3000);
+      }
+    };
+
+    void connect();
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      controller.abort();
+    };
+  }, [notebookId, queryClient]);
 
   // Keyboard shortcuts: Ctrl+B (left pane), Ctrl+J (right pane)
   useEffect(() => {

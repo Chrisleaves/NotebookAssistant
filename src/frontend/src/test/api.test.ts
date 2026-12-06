@@ -10,6 +10,7 @@ import {
 } from '@/api/tauriBridge';
 import { generateSamplePdfBytes } from '@/api/samplePdf';
 import { ApiError } from '@/api/types';
+import { useChatStore } from '@/stores/useChatStore';
 
 describe('SseParser', () => {
   it('parses chunked SSE frames across arbitrary boundaries and CRLF newlines', () => {
@@ -110,5 +111,35 @@ describe('samplePdf generator', () => {
     expect(text.startsWith('%PDF-1.4\n')).toBe(true);
     expect(text).toContain('2.3 High-Availability Metrics');
     expect(text.trimEnd().endsWith('%%EOF')).toBe(true);
+  });
+});
+
+describe('useChatStore stream error recovery', () => {
+  it('clears streaming state and empty draft on error, but preserves partial streamed content', () => {
+    const store = useChatStore.getState();
+    store.resetForNotebook();
+
+    // Error before any token arrives -> clears empty draft & stops streaming
+    store.beginStream(new AbortController());
+    store.setStreamError({
+      code: 'PROVIDER_NOT_CONFIGURED',
+      message: '未配置密钥',
+      retryable: false,
+    });
+    expect(useChatStore.getState().isStreaming).toBe(false);
+    expect(useChatStore.getState().streamingDraft).toBeNull();
+    expect(useChatStore.getState().streamError?.code).toBe('PROVIDER_NOT_CONFIGURED');
+
+    // Error mid-stream after partial content -> stops streaming while preserving partial text
+    store.beginStream(new AbortController());
+    store.applySseEvent({ event: 'token', data: { delta: '已输出的部分正文' } });
+    store.setStreamError({
+      code: 'PROVIDER_RATE_LIMITED',
+      message: '限流中断',
+      retryable: true,
+    });
+    expect(useChatStore.getState().isStreaming).toBe(false);
+    expect(useChatStore.getState().streamingDraft?.content).toBe('已输出的部分正文');
+    store.resetForNotebook();
   });
 });

@@ -1,0 +1,62 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Backend: FastAPI (NAenv Uvicorn --reload)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": [
+        "app.main:app",
+        "--reload",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18765"
+      ],
+      "cwd": "${workspaceFolder}/src/backend",
+      "env": {
+        "NOTEBOOK_DEV_MODE": "1",
+        "NOTEBOOK_API_TOKEN": "dev-local-token",
+        "NOTEBOOK_WORKSPACE_ROOT": "./local_workspace",
+        "PYTHONUTF8": "1"
+      },
+      "justMyCode": true
+    },
+    {
+      "name": "Frontend: Web Browser (Vite 127.0.0.1:1420)",
+      "type": "msedge",
+      "request": "launch",
+      "url": "http://127.0.0.1:1420",
+      "webRoot": "${workspaceFolder}/src/frontend/src",
+      "preLaunchTask": "frontend:vite-dev"
+    },
+    {
+      "name": "Desktop: Tauri 2.0 WebView2 (Attach 9222)",
+      "type": "msedge",
+      "request": "attach",
+      "port": 9222,
+      "urlFilter": "http://127.0.0.1:1420/*",
+      "webRoot": "${workspaceFolder}/src/frontend/src",
+      "preLaunchTask": "frontend:tauri-dev"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Fullstack: Backend + Web Browser",
+      "configurations": [
+        "Backend: FastAPI (NAenv Uvicorn --reload)",
+        "Frontend: Web Browser (Vite 127.0.0.1:1420)"
+      ],
+      "stopAll": true
+    },
+    {
+      "name": "Fullstack: Backend + Tauri 2.0 Desktop",
+      "configurations": [
+        "Backend: FastAPI (NAenv Uvicorn --reload)",
+        "Desktop: Tauri 2.0 WebView2 (Attach 9222)"
+      ],
+      "stopAll": true
+    }
+  ]
+}

@@ -750,7 +750,8 @@ async def update_note(
     abs_path = resolve_safe_path(nb_root, doc["rel_path"])
     if abs_path.exists() and payload.expected_mtime_ns is not None:
         current_mtime = abs_path.stat().st_mtime_ns
-        if current_mtime != payload.expected_mtime_ns:
+        # Tolerate up to 1024 ns for JS IEEE-754 float64 JSON round-trip rounding (~256 ns ULP at 1.8e18)
+        if abs(current_mtime - payload.expected_mtime_ns) > 1024:
             raise AppError(
                 ErrorCode.VALIDATION_ERROR,
                 "笔记已被外部程序修改，存在写入冲突，请刷新后重试或覆盖保存",

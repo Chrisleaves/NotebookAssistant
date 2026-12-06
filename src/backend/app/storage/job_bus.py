@@ -1,8 +1,9 @@
-"""In-memory background job status tracker and per-notebook async SSE event bus."""
+"""In-memory background job status tracker and thread-safe per-notebook async SSE event bus."""
 
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,12 +34,27 @@ class JobRecord:
         }
 
 
+def _enqueue_payload(queue: asyncio.Queue[dict[str, Any]], payload: dict[str, Any]) -> None:
+    if queue.full():
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+    try:
+        queue.put_nowait(payload)
+    except asyncio.QueueFull:
+        pass
+
+
 class JobEventBus:
-    """Tracks background jobs and broadcasts SSE events scoped by notebook_id."""
+    """Tracks background jobs and broadcasts SSE events scoped by notebook_id (thread-safe)."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._jobs: dict[str, JobRecord] = {}
-        self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = defaultdict(set)
+        self._subscribers: dict[
+            str, dict[asyncio.Queue[dict[str, Any]], asyncio.AbstractEventLoop | None]
+        ] = defaultdict(dict)
 
     def create_job(self, notebook_id: str, job_type: str, message: str = "") -> JobRecord:
         record = JobRecord(
@@ -49,7 +65,8 @@ class JobEventBus:
             progress=0.0,
             message=message,
         )
-        self._jobs[record.job_id] = record
+        with self._lock:
+            self._jobs[record.job_id] = record
         return record
 
     def update_job(
@@ -61,48 +78,66 @@ class JobEventBus:
         message: str | None = None,
         result: dict[str, Any] | None = None,
     ) -> JobRecord | None:
-        record = self._jobs.get(job_id)
-        if record is None:
-            return None
-        if status is not None:
-            record.status = status
-        if progress is not None:
-            record.progress = max(0.0, min(1.0, progress))
-        if message is not None:
-            record.message = message
-        if result is not None:
-            record.result = result
-        record.updated_at = utc_now_iso()
-        return record
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None:
+                return None
+            if status is not None:
+                record.status = status
+            if progress is not None:
+                record.progress = max(0.0, min(1.0, progress))
+            if message is not None:
+                record.message = message
+            if result is not None:
+                record.result = result
+            record.updated_at = utc_now_iso()
+            return record
 
     def get_job(self, notebook_id: str, job_id: str) -> JobRecord | None:
-        record = self._jobs.get(job_id)
-        if record is None or record.notebook_id != notebook_id:
-            return None
-        return record
+        with self._lock:
+            record = self._jobs.get(job_id)
+            if record is None or record.notebook_id != notebook_id:
+                return None
+            return record
 
     def subscribe(self, notebook_id: str) -> asyncio.Queue[dict[str, Any]]:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)
-        self._subscribers[notebook_id].add(queue)
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        with self._lock:
+            self._subscribers[notebook_id][queue] = loop
         return queue
 
     def unsubscribe(self, notebook_id: str, queue: asyncio.Queue[dict[str, Any]]) -> None:
-        subs = self._subscribers.get(notebook_id)
-        if subs:
-            subs.discard(queue)
-            if not subs:
-                self._subscribers.pop(notebook_id, None)
+        with self._lock:
+            subs = self._subscribers.get(notebook_id)
+            if subs:
+                subs.pop(queue, None)
+                if not subs:
+                    self._subscribers.pop(notebook_id, None)
 
     def publish(self, notebook_id: str, event: str, data: dict[str, Any]) -> None:
-        subs = list(self._subscribers.get(notebook_id, ()))
+        with self._lock:
+            subs = list(self._subscribers.get(notebook_id, {}).items())
+        if not subs:
+            return
+
         payload = {"event": event, "data": data}
-        for queue in subs:
-            if queue.full():
-                try:
-                    queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
-            try:
-                queue.put_nowait(payload)
-            except asyncio.QueueFull:
-                pass
+        try:
+            current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+
+        for queue, sub_loop in subs:
+            if sub_loop is not None and not sub_loop.is_closed():
+                if current_loop is sub_loop:
+                    _enqueue_payload(queue, payload)
+                else:
+                    try:
+                        sub_loop.call_soon_threadsafe(_enqueue_payload, queue, payload)
+                    except RuntimeError:
+                        pass
+            else:
+                _enqueue_payload(queue, payload)

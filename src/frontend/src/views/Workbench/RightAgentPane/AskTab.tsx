@@ -200,6 +200,7 @@ export function AskTab({ notebookId }: AskTabProps) {
     const controller = new AbortController();
     beginStream(controller);
 
+    let hadStreamError = false;
     try {
       await streamChatMessage(
         notebookId,
@@ -211,6 +212,9 @@ export function AskTab({ notebookId }: AskTabProps) {
           model_override: null,
         },
         (evt) => {
+          if (evt.event === 'error') {
+            hadStreamError = true;
+          }
           applySseEvent(evt);
         },
         controller.signal
@@ -218,7 +222,15 @@ export function AskTab({ notebookId }: AskTabProps) {
       await queryClient.invalidateQueries({ queryKey: ['messages', notebookId, sessionId] });
       await queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
       await queryClient.invalidateQueries({ queryKey: ['usage'] });
-      endStream();
+      if (hadStreamError) {
+        // 仅在尚未输出任何正文/思考链时清空空草稿；已有部分输出则保留展示 (01-API-CONTRACT §3.4)
+        const draft = useChatStore.getState().streamingDraft;
+        if (!draft || (!draft.content && !draft.reasoning_content)) {
+          endStream();
+        }
+      } else {
+        endStream();
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         pushToast('已中止本次流式生成', 'info');
@@ -284,7 +296,12 @@ export function AskTab({ notebookId }: AskTabProps) {
     },
     streaming = false
   ) => {
-    const isRefusal = msg.content.includes('依据不足') || msg.content.includes('已拒答');
+    const isRefusal =
+      msg.model_id === 'strict_refusal' ||
+      msg.content.includes('依据不足') ||
+      msg.content.includes('已拒答') ||
+      msg.content.includes('未提及相关内容') ||
+      msg.content.includes('无法基于资料作答');
 
     return (
       <div
@@ -514,14 +531,14 @@ export function AskTab({ notebookId }: AskTabProps) {
       <div className="shrink-0 border-t border-border bg-elevated p-2.5 space-y-2">
         {/* Transparent Grounding Status Strip */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-border bg-canvas px-2.5 py-1.5 text-[11px]">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="whitespace-nowrap text-secondary-foreground tabular-nums">
               已勾选 <strong className="text-foreground">{selectedSourceIds.length}</strong> 份来源 · 约{' '}
               <strong className="font-mono text-foreground">{formatTokenCount(totalTokens)}</strong> tokens
             </span>
             <Badge
               variant={recommendedMode === 'zero_loss' ? 'zeroloss' : 'hybrid'}
-              className="py-0 text-[10px]"
+              className="py-0 text-[10px] whitespace-nowrap"
             >
               {recommendedMode === 'zero_loss' ? '全量原文直注 (低幻觉最优)' : '目录树 + 全文检索'}
             </Badge>

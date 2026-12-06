@@ -756,6 +756,37 @@ class NotebookDB:
                 (target_id, wl["id"]),
             )
 
+    def list_studio_artifacts(self, artifact_type: str | None = None) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            if artifact_type:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM studio_artifacts
+                    WHERE artifact_type = ?
+                    ORDER BY updated_at DESC
+                    """,
+                    (artifact_type,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM studio_artifacts ORDER BY updated_at DESC"
+                ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "artifact_type": row["artifact_type"],
+                "title": row["title"],
+                "rel_path": row["rel_path"],
+                "export_rel_path": row["export_rel_path"],
+                "source_ids": json.loads(row["source_ids_json"] or "[]"),
+                "status": row["status"],
+                "meta": json.loads(row["meta_json"] or "{}"),
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+
     @staticmethod
     def _doc_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         return {

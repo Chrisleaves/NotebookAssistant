@@ -241,11 +241,29 @@ class TestFullMVPWorkflowE2E:
 
         r_raw = await api_client.get(
             prev["raw_url"],
-            headers={**auth_headers, "Range": "bytes=0-31"},
+            headers={**auth_headers, "Origin": "http://127.0.0.1:1420", "Range": "bytes=0-31"},
         )
         assert r_raw.status_code == 206
         assert len(r_raw.content) == 32
         assert r_raw.content.startswith(b"%PDF")
+        expose = r_raw.headers.get("access-control-expose-headers", "").lower()
+        assert "accept-ranges" in expose and "content-range" in expose
+
+        # Phase 1 read-only Studio artifacts endpoint returns 200 OK empty list
+        r_studio = await api_client.get(
+            f"/api/v1/notebooks/{nb_id}/studio/artifacts",
+            headers=auth_headers,
+        )
+        assert r_studio.status_code == 200
+        assert r_studio.json()["data"]["items"] == []
+
+        r_studio_bad = await api_client.get(
+            f"/api/v1/notebooks/{nb_id}/studio/artifacts",
+            headers=auth_headers,
+            params={"type": "invalid_type"},
+        )
+        assert r_studio_bad.status_code == 400
+        assert r_studio_bad.json()["error"]["code"] == "VALIDATION_ERROR"
 
         # 5. Global search finds indexed content across notebooks
         r_search = await api_client.get(
@@ -281,6 +299,15 @@ class TestFullMVPWorkflowE2E:
         assert r_n2_get.status_code == 200
         assert len(r_n2_get.json()["data"]["backlinks"]) == 1
         assert r_n2_get.json()["data"]["backlinks"][0]["source_doc_id"] == n1["document_id"]
+
+        # JS IEEE-754 float64-rounded expected_mtime_ns must succeed without false 409 conflict
+        js_rounded_mtime = int(float(n1["mtime_ns"]))
+        r_js_save = await api_client.put(
+            f"/api/v1/notebooks/{nb_id}/notes/{n1['document_id']}",
+            headers=auth_headers,
+            json={"content": "# 总览\n参见 [[细则]]。\n", "expected_mtime_ns": js_rounded_mtime},
+        )
+        assert r_js_save.status_code == 200
 
         # Stale expected_mtime_ns triggers 409 conflict
         r_conflict = await api_client.put(
@@ -621,4 +648,24 @@ class TestAdvancedContractEdgeCases:
         cits = next(p["items"] for e, p in evs if e == "citations")
         assert len(cits) == 1
         assert cits[0]["page_no"] == 2
+
+    @pytest.mark.asyncio
+    async def test_job_event_bus_cross_thread_publish_wakes_subscriber(self):
+        from app.storage.job_bus import JobEventBus
+
+        bus = JobEventBus()
+        q = bus.subscribe("nb_thread_test")
+        try:
+            await asyncio.to_thread(
+                bus.publish,
+                "nb_thread_test",
+                "index_completed",
+                {"document_id": "doc_1", "index_status": "ready"},
+            )
+            msg = await asyncio.wait_for(q.get(), timeout=2.0)
+            assert msg["event"] == "index_completed"
+            assert msg["data"]["document_id"] == "doc_1"
+        finally:
+            bus.unsubscribe("nb_thread_test", q)
+
 

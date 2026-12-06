@@ -9,11 +9,11 @@
 # NotebookAssistant
 
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
-融合 **NotebookLM 式极低幻觉来源研读与溯源** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
+融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.1-2563EB.svg)](#路线图)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#后端启动conda-naenv)
-[![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#前端与桌面窗口启动)
+[![Version](https://img.shields.io/badge/version-v0.0.3-2563EB.svg)](#路线图)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
+[![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
 
 </div>
@@ -22,12 +22,19 @@
 
 ## 核心特性
 
-- **两级统一桌面体验**：启动即见 **Level 1 Notebook 大厅**（卡片网格、标签/置顶筛选与跨本 `Ctrl+K` 全局检索），点击平滑进入 **Level 2 单本 IDE 式三栏工作台**，各 Notebook 索引与对话物理隔离，杜绝跨库串味。
-- **工程化本地目录树（Local-First）**：所有原始资料（`sources/`）、Markdown 笔记（`notes/`）与产物（`studio/`）均以真实文件落盘，天然兼容 Obsidian 直接打开与 Git 管理；SQLite（WAL + FTS5 trigram）仅作单本可重建索引库。
-- **多格式本地文档解析**：原生支持解析电子版 **PDF**（提取页码、TOC 与归一化坐标框 `bbox`，自动检测扫描页）、**Word（`.docx`）**（标题层级与 Markdown 表格）、**PPT（`.pptx`）**（正文、表格与演讲者备注）与 **Markdown（`.md`）**（Frontmatter 与 `[[双链]]`）。
-- **极低幻觉来源溯源（Strict Grounding）**：左侧项目树显式勾选来源作用域（Source Scope）；回答严格限定在勾选文档内，支持全量原文直注（Zero-Loss）与 FTS5 混合检索自动切换、流式锚点重写校验（剔除伪造引用）及点击引用气泡 `[1]` 联动中栏 PDF 跳页高亮；缺乏依据时强制显式拒答。
-- **多厂商 API Key 路由与安全托管**：开箱预置 **DeepSeek**（支持 `deepseek-reasoner` 思考链折叠展示）、**小米 MiMo**、**OpenAI / ChatGPT** 及任意 OpenAI-Compatible 端点；全部密钥通过 `keyring` 托管于 **Windows Credential Manager（系统凭据管理器）**，磁盘零明文存储。
-- **精致桌面交互**：采用 Minimalism & Swiss Style 浅色纸张 / 深色护眼双主题、方案 B3 钢笔花体 `NA` 矢量徽标与首帧零 JS 依赖的手写闪光开屏动画。
+- **两级统一桌面体验**：启动即见 **Level 1 Notebook 大厅**（卡片网格、标签/置顶筛选与跨本 `Ctrl+K` 全局检索），点击平滑进入 **Level 2 单本 IDE 式三栏工作台**；各 Notebook 索引、对话与 Studio 产物物理隔离，杜绝跨库串味。
+- **工程化本地目录树（Local-First）**：所有原始资料（`sources/`）、Markdown 笔记（`notes/`）与 Studio 产物（`studio/`）均以真实文件落盘，天然兼容 Obsidian 直接打开与 Git 管理；SQLite（WAL + FTS5 trigram）仅作单本可重建索引库，并配合 Tauri `notify` 实时监听磁盘文件变动。
+- **多格式文档解析与按需视觉兜底**：原生解析电子版 **PDF**（提取页码、TOC 与归一化坐标框 `bbox`，自动检测扫描页）、**Word（`.docx`）**（标题层级与 Markdown 表格）、**PPT（`.pptx`）**（正文、表格与演讲者备注）与 **Markdown（`.md`）**（Frontmatter 与 `[[双链]]`）；遇到扫描页或图表密集页时，自动触发确认弹窗并按需转图调用多模态视觉模型转写，结果按 `SHA-256 + 页码` 缓存去重。
+- **三层极低幻觉溯源（Strict Grounding）**：左侧工程树显式勾选来源作用域（Source Scope）；回答严格限定在勾选文件内，支持 **Zero-Loss 全量原文直注 ↔ PageIndex 目录树多步翻页 + FTS5 混合检索** 自适应切换、流式锚点校验（拦截伪造引用）、点击 `[1]` 气泡联动中栏 PDF 跳页高亮，以及可选 **`rag-critic` 严苛核查审计**（断言拆解 → 证据蕴含判定 → 自动剔除/改写无依据句）与无依据强制拒答。
+- **Studio 产物三件套（四画布实时交互）**：
+  - **深度研读报告**：两阶段大纲审阅编辑 → 分节流式溯源撰写 → 一键导出规整 `.docx` / `.pdf` 或转存为 Obsidian 笔记；
+  - **演示文稿 PPT**：强约束 `DeckSchema` 逐页 SSE 推送（7 种版式 × 3 套主题）→ 中栏 16:9 HTML 幻灯片实时预览、行内微调与单页 AI 重写 → `python-pptx` 编译原生可编辑 `.pptx` 并直接调用本机 PowerPoint / WPS 打开；
+  - **知识卡片与思维导图**：概念卡网格、3D 翻转问答闪卡自测、跨文档对比矩阵及可缩放交互式 SVG 层级思维导图，每项均带原文档出处直达链接并支持一键沉淀至 `notes/`。
+- **独立「应用设置」与「大模型设置」渐进式向导**：
+  - 顶栏清晰分离 **应用设置**（外观主题、工作区目录、低幻觉与视觉默认阈值）与 **大模型设置**（已建模型列表、任务槽位路由、Token 用量与预估费用）；
+  - 大模型配置采用 **已建列表 → `+ 新建大模型设置` 选择厂商 → 输入 Key 实时拉取可用模型（`/models/fetch`，自动区分对话/推理/音频/向量类别）→ 下拉选定模型测试连通 → 保存** 流畅向导；
+  - 原生适配 **DeepSeek**、**小米 MiMo**（支持按量与 Token Plan 双端点一键切换及 `api-key` + `Bearer` 双鉴权头，支持同厂商多实例配置）、**OpenAI / ChatGPT** 及任意 OpenAI-Compatible 端点；全部密钥通过 `keyring` 加密托管于 **Windows Credential Manager（系统凭据管理器）**，磁盘零明文存储。
+- **精致桌面交互**：采用 Minimalism & Swiss Style 浅色纸张 / 深色护眼双主题、方案 B3 钢笔花体 `NA` 矢量徽标（含 7 档分辨率 `.ico` 桌面图标）与首帧零 JS 依赖的 Apple 风格手写闪光开屏动画。
 
 ---
 
@@ -36,26 +43,30 @@
 ```mermaid
 flowchart LR
     subgraph Desktop["Windows 桌面端 (Tauri 2.0 + React 19 / TS)"]
-        UI["Level 1 大厅 & Level 2 三栏工作台\n(工程树 / CodeMirror 6 + PDF.js / Ask & Studio)"]
-        IPC["Tauri 原生桥接 (文件选择 / 目录监听 notify)"]
+        UI["Level 1 大厅 & Level 2 三栏工作台\n(工程树 / CodeMirror 6 + PDF.js + Studio 四画布 / Ask & Studio)"]
+        Settings["独立双设置体系\n(应用设置 / 大模型设置向导 + 四槽位 + 用量统计)"]
+        IPC["Tauri 原生桥接 (文件选择 / 默认软件打开 / 目录监听 notify)"]
     end
 
     subgraph Engine["本地 AI 与文档引擎 (Python FastAPI)"]
-        Parser["多格式解析器\n(PyMuPDF / python-docx / python-pptx / MD)"]
-        Agent["低幻觉溯源 Agent\n(PydanticAI + Zero-Loss / FTS5 + 引用校验)"]
-        Router["多厂商 LLM 路由\n(DeepSeek / MiMo / ChatGPT / Custom)"]
+        Parser["多格式解析 & 视觉兜底\n(PyMuPDF / docx / pptx / MD + vision_cache)"]
+        Agent["低幻觉溯源 Agent\n(PydanticAI + Zero-Loss / PageIndex 树检索 / Critic 核查)"]
+        Studio["Studio 生成管线\n(报告 .docx·.pdf / DeckSchema -> .pptx / 卡片与导图)"]
+        Router["多厂商 LLM 路由 & 动态 /models/fetch\n(DeepSeek / MiMo / OpenAI / Custom)"]
         Vault["Windows Credential Manager (keyring)"]
     end
 
     subgraph Storage["Local-First 本地工作区"]
         Files["notebooks/<id>/ (sources · notes · studio)"]
-        DB[".notebook/index.sqlite (WAL + FTS5)"]
+        DB[".notebook/index.sqlite (WAL + FTS5 + vision_cache)"]
     end
 
     UI <-->|"HTTP REST + SSE (127.0.0.1 + Bearer Token)"| Engine
+    Settings <-->|"HTTP REST"| Engine
     UI <-->|"Tauri IPC"| IPC
     Parser <--> Files
     Agent <--> DB
+    Studio --> Files
     Router <--> Vault
 ```
 
@@ -65,9 +76,9 @@ flowchart LR
 |---|---|
 | 桌面壳 | Tauri 2.0 (Rust + Windows WebView2) |
 | 前端工作台 | React 19、TypeScript、Vite、Tailwind CSS、Radix UI / shadcn、Zustand、TanStack Query |
-| 编辑与文档预览 | CodeMirror 6（Markdown 与 `[[双链]]`）、PDF.js（归一化 `bbox` 脉冲高亮） |
+| 编辑与可视化画布 | CodeMirror 6（Markdown 与 `[[双链]]`）、PDF.js（归一化 `bbox` 脉冲高亮）、容器自适应 Studio 四画布 |
 | 后端引擎 | Python 3.11+ (3.13)、FastAPI、Uvicorn、Pydantic v2、PydanticAI、SSE |
-| 解析与存储 | PyMuPDF (`fitz`)、`python-docx`、`python-pptx`、SQLite (WAL + FTS5 trigram)、Windows `keyring` |
+| 解析、导出与存储 | PyMuPDF (`fitz`)、`python-docx`、`python-pptx`、SQLite (WAL + FTS5 trigram)、Windows `keyring` |
 
 ---
 
@@ -78,28 +89,30 @@ flowchart LR
 ├── README.md
 ├── .gitignore
 └── src/
-    ├── backend/                  # Python FastAPI 后端与文档/Agent 引擎
+    ├── backend/                  # Python FastAPI 后端与 AI/文档/Studio 引擎
     │   ├── pyproject.toml        # 后端依赖声明
-    │   ├── app/                  # api / agent / core / parsers / providers / retrieval / storage
-    │   └── tests/                # pytest 自动化测试套件 (31 tests)
+    │   ├── app/                  # api / agent (grounded + critic) / core / parsers (+ vision_fallback)
+    │   │                         # providers (+ /models/fetch) / retrieval (+ tree_navigator) / storage / studio
+    │   └── tests/                # pytest 自动化测试套件 (53 tests)
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
         ├── index.html            # 内联 B3 手写闪光开屏动画与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo (light / dark / favicon)
-        ├── src/                  # HomeHub / Workbench / API & SSE Client / Mock Adapter / Vitest
-        └── src-tauri/            # Tauri 2.0 Rust 壳源码与多尺寸 Windows 图标 (.png / .ico)
+        ├── src/                  # HomeHub / Workbench (+ StudioCanvas 四画布) / AppSettingsModal
+        │                         # ModelSettingsModal (渐进式向导) / API & SSE Client / Mock / Vitest (32 tests)
+        └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
 ---
 
 ## 本地开发快速启动
 
-开发阶段直接在 VSCode 源码模式下运行和调试（默认数据目录为项目根目录下的 `./local_workspace`，已在 `.gitignore` 中忽略）。
+开发阶段直接在源码模式下运行和调试（默认数据目录为项目根目录下的 `./local_workspace`，已在 `.gitignore` 中忽略）。
 
 ### 前置依赖
 - **Python `>= 3.11`**（推荐使用 Conda 创建独立环境 `NAenv`）
 - **Node.js `>= 20 LTS`** + **npm `>= 10`**
-- **Rust (`rustup` / `cargo`)** + **Visual Studio C++ Build Tools**（仅运行 `npm run tauri dev` 原生桌面窗口或后续打包 `.exe` 时需要；纯浏览器 `npm run dev` 调试无需 Rust）
+- **Rust (`rustup` / `cargo`)** + **Visual Studio C++ Build Tools**（运行 `npm run tauri dev` 原生桌面窗口或后续打包 `.exe` 时需要；纯浏览器 `npm run dev` 调试无需 Rust）
 
 ### 1. 后端启动（Conda `NAenv`）
 
@@ -112,7 +125,7 @@ conda activate NAenv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 
-# 运行后端自动化测试
+# 运行后端全量自动化测试 (53 tests)
 python -m pytest -v
 
 # 启动本地开发服务（支持热重载与 Swagger 调试）
@@ -121,7 +134,7 @@ $env:NOTEBOOK_API_TOKEN="dev-local-token"
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
 ```
 
-启动后可访问 `http://127.0.0.1:18765/docs` 查看与调试全部 API。
+启动后可访问 `http://127.0.0.1:18765/docs` 查看与调试全部 REST / SSE 接口。
 
 ### 2. 前端与桌面窗口启动
 
@@ -131,33 +144,39 @@ cd src/frontend
 # 首次安装局部依赖
 npm install
 
-# 方式 A：浏览器开发调试（默认 .env.development 中 VITE_USE_MOCK=1 为独立 Mock 预览；改为 0 即直连本地 18765 后端）
-npm run dev
-
-# 方式 B：启动原生 Windows Tauri 桌面窗口（需本机已装 Rust + MSVC）
+# 方式 A：启动原生 Windows Tauri 2.0 桌面窗口（默认 .env.development 为 VITE_USE_MOCK=0，直连本地 18765 后端）
 npm run tauri dev
 
-# 类型检查、单元测试与构建验收
-npm run typecheck
-npm test
-npm run build
+# 方式 B：浏览器联调模式（打开 http://127.0.0.1:1420）
+npm run dev
+
+# 方式 C：无需后端与 API Key，临时 Mock 模式快速演示完整 UI 与四大 Studio 画布
+$env:VITE_USE_MOCK="1"
+npm run dev
+
+# 一键运行类型检查、32 项 Vitest 单测与生产构建验收
+npm run verify
 ```
 
 ---
 
 ## 安全与隐私说明
 
-- **本地数据主权**：所有原始文档、Markdown 笔记与对话记录均仅存于你本机工作区，无第三方云端托管。
-- **密钥零明文落盘**：各大厂商 API Key 均通过 Python `keyring` 加密写入 **Windows 凭据管理器**，前端与磁盘配置文件中绝不回显或保存明文密钥。
+- **本地数据主权**：所有原始文档、Markdown 笔记、Studio 产物与对话记录均仅存于你本机工作区，无第三方云端托管。
+- **密钥零明文落盘**：各大厂商 API Key 均通过 Python `keyring` 加密写入 **Windows 凭据管理器**（服务名 `NotebookAssistant.LLMProviders`），项目目录与接口响应中绝不出现明文密钥。
 - **安全删除与路径防越界**：文件操作强制限制在当前 Notebook 目录边界内，删除默认移入 Windows 回收站。
 
 ---
 
 ## 路线图
 
-- [x] **Phase 1（`v0.0.1` MVP）**：两级视图大厅与三栏工作台、PDF/Word/PPT/MD 解析、SQLite WAL + FTS5、Windows 凭据管理器托管多厂商 API Key、Zero-Loss 低幻觉流式溯源与 PDF `bbox` 跳页高亮、方案 B3 矢量徽标与手写闪光开屏动画。
-- [ ] **Phase 2（Studio 与大文档进阶）**：深度报告两阶段生成与 `.docx` 导出、PPT 结构化大纲预览微调与 `python-pptx` 原生导出、知识卡片与思维导图、扫描 PDF 多模态视觉按需兜底、PageIndex 目录树多步检索与严苛 Critic 核查开关。
-- [ ] **Phase 3（深度知识库与独立交付）**：双向链接图谱（Graph View）、跨本全局检索增强、自定义 `.pptx` 母版导入、Python Sidecar 封装与独立 Windows `.exe`（NSIS/MSI）安装包构建。
+- [x] **Phase 1（`v0.0.1` MVP）**：两级视图大厅与三栏工作台、PDF/Word/PPT/MD 解析、SQLite WAL + FTS5、Windows 凭据管理器托管多厂商 API Key、Zero-Loss 低幻觉流式溯源与 PDF `bbox` 跳页高亮、方案 B3 矢量徽标与 Apple 风格手写闪光开屏动画。
+- [x] **Phase 2（`v0.0.2` / `v0.0.3`）**：
+  - Tauri 2.0 Windows 桌面壳真机联调与目录监听闭环；
+  - Studio 三件套与四大交互画布（两阶段深度报告 + `.docx`/`.pdf` 导出、PPT 7 版式 × 3 主题实时预览微调与原生 `.pptx` 编译导出、概念卡/3D 翻转闪卡/对比矩阵、交互式 SVG 思维导图及一键转存 Notes）；
+  - 扫描页按需多模态视觉兜底与 SHA-256 缓存、PageIndex 目录树多步检索、`rag-critic` 严苛核查审计与 Token 用量统计；
+  - 动态拉取可用模型（`/models/fetch`）、DeepSeek / 小米 MiMo（双端点 + 双鉴权头）/ OpenAI 官方规范适配，以及独立「应用设置」与「大模型设置」渐进式向导重构。
+- [ ] **Phase 3（深度知识库与独立交付）**：Obsidian 双向链接图谱（Graph View）、自定义 `.pptx` 企业/学术母版导入、可选云端 Embedding 混合召回、Python Sidecar 守护封装与独立 Windows `.exe`（NSIS/MSI）安装包构建。
 
 ---
 

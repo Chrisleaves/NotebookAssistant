@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+src/backend/build/
+src/backend/dist/
+
+# Node / Frontend / Tauri
+node_modules/
+src/frontend/dist/
+src/frontend/.vite/
+src/frontend/src-tauri/target/
+src/frontend/src-tauri/gen/schemas/
+src/frontend/src-tauri/binaries/*.exe
+*.tsbuildinfo
+
+# Local secrets & runtime env overrides
+.env
+.env.local
+.env.*.local
+!src/frontend/.env.development.example
+
+# Local test workspace data & SQLite runtime files
+local_workspace/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.log

@@ -9,11 +9,23 @@ from typing import Any, AsyncIterator, Callable
 from pydantic_ai import Agent, RunContext
 
 from app.agent.citation_verifier import StreamingCitationRewriter
+from app.agent.critic_node import CriticOverrideFn, run_critic_verification
 from app.core.envelope import AppError
 from app.core.token_counter import count_tokens, estimate_cost_usd
 from app.providers.gateway import ProviderGateway, ResolvedModelTarget, StreamDelta
-from app.retrieval.context_packer import PackedContext, pack_scoped_context
+from app.retrieval.context_packer import (
+    PackedContext,
+    build_packed_context_from_units,
+    pack_scoped_context,
+)
 from app.retrieval.fts_search import search_scoped_units
+from app.retrieval.router import choose_grounding_mode
+from app.retrieval.tree_navigator import (
+    TreeNavigatorOverrideFn,
+    get_scoped_doc_tree,
+    navigate_scoped_trees,
+    read_scoped_source_pages,
+)
 from app.storage.sqlite_db import NotebookDB
 
 logger = logging.getLogger(__name__)
@@ -63,19 +75,7 @@ def tool_list_scoped_sources(deps: GroundedDeps) -> list[dict[str, Any]]:
 
 def tool_get_doc_tree(deps: GroundedDeps, document_id: str) -> list[dict[str, Any]]:
     """Return hierarchical TOC tree nodes ONLY if document_id is in deps.scoped_source_ids."""
-    if document_id not in deps.scoped_source_ids:
-        return []
-    with deps.db.connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, parent_id, title, level, page_start, page_end, summary, token_count
-            FROM doc_tree_nodes
-            WHERE document_id = ?
-            ORDER BY sort_order ASC
-            """,
-            (document_id,),
-        ).fetchall()
-    return [dict(r) for r in rows]
+    return get_scoped_doc_tree(deps.db, deps.scoped_source_ids, document_id)
 
 
 def tool_search_scoped_chunks(
@@ -106,21 +106,20 @@ def tool_read_source_pages(
     page_end: int,
 ) -> list[dict[str, Any]]:
     """Read continuous pages (max 8 pages per call) strictly inside deps.scoped_source_ids."""
-    if document_id not in deps.scoped_source_ids:
-        return []
-    start = max(1, int(page_start))
-    end = min(start + 7, max(start, int(page_end)))
-    with deps.db.connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT id AS unit_id, document_id, anchor_code, page_no, heading_path, content
-            FROM source_units
-            WHERE document_id = ? AND page_no >= ? AND page_no <= ?
-            ORDER BY unit_index ASC
-            """,
-            (document_id, start, end),
-        ).fetchall()
-    return [dict(r) for r in rows]
+    units = read_scoped_source_pages(
+        deps.db, deps.scoped_source_ids, document_id, page_start, page_end
+    )
+    return [
+        {
+            "unit_id": u["unit_id"],
+            "document_id": u["document_id"],
+            "anchor_code": u["anchor_code"],
+            "page_no": u["page_no"],
+            "heading_path": u["heading_path"],
+            "content": u["content"],
+        }
+        for u in units
+    ]
 
 
 def build_pydantic_grounded_agent(model: Any):
@@ -222,17 +221,94 @@ async def run_grounded_chat_stream(
     zero_loss_token_limit: int = 48000,
     pricing_overrides: dict[str, dict[str, float]] | None = None,
     stream_override: StreamOverrideFn | None = None,
+    critic_override: CriticOverrideFn | None = None,
+    tree_navigator_override: TreeNavigatorOverrideFn | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Execute the full Phase 1 grounded chat pipeline, yielding (sse_event, payload_dict) tuples."""
-    packed = pack_scoped_context(
-        db=db,
-        scoped_source_ids=scoped_source_ids,
-        query=query,
-        zero_loss_token_limit=zero_loss_token_limit,
+    """Execute the grounded chat pipeline (Zero-Loss / PageIndex Tree-Hybrid + optional Critic loop)."""
+    # Resolve valid scoped docs and determine grounding mode
+    scoped_docs: list[dict[str, Any]] = []
+    seen_doc_ids: set[str] = set()
+    for did in scoped_source_ids:
+        if did in seen_doc_ids:
+            continue
+        doc = db.get_document(did)
+        if doc is not None:
+            seen_doc_ids.add(did)
+            scoped_docs.append(doc)
+
+    valid_ids = [d["id"] for d in scoped_docs]
+    total_scope_tokens = sum(int(d["token_count"] or 0) for d in scoped_docs)
+    grounding_mode = (
+        choose_grounding_mode(total_scope_tokens, zero_loss_token_limit)
+        if scoped_docs
+        else "zero_loss"
     )
 
-    # Resolve provider target (unless we short-circuit on empty scope/no units)
-    if not packed.scoped_source_ids or not packed.exposed_anchors:
+    if not scoped_docs:
+        packed = pack_scoped_context(
+            db=db,
+            scoped_source_ids=[],
+            query=query,
+            zero_loss_token_limit=zero_loss_token_limit,
+        )
+        refusal_text = build_no_evidence_refusal(packed)
+        yield (
+            "meta",
+            {
+                "message_id": message_id,
+                "grounding_mode": packed.grounding_mode,
+                "scoped_count": 0,
+                "provider_id": "local_guardrail",
+                "model": "strict_refusal",
+            },
+        )
+        yield ("status", {"stage": "retrieving", "detail": "检查已勾选来源文档..."})
+        yield ("token", {"delta": refusal_text})
+        yield ("citations", {"items": []})
+        refusal_critic = (
+            {
+                "passed": True,
+                "grounding_score": 1.0,
+                "revised": False,
+                "removed_claims": [],
+            }
+            if strict_verify
+            else None
+        )
+        if refusal_critic is not None:
+            yield ("critic", refusal_critic)
+        db.add_message(
+            message_id=message_id,
+            session_id=session_id,
+            role="assistant",
+            content=refusal_text,
+            scoped_source_ids=[],
+            grounding_mode=packed.grounding_mode,
+            citations=[],
+            critic_report=refusal_critic,
+            provider_id="local_guardrail",
+            model_id="strict_refusal",
+        )
+        yield (
+            "done",
+            {
+                "message_id": message_id,
+                "usage": {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "estimated_cost_usd": 0.0,
+                },
+            },
+        )
+        return
+
+    # Quick check whether scoped docs contain any extracted units at all
+    if not db.list_units_for_documents(valid_ids):
+        packed = build_packed_context_from_units(
+            docs=scoped_docs,
+            selected_units=[],
+            grounding_mode=grounding_mode,
+        )
         refusal_text = build_no_evidence_refusal(packed)
         yield (
             "meta",
@@ -244,25 +320,21 @@ async def run_grounded_chat_stream(
                 "model": "strict_refusal",
             },
         )
-        yield (
-            "status",
-            {
-                "stage": "retrieving",
-                "detail": "检查已勾选来源文档...",
-            },
-        )
+        yield ("status", {"stage": "retrieving", "detail": "检查已勾选来源文档..."})
         yield ("token", {"delta": refusal_text})
         yield ("citations", {"items": []})
-        if strict_verify:
-            yield (
-                "critic",
-                {
-                    "passed": True,
-                    "grounding_score": 1.0,
-                    "revised": False,
-                    "removed_claims": [],
-                },
-            )
+        refusal_critic = (
+            {
+                "passed": True,
+                "grounding_score": 1.0,
+                "revised": False,
+                "removed_claims": [],
+            }
+            if strict_verify
+            else None
+        )
+        if refusal_critic is not None:
+            yield ("critic", refusal_critic)
         db.add_message(
             message_id=message_id,
             session_id=session_id,
@@ -271,6 +343,7 @@ async def run_grounded_chat_stream(
             scoped_source_ids=packed.scoped_source_ids,
             grounding_mode=packed.grounding_mode,
             citations=[],
+            critic_report=refusal_critic,
             provider_id="local_guardrail",
             model_id="strict_refusal",
         )
@@ -304,24 +377,53 @@ async def run_grounded_chat_stream(
         "meta",
         {
             "message_id": message_id,
-            "grounding_mode": packed.grounding_mode,
-            "scoped_count": len(packed.scoped_source_ids),
+            "grounding_mode": grounding_mode,
+            "scoped_count": len(valid_ids),
             "provider_id": target.provider_id,
             "model": target.model,
         },
     )
 
-    doc_names = "、".join(f"《{m['document_name']}》" for m in packed.source_manifest[:3])
-    if len(packed.source_manifest) > 3:
-        doc_names += f" 等 {len(packed.source_manifest)} 份文档"
+    nav_prompt_tokens = 0
+    nav_completion_tokens = 0
 
-    yield (
-        "status",
-        {
-            "stage": "retrieving" if packed.grounding_mode == "zero_loss" else "reading_tree",
-            "detail": f"已加载 {doc_names}（模式：{packed.grounding_mode}）",
-        },
-    )
+    if grounding_mode == "zero_loss":
+        packed = pack_scoped_context(
+            db=db,
+            scoped_source_ids=valid_ids,
+            query=query,
+            zero_loss_token_limit=zero_loss_token_limit,
+        )
+        doc_names = "、".join(f"《{m['document_name']}》" for m in packed.source_manifest[:3])
+        if len(packed.source_manifest) > 3:
+            doc_names += f" 等 {len(packed.source_manifest)} 份文档"
+        yield (
+            "status",
+            {
+                "stage": "retrieving",
+                "detail": f"已全量直注 {doc_names}（模式：zero_loss）",
+            },
+        )
+    else:
+        nav_result = await navigate_scoped_trees(
+            db=db,
+            scoped_source_ids=valid_ids,
+            query=query,
+            token_budget=zero_loss_token_limit,
+            gateway=gateway,
+            target=target,
+            use_llm=(stream_override is None),
+            navigator_override=tree_navigator_override,
+        )
+        nav_prompt_tokens = nav_result.prompt_tokens
+        nav_completion_tokens = nav_result.completion_tokens
+        for step in nav_result.trace_steps:
+            yield ("status", step)
+        packed = build_packed_context_from_units(
+            docs=scoped_docs,
+            selected_units=nav_result.units,
+            grounding_mode="tree_hybrid",
+        )
 
     # Fetch previous messages (excluding the just-inserted current user query if already saved)
     prior_messages = db.list_messages(session_id)
@@ -355,14 +457,15 @@ async def run_grounded_chat_stream(
                 yield ("reasoning", {"delta": chunk.text})
             elif chunk.kind == "token" and chunk.text:
                 cleaned_delta = rewriter.feed(chunk.text)
-                if cleaned_delta:
+                # In strict_verify mode, buffer tokens until Critic completes so UI matches persisted revision 100%
+                if cleaned_delta and not strict_verify:
                     yield ("token", {"delta": cleaned_delta})
             elif chunk.kind == "usage":
                 prompt_tokens = chunk.prompt_tokens
                 completion_tokens = chunk.completion_tokens
 
         tail = rewriter.flush()
-        if tail:
+        if tail and not strict_verify:
             yield ("token", {"delta": tail})
     except AppError as exc:
         yield (
@@ -405,31 +508,50 @@ async def run_grounded_chat_stream(
             rewriter.stripped_anchors,
         )
 
-    yield ("citations", {"items": citations})
-
     critic_report: dict[str, Any] | None = None
     if strict_verify:
         yield (
             "status",
             {
                 "stage": "critic_checking",
-                "detail": "正在执行引用覆盖度核验...",
+                "detail": "正在拆解断言并逐条核对原文证据...",
             },
         )
-        is_refusal = "未提及相关内容" in final_content
-        has_valid_citations = len(citations) > 0
-        passed = is_refusal or (has_valid_citations and len(rewriter.stripped_anchors) == 0)
-        score = 1.0 if is_refusal else (
-            round(len(citations) / max(1, len(citations) + len(rewriter.stripped_anchors)), 2)
-            if has_valid_citations
-            else 0.0
+        critic_res = await run_critic_verification(
+            query=query,
+            draft_text=final_content,
+            citations=citations,
+            exposed_anchors=packed.exposed_anchors,
+            stripped_anchors=rewriter.stripped_anchors,
+            gateway=gateway,
+            use_llm=(stream_override is None),
+            critic_override=critic_override,
         )
-        critic_report = {
-            "passed": passed,
-            "grounding_score": score,
-            "revised": len(rewriter.stripped_anchors) > 0,
-            "removed_claims": [f"剔除无效锚点: {a}" for a in rewriter.stripped_anchors],
-        }
+        final_content = critic_res.final_content
+        citations = critic_res.citations
+        critic_report = critic_res.report
+
+        if final_content:
+            yield ("token", {"delta": final_content})
+
+        if critic_res.prompt_tokens > 0 or critic_res.completion_tokens > 0:
+            critic_cost = estimate_cost_usd(
+                critic_res.model_id or target.model,
+                critic_res.prompt_tokens,
+                critic_res.completion_tokens,
+                pricing_overrides=pricing_overrides,
+            )
+            db.log_token_usage(
+                task_type="critic",
+                provider_id=critic_res.provider_id or target.provider_id,
+                model_id=critic_res.model_id or target.model,
+                prompt_tokens=critic_res.prompt_tokens,
+                completion_tokens=critic_res.completion_tokens,
+                estimated_cost_usd=critic_cost,
+            )
+
+    yield ("citations", {"items": citations})
+    if critic_report is not None:
         yield ("critic", critic_report)
 
     # Estimate tokens locally if upstream provider omitted usage in stream
@@ -438,8 +560,14 @@ async def run_grounded_chat_stream(
     if completion_tokens <= 0:
         completion_tokens = count_tokens(final_content) + count_tokens(final_reasoning or "")
 
+    total_prompt_tokens = prompt_tokens + nav_prompt_tokens
+    total_completion_tokens = completion_tokens + nav_completion_tokens
+
     estimated_cost = estimate_cost_usd(
-        target.model, prompt_tokens, completion_tokens, pricing_overrides=pricing_overrides
+        target.model,
+        total_prompt_tokens,
+        total_completion_tokens,
+        pricing_overrides=pricing_overrides,
     )
 
     db.add_message(
@@ -454,16 +582,16 @@ async def run_grounded_chat_stream(
         critic_report=critic_report,
         provider_id=target.provider_id,
         model_id=target.model,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
+        prompt_tokens=total_prompt_tokens,
+        completion_tokens=total_completion_tokens,
     )
 
     db.log_token_usage(
         task_type="chat",
         provider_id=target.provider_id,
         model_id=target.model,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
+        prompt_tokens=total_prompt_tokens,
+        completion_tokens=total_completion_tokens,
         estimated_cost_usd=estimated_cost,
     )
 
@@ -472,8 +600,8 @@ async def run_grounded_chat_stream(
         {
             "message_id": message_id,
             "usage": {
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
+                "prompt_tokens": total_prompt_tokens,
+                "completion_tokens": total_completion_tokens,
                 "estimated_cost_usd": estimated_cost,
             },
         },

@@ -75,7 +75,7 @@ export async function fetchUsageSummary(params?: {
   days?: number;
 }): Promise<UsageSummary> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getUsageSummary();
+  if (cfg.use_mock) return mockAdapter.getUsageSummary(params);
   const query = new URLSearchParams();
   if (params?.notebookId) query.set('notebook_id', params.notebookId);
   if (params?.days) query.set('days', String(params.days));

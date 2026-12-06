@@ -36,6 +36,14 @@ class StreamDelta:
     completion_tokens: int = 0
 
 
+@dataclass
+class CompletionResult:
+    content: str
+    reasoning_content: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
 class ProviderGateway:
     """Resolves configured model slots, creates OpenAI-Compatible clients, and streams completions."""
 
@@ -103,6 +111,23 @@ class ProviderGateway:
             model=model_name,
             api_key=api_key,
         )
+
+    def resolve_slot_with_fallback(
+        self,
+        *,
+        primary: str,
+        fallback: str = "chat",
+        model_override: dict[str, Any] | str | None = None,
+    ) -> ResolvedModelTarget:
+        """Resolve primary model slot, gracefully falling back to secondary slot if unconfigured."""
+        if model_override is not None:
+            return self.resolve_target(slot=primary, model_override=model_override)
+        try:
+            return self.resolve_target(slot=primary)
+        except AppError as exc:
+            if exc.code == ErrorCode.PROVIDER_NOT_CONFIGURED and fallback and fallback != primary:
+                return self.resolve_target(slot=fallback)
+            raise
 
     def create_async_client(self, *, base_url: str, api_key: str, timeout: float = 60.0) -> openai.AsyncOpenAI:
         return openai.AsyncOpenAI(
@@ -236,6 +261,98 @@ class ProviderGateway:
 
             yield StreamDelta(
                 kind="usage",
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+            )
+        except Exception as exc:
+            raise map_openai_error(exc, target.provider_id) from exc
+        finally:
+            await client.close()
+
+    async def complete_chat(
+        self,
+        *,
+        target: ResolvedModelTarget,
+        messages: list[dict[str, Any]],
+        temperature: float = 0.1,
+        json_mode: bool = False,
+        max_tokens: int | None = None,
+        timeout: float = 90.0,
+    ) -> CompletionResult:
+        """Non-streaming OpenAI-compatible completion supporting multimodal content & JSON mode."""
+        client = self.create_async_client(
+            base_url=target.base_url,
+            api_key=target.api_key,
+            timeout=timeout,
+        )
+
+        async def _call(*, use_json_format: bool, include_temperature: bool):
+            kwargs: dict[str, Any] = {
+                "model": target.model,
+                "messages": messages,
+                "stream": False,
+            }
+            if include_temperature:
+                kwargs["temperature"] = temperature
+            if use_json_format:
+                kwargs["response_format"] = {"type": "json_object"}
+            if max_tokens is not None:
+                kwargs["max_tokens"] = max_tokens
+
+            async for attempt in AsyncRetrying(
+                stop=stop_after_attempt(3),
+                wait=wait_exponential(multiplier=1, min=1, max=4),
+                retry=retry_if_exception(is_retryable_openai_error),
+                reraise=True,
+            ):
+                with attempt:
+                    return await client.chat.completions.create(**kwargs)
+
+        try:
+            use_json = json_mode
+            use_temp = True
+            while True:
+                try:
+                    resp = await _call(use_json_format=use_json, include_temperature=use_temp)
+                    break
+                except openai.BadRequestError as exc:
+                    err_lower = str(exc).lower()
+                    if use_json and ("response_format" in err_lower or "json_object" in err_lower):
+                        use_json = False
+                        continue
+                    if use_temp and "temperature" in err_lower:
+                        use_temp = False
+                        continue
+                    raise
+
+            choices = getattr(resp, "choices", None) or []
+            content_text = ""
+            reasoning_text: str | None = None
+            if choices:
+                msg = choices[0].message
+                raw_content = getattr(msg, "content", None)
+                if isinstance(raw_content, str):
+                    content_text = raw_content
+                elif isinstance(raw_content, list):
+                    parts = [
+                        str(item.get("text", ""))
+                        for item in raw_content
+                        if isinstance(item, dict) and item.get("type") == "text"
+                    ]
+                    content_text = "".join(parts)
+                raw_reasoning = getattr(msg, "reasoning_content", None) or getattr(
+                    msg, "reasoning", None
+                )
+                if raw_reasoning:
+                    reasoning_text = str(raw_reasoning)
+
+            usage = getattr(resp, "usage", None)
+            prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0
+            completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0
+
+            return CompletionResult(
+                content=content_text,
+                reasoning_content=reasoning_text,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
             )

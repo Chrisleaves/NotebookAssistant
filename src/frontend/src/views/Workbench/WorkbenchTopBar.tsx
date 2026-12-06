@@ -13,6 +13,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useChatStore } from '@/stores/useChatStore';
+import { useStudioStore } from '@/stores/useStudioStore';
 import { getNotebookIcon } from '@/views/HomeHub/notebookIcons';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -36,6 +37,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
     useWorkbenchStore();
   const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore();
   const { resetForNotebook: resetChat } = useChatStore();
+  const { resetForNotebook: resetStudio } = useStudioStore();
 
   const ActiveIcon = getNotebookIcon(notebook?.icon || 'book-open');
 
@@ -43,6 +45,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
     if (id === notebook?.id) return;
     resetForNotebook();
     resetChat();
+    resetStudio();
     openNotebook(id);
   };
 
@@ -56,6 +59,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
           onClick={() => {
             resetForNotebook();
             resetChat();
+            resetStudio();
             goHome();
           }}
           title="返回 Notebook 大厅"
@@ -131,9 +135,11 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
 
       {/* Right: Scope Telemetry + Layout Toggles + Settings */}
       <div className="flex items-center gap-1 shrink-0">
-        <div
-          className="hidden lg:flex items-center gap-1.5 rounded-md border border-border bg-canvas px-2 py-1 text-[11px] text-secondary-foreground tabular-nums"
-          title="当前纳入 Agent 问答作用域的来源数量与 Token 估算"
+        <button
+          type="button"
+          onClick={() => openSettings('usage')}
+          className="hidden lg:flex items-center gap-1.5 rounded-md border border-border bg-canvas px-2 py-1 text-[11px] text-secondary-foreground hover:border-border-strong hover:text-foreground transition-colors tabular-nums cursor-pointer"
+          title="当前纳入 Agent 问答作用域的来源数量与 Token 估算（点击查看用量与费用统计）"
         >
           <span className="whitespace-nowrap">
             作用域 <strong>{selectedSourceIds.length}</strong> 份 ·{' '}
@@ -142,7 +148,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
           <Badge variant={recommendedMode === 'zero_loss' ? 'zeroloss' : 'hybrid'} className="py-0">
             {recommendedMode === 'zero_loss' ? '直注' : '树检索'}
           </Badge>
-        </div>
+        </button>
 
         <Button
           variant="ghost"

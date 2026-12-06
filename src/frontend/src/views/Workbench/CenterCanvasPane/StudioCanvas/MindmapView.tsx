@@ -1,0 +1,654 @@
+import { useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  BookmarkPlus,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  GitBranch,
+  ListTree,
+  Loader2,
+  Maximize2,
+  Minus,
+  Plus,
+  Search,
+  Square,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  getStudioArtifact,
+  listStudioArtifacts,
+  promoteArtifactToNote,
+} from '@/api/endpoints/studio';
+import type { MindmapNode, MindmapSchema } from '@/api/types';
+import { useStudioStore } from '@/stores/useStudioStore';
+import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import {
+  resolveArtifactId,
+  StudioCitationChip,
+} from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { pushToast } from '@/components/ui/toast';
+import { cn } from '@/lib/utils';
+
+interface MindmapViewProps {
+  notebookId: string;
+  tabId: string;
+  artifactId?: string;
+  relPath: string;
+}
+
+interface PositionedNode {
+  node: MindmapNode;
+  depth: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  collapsed: boolean;
+  hiddenDescendantCount: number;
+  branchIndex: number;
+}
+
+interface TreeEdge {
+  id: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  branchIndex: number;
+}
+
+const NODE_H_GAP = 64;
+const NODE_V_GAP = 22;
+
+const BRANCH_COLORS = [
+  '#2563EB',
+  '#059669',
+  '#D97706',
+  '#7C3AED',
+  '#E11D48',
+  '#0891B2',
+];
+
+function countDescendants(node: MindmapNode): number {
+  return node.children.reduce((acc, ch) => acc + 1 + countDescendants(ch), 0);
+}
+
+function collectBranchIds(node: MindmapNode, out: string[] = []): string[] {
+  if (node.children.length > 0) out.push(node.id);
+  for (const ch of node.children) collectBranchIds(ch, out);
+  return out;
+}
+
+function estimateNodeSize(node: MindmapNode, depth: number): { width: number; height: number } {
+  const baseWidth = depth === 0 ? 220 : depth === 1 ? 210 : 236;
+  const charLines = Math.max(1, Math.ceil(node.label.length / (depth === 0 ? 13 : 16)));
+  const hasCites = node.citations.length > 0;
+  const height = Math.max(depth === 0 ? 54 : 44, charLines * 18 + (hasCites ? 34 : 18));
+  return { width: baseWidth, height };
+}
+
+function computeMindmapLayout(
+  root: MindmapNode,
+  collapsedMap: Record<string, boolean>
+): { nodes: PositionedNode[]; edges: TreeEdge[]; canvasWidth: number; canvasHeight: number } {
+  const nodes: PositionedNode[] = [];
+  const edges: TreeEdge[] = [];
+
+  interface SubtreeBox {
+    node: MindmapNode;
+    depth: number;
+    width: number;
+    height: number;
+    subtreeHeight: number;
+    collapsed: boolean;
+    hiddenCount: number;
+    branchIndex: number;
+    children: SubtreeBox[];
+  }
+
+  const measure = (node: MindmapNode, depth: number, branchIndex: number): SubtreeBox => {
+    const { width, height } = estimateNodeSize(node, depth);
+    const collapsed = Boolean(collapsedMap[node.id]) && node.children.length > 0;
+    const hiddenCount = collapsed ? countDescendants(node) : 0;
+    const childBoxes = collapsed
+      ? []
+      : node.children.map((ch, idx) =>
+          measure(ch, depth + 1, depth === 0 ? idx : branchIndex)
+        );
+    const childrenHeight =
+      childBoxes.length > 0
+        ? childBoxes.reduce((sum, b) => sum + b.subtreeHeight, 0) +
+          (childBoxes.length - 1) * NODE_V_GAP
+        : 0;
+
+    return {
+      node,
+      depth,
+      width,
+      height,
+      subtreeHeight: Math.max(height, childrenHeight),
+      collapsed,
+      hiddenCount,
+      branchIndex,
+      children: childBoxes,
+    };
+  };
+
+  const rootBox = measure(root, 0, 0);
+  let maxX = 0;
+  let maxY = 0;
+
+  const place = (box: SubtreeBox, x: number, topY: number): PositionedNode => {
+    const centerY = topY + box.subtreeHeight / 2;
+    const y = centerY - box.height / 2;
+    const placed: PositionedNode = {
+      node: box.node,
+      depth: box.depth,
+      x,
+      y,
+      width: box.width,
+      height: box.height,
+      collapsed: box.collapsed,
+      hiddenDescendantCount: box.hiddenCount,
+      branchIndex: box.branchIndex,
+    };
+    nodes.push(placed);
+    maxX = Math.max(maxX, x + box.width);
+    maxY = Math.max(maxY, y + box.height);
+
+    if (box.children.length > 0) {
+      const totalChildH =
+        box.children.reduce((s, c) => s + c.subtreeHeight, 0) +
+        (box.children.length - 1) * NODE_V_GAP;
+      let cursorY = centerY - totalChildH / 2;
+      for (const childBox of box.children) {
+        const childPlaced = place(childBox, x + box.width + NODE_H_GAP, cursorY);
+        edges.push({
+          id: `${placed.node.id}->${childPlaced.node.id}`,
+          fromX: placed.x + placed.width,
+          fromY: placed.y + placed.height / 2,
+          toX: childPlaced.x,
+          toY: childPlaced.y + childPlaced.height / 2,
+          branchIndex: childBox.branchIndex,
+        });
+        cursorY += childBox.subtreeHeight + NODE_V_GAP;
+      }
+    }
+    return placed;
+  };
+
+  place(rootBox, 48, 48);
+  return {
+    nodes,
+    edges,
+    canvasWidth: Math.max(820, maxX + 96),
+    canvasHeight: Math.max(480, maxY + 96),
+  };
+}
+
+export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapViewProps) {
+  const queryClient = useQueryClient();
+  const { openDocumentTab } = useWorkbenchStore();
+  const streamState = useStudioStore(
+    (s) => s.mindmapStreams[tabId] || (artifactId ? s.mindmapStreams[artifactId] : undefined)
+  );
+  const { abortActiveJob } = useStudioStore();
+
+  const artifactsListQuery = useQuery({
+    queryKey: ['studio-artifacts', notebookId],
+    queryFn: () => listStudioArtifacts(notebookId),
+  });
+
+  const resolvedId = resolveArtifactId(
+    artifactsListQuery.data?.items,
+    streamState?.artifactId || artifactId || tabId,
+    streamState?.relPath || relPath
+  );
+
+  const isStreaming = streamState?.status === 'streaming';
+
+  const detailQuery = useQuery({
+    queryKey: ['studio-artifact', notebookId, resolvedId],
+    queryFn: () => getStudioArtifact(notebookId, resolvedId),
+    enabled: !isStreaming && !resolvedId.startsWith('draft_'),
+  });
+
+  const mindmap: MindmapSchema | null = useMemo(() => {
+    if (isStreaming && streamState?.mindmap) return streamState.mindmap;
+    if (detailQuery.data?.content && typeof detailQuery.data.content === 'object') {
+      return detailQuery.data.content as MindmapSchema;
+    }
+    return streamState?.mindmap ?? null;
+  }, [isStreaming, streamState?.mindmap, detailQuery.data?.content]);
+
+  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [showOutline, setShowOutline] = useState(false);
+
+  const draggingRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
+    null
+  );
+
+  const activeArtifactId =
+    streamState?.artifactId ||
+    detailQuery.data?.id ||
+    (resolvedId.startsWith('draft_') ? undefined : resolvedId);
+
+  const promoteMutation = useMutation({
+    mutationFn: () => {
+      if (!activeArtifactId) throw new Error('导图尚未完成落盘');
+      return promoteArtifactToNote(notebookId, activeArtifactId);
+    },
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      openDocumentTab({
+        documentId: res.document_id,
+        title: res.rel_path.split('/').pop() || '思维导图大纲.md',
+        zone: 'notes',
+        fileExt: '.md',
+        relPath: res.rel_path,
+      });
+      pushToast('已将思维导图转为层级大纲笔记', 'success', res.rel_path);
+    },
+    onError: (err: Error) => pushToast('转存笔记失败', 'error', err.message),
+  });
+
+  const layout = useMemo(() => {
+    if (!mindmap?.root) return null;
+    return computeMindmapLayout(mindmap.root, collapsedMap);
+  }, [mindmap?.root, collapsedMap]);
+
+  const totalNodes = useMemo(
+    () => (mindmap?.root ? 1 + countDescendants(mindmap.root) : 0),
+    [mindmap?.root]
+  );
+
+  const selectedNode = useMemo(() => {
+    if (!layout) return null;
+    return layout.nodes.find((n) => n.node.id === selectedNodeId)?.node || layout.nodes[0]?.node || null;
+  }, [layout, selectedNodeId]);
+
+  const toggleCollapse = (nodeId: string) => {
+    setCollapsedMap((prev) => ({ ...prev, [nodeId]: !prev[nodeId] }));
+  };
+
+  const handleCollapseAll = () => {
+    if (!mindmap?.root) return;
+    const next: Record<string, boolean> = {};
+    for (const ch of mindmap.root.children) {
+      if (ch.children.length > 0) next[ch.id] = true;
+    }
+    setCollapsedMap(next);
+  };
+
+  const handleExpandAll = () => {
+    setCollapsedMap({});
+  };
+
+  const handleResetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  const renderOutlineNode = (node: MindmapNode, depth = 0) => (
+    <div key={node.id} style={{ paddingLeft: `${depth * 12}px` }} className="space-y-1">
+      <button
+        type="button"
+        onClick={() => setSelectedNodeId(node.id)}
+        className={cn(
+          'flex w-full items-center justify-between gap-1.5 rounded px-2 py-1 text-left text-[11.5px] transition-colors cursor-pointer',
+          selectedNode?.id === node.id
+            ? 'bg-accent-soft text-accent font-medium'
+            : 'text-secondary-foreground hover:bg-muted hover:text-foreground'
+        )}
+      >
+        <span className="truncate">{node.label}</span>
+        {node.citations.length > 0 && (
+          <span className="shrink-0 font-mono text-[10px] text-accent">
+            [{node.citations.length}]
+          </span>
+        )}
+      </button>
+      {node.children.map((ch) => renderOutlineNode(ch, depth + 1))}
+    </div>
+  );
+
+  if (!mindmap && detailQuery.isLoading) {
+    return (
+      <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        正在加载交互式思维导图...
+      </div>
+    );
+  }
+
+  const queryLower = search.trim().toLowerCase();
+
+  return (
+    <div className="flex h-full flex-col bg-canvas">
+      {/* Toolbar */}
+      <div className="flex min-h-10 flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-3 py-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <GitBranch className="h-4 w-4 shrink-0 text-violet-500" strokeWidth={1.6} aria-hidden="true" />
+          <span className="truncate text-xs font-semibold text-foreground">
+            {mindmap?.title || '思维导图'}
+          </span>
+          <Badge variant="neutral" className="shrink-0 font-mono tabular-nums">
+            {totalNodes} 节点
+          </Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
+          <div className="relative hidden lg:block w-36 mr-1">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="检索节点..."
+              className="h-7 pl-6 text-[11px]"
+              aria-label="检索导图节点"
+            />
+          </div>
+
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            aria-label="缩小导图"
+            title="缩小"
+          >
+            <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+          <span className="w-10 text-center font-mono text-[11px] text-secondary-foreground tabular-nums">
+            {Math.round(zoom * 100)}%
+          </span>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+            aria-label="放大导图"
+            title="放大"
+          >
+            <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={handleResetView}
+            aria-label="重置视图居中"
+            title="重置视图 (100%)"
+          >
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+
+          <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
+
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={handleExpandAll}
+            aria-label="展开全部分支"
+            title="展开全部"
+          >
+            <ChevronsUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={handleCollapseAll}
+            aria-label="折叠二级分支"
+            title="折叠分支"
+          >
+            <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={() => setShowOutline((v) => !v)}
+            aria-label="切换树形大纲侧栏"
+            title="树形大纲视图（无障碍导航）"
+            className={cn(showOutline && 'bg-accent-soft text-accent')}
+          >
+            <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+
+          {isStreaming ? (
+            <Button size="xs" variant="destructive" onClick={abortActiveJob}>
+              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+              停止
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={!activeArtifactId || promoteMutation.isPending}
+              onClick={() => promoteMutation.mutate()}
+            >
+              {promoteMutation.isPending ? (
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              ) : (
+                <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+              )}
+              转存 Notes
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Streaming Banner */}
+      {isStreaming && streamState && (
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-accent-soft/75 px-4 py-1.5 text-xs text-accent">
+          <div className="flex items-center gap-2 min-w-0">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            <span className="truncate font-medium">{streamState.stageDetail}</span>
+          </div>
+          <span className="shrink-0 font-mono text-[11px] tabular-nums">
+            已生成 {streamState.receivedBranches} 个分支
+          </span>
+        </div>
+      )}
+
+      {/* Main Split: Optional Outline + Interactive Zoom/Pan Mindmap Canvas */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {showOutline && mindmap?.root && (
+          <aside className="w-60 shrink-0 overflow-y-auto border-r border-border bg-sidebar/75 p-2.5">
+            <div className="mb-2 px-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+              层级大纲导航 ({collectBranchIds(mindmap.root).length} 分支)
+            </div>
+            {renderOutlineNode(mindmap.root)}
+          </aside>
+        )}
+
+        <div
+          data-testid="mindmap-stage"
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return;
+            draggingRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              panX: pan.x,
+              panY: pan.y,
+            };
+          }}
+          onMouseMove={(e) => {
+            if (!draggingRef.current) return;
+            const dx = e.clientX - draggingRef.current.startX;
+            const dy = e.clientY - draggingRef.current.startY;
+            setPan({
+              x: draggingRef.current.panX + dx,
+              y: draggingRef.current.panY + dy,
+            });
+          }}
+          onMouseUp={() => {
+            draggingRef.current = null;
+          }}
+          onMouseLeave={() => {
+            draggingRef.current = null;
+          }}
+          onWheel={(e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              const delta = e.deltaY > 0 ? -0.1 : 0.1;
+              setZoom((z) => Math.min(2, Math.max(0.5, Number((z + delta).toFixed(2)))));
+            }
+          }}
+          className="relative flex-1 overflow-auto cursor-grab active:cursor-grabbing select-none"
+          style={{
+            backgroundImage:
+              'radial-gradient(hsl(var(--border-strong) / 0.45) 1px, transparent 1px)',
+            backgroundSize: '18px 18px',
+          }}
+        >
+          {layout && (
+            <div
+              className="relative origin-top-left transition-transform duration-75"
+              style={{
+                width: layout.canvasWidth,
+                height: layout.canvasHeight,
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              }}
+            >
+              {/* Bezier Connector Layer */}
+              <svg
+                width={layout.canvasWidth}
+                height={layout.canvasHeight}
+                className="pointer-events-none absolute inset-0"
+                aria-hidden="true"
+              >
+                {layout.edges.map((edge) => {
+                  const midX = (edge.fromX + edge.toX) / 2;
+                  const stroke = BRANCH_COLORS[edge.branchIndex % BRANCH_COLORS.length];
+                  return (
+                    <path
+                      key={edge.id}
+                      d={`M ${edge.fromX} ${edge.fromY} C ${midX} ${edge.fromY}, ${midX} ${edge.toY}, ${edge.toX} ${edge.toY}`}
+                      fill="none"
+                      stroke={stroke}
+                      strokeOpacity={0.55}
+                      strokeWidth={2}
+                    />
+                  );
+                })}
+              </svg>
+
+              {/* Interactive HTML Node Cards */}
+              {layout.nodes.map((item) => {
+                const { node, depth, x, y, width, height, collapsed, hiddenDescendantCount, branchIndex } =
+                  item;
+                const accent = BRANCH_COLORS[branchIndex % BRANCH_COLORS.length];
+                const isSelected = selectedNode?.id === node.id;
+                const isMatch =
+                  Boolean(queryLower) && node.label.toLowerCase().includes(queryLower);
+                const hasChildren = node.children.length > 0;
+
+                return (
+                  <div
+                    key={node.id}
+                    data-testid={`mindmap-node-${node.id}`}
+                    onClick={() => setSelectedNodeId(node.id)}
+                    style={{
+                      left: x,
+                      top: y,
+                      width,
+                      minHeight: height,
+                      borderLeftColor: depth > 0 ? accent : undefined,
+                    }}
+                    className={cn(
+                      'absolute flex flex-col justify-center rounded-lg border px-3 py-2 text-left transition-shadow cursor-pointer',
+                      depth === 0
+                        ? 'border-accent bg-accent text-accent-foreground shadow-popover'
+                        : 'border-border border-l-[3px] bg-elevated text-foreground shadow-subtle hover:border-border-strong',
+                      isSelected && depth > 0 && 'ring-2 ring-accent/45 border-accent/60',
+                      isMatch && 'ring-2 ring-warning bg-warning-bg/60'
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        'leading-snug',
+                        depth === 0
+                          ? 'text-xs font-bold'
+                          : depth === 1
+                            ? 'text-xs font-semibold'
+                            : 'text-[11.5px] font-medium'
+                      )}
+                    >
+                      {node.label}
+                    </div>
+
+                    {node.citations.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {node.citations.slice(0, 2).map((c, ci) => (
+                          <StudioCitationChip
+                            key={`${node.id}-c-${ci}`}
+                            citation={c}
+                            compact
+                            className={
+                              depth === 0
+                                ? 'border-white/30 bg-white/15 text-white hover:bg-white/25'
+                                : undefined
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Expand / Collapse Branch Toggle */}
+                    {hasChildren && depth > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleCollapse(node.id);
+                        }}
+                        aria-label={collapsed ? `展开 ${node.label}` : `折叠 ${node.label}`}
+                        data-testid={`mindmap-toggle-${node.id}`}
+                        className="absolute -right-3 top-1/2 flex h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-elevated px-1 font-mono text-[10px] font-semibold text-secondary-foreground shadow-subtle hover:border-accent hover:text-accent cursor-pointer"
+                      >
+                        {collapsed ? (
+                          <span className="inline-flex items-center gap-0.5">
+                            <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+                            {hiddenDescendantCount}
+                          </span>
+                        ) : (
+                          <Minus className="h-2.5 w-2.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Selected Node Inspector Footer */}
+      {selectedNode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-elevated px-4 py-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Badge variant="accent">当前节点</Badge>
+            <span className="truncate font-medium text-foreground">{selectedNode.label}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectedNode.citations.length > 0 ? (
+              selectedNode.citations.map((c, idx) => (
+                <StudioCitationChip key={`sel-c-${idx}`} citation={c} />
+              ))
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                根节点 / 分组标题（点击子节点出处徽标可精准定位原文档）
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

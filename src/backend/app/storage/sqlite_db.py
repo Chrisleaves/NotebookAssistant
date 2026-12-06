@@ -514,6 +514,203 @@ class NotebookDB:
             ).fetchall()
         return [self._unit_row_to_dict(r) for r in rows]
 
+    def list_tree_nodes(self, document_id: str) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, document_id, parent_id, title, level, page_start, page_end,
+                       summary, token_count, sort_order
+                FROM doc_tree_nodes
+                WHERE document_id = ?
+                ORDER BY sort_order ASC
+                """,
+                (document_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_units_by_page_range(
+        self,
+        document_id: str,
+        page_start: int,
+        page_end: int,
+    ) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                       d.rel_path AS document_rel_path
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
+                WHERE u.document_id = ? AND u.page_no >= ? AND u.page_no <= ?
+                ORDER BY u.page_no ASC, u.unit_index ASC
+                """,
+                (document_id, page_start, page_end),
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = self._unit_row_to_dict(r)
+            item["document_name"] = r["document_name"]
+            item["document_file_ext"] = r["document_file_ext"]
+            item["document_rel_path"] = r["document_rel_path"]
+            result.append(item)
+        return result
+
+    # ------------------------------------------------------------------
+    # Vision Cache & Incremental Vision Units
+    # ------------------------------------------------------------------
+    def get_vision_cache(
+        self,
+        doc_sha256: str,
+        page_no: int,
+        model_id: str,
+    ) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM vision_cache
+                WHERE doc_sha256 = ? AND page_no = ? AND model_id = ?
+                """,
+                (doc_sha256, int(page_no), model_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def put_vision_cache(
+        self,
+        *,
+        doc_sha256: str,
+        page_no: int,
+        model_id: str,
+        image_rel_path: str,
+        markdown_text: str,
+        prompt_tokens: int = 0,
+    ) -> None:
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO vision_cache (
+                    doc_sha256, page_no, model_id, image_rel_path,
+                    markdown_text, prompt_tokens, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(doc_sha256, page_no, model_id) DO UPDATE SET
+                    image_rel_path = excluded.image_rel_path,
+                    markdown_text = excluded.markdown_text,
+                    prompt_tokens = excluded.prompt_tokens,
+                    created_at = excluded.created_at
+                """,
+                (
+                    doc_sha256,
+                    int(page_no),
+                    model_id,
+                    image_rel_path,
+                    markdown_text,
+                    int(prompt_tokens),
+                    now,
+                ),
+            )
+
+    def upsert_vision_units(
+        self,
+        *,
+        document_id: str,
+        vision_units: list[dict[str, Any]],
+        processed_pages: list[int],
+    ) -> dict[str, Any]:
+        """Replace vision_desc units for processed_pages, sync FTS5, and refresh doc status."""
+        now = utc_now_iso()
+        processed_set = {int(p) for p in processed_pages}
+        with self.transaction() as conn:
+            doc_row = conn.execute(
+                "SELECT * FROM documents WHERE id = ?",
+                (document_id,),
+            ).fetchone()
+            if doc_row is None:
+                raise ValueError(f"Document not found: {document_id}")
+
+            if processed_set:
+                placeholders = ",".join("?" for _ in processed_set)
+                old_rows = conn.execute(
+                    f"""
+                    SELECT id FROM source_units
+                    WHERE document_id = ? AND unit_type = 'vision_desc'
+                      AND page_no IN ({placeholders})
+                    """,
+                    [document_id, *sorted(processed_set)],
+                ).fetchall()
+                for r in old_rows:
+                    conn.execute("DELETE FROM source_units_fts WHERE unit_id = ?", (r["id"],))
+                    conn.execute("DELETE FROM source_units WHERE id = ?", (r["id"],))
+
+            max_idx_row = conn.execute(
+                "SELECT COALESCE(MAX(unit_index), -1) AS max_idx FROM source_units WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
+            next_idx = int(max_idx_row["max_idx"]) + 1
+
+            for u in vision_units:
+                unit_id = u["id"]
+                conn.execute("DELETE FROM source_units_fts WHERE unit_id = ?", (unit_id,))
+                conn.execute("DELETE FROM source_units WHERE id = ?", (unit_id,))
+                bbox_json = json.dumps(u["bbox"]) if u.get("bbox") is not None else None
+                conn.execute(
+                    """
+                    INSERT INTO source_units (
+                        id, document_id, anchor_code, unit_index, unit_type,
+                        page_no, heading_path, bbox_json, content, token_count
+                    ) VALUES (?, ?, ?, ?, 'vision_desc', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        unit_id,
+                        document_id,
+                        u["anchor_code"],
+                        next_idx,
+                        int(u["page_no"]),
+                        u.get("heading_path", ""),
+                        bbox_json,
+                        u["content"],
+                        int(u["token_count"]),
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO source_units_fts (unit_id, document_id, heading_path, content)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (unit_id, document_id, u.get("heading_path", ""), u["content"]),
+                )
+                next_idx += 1
+
+            total_tok_row = conn.execute(
+                "SELECT COALESCE(SUM(token_count), 0) AS total FROM source_units WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
+            total_tokens = int(total_tok_row["total"] or 0)
+
+            current_scanned = json.loads(doc_row["scanned_pages_json"] or "[]")
+            remaining_scanned = [int(p) for p in current_scanned if int(p) not in processed_set]
+            new_status = "ready" if not remaining_scanned else "needs_vision"
+
+            conn.execute(
+                """
+                UPDATE documents
+                SET token_count = ?, scanned_pages_json = ?, index_status = ?,
+                    error_message = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    total_tokens,
+                    json.dumps(remaining_scanned),
+                    new_status,
+                    now,
+                    document_id,
+                ),
+            )
+            updated_row = conn.execute(
+                "SELECT * FROM documents WHERE id = ?",
+                (document_id,),
+            ).fetchone()
+        return self._doc_row_to_dict(updated_row)
+
     def list_units_for_documents(self, document_ids: list[str]) -> list[dict[str, Any]]:
         if not document_ids:
             return []
@@ -756,6 +953,24 @@ class NotebookDB:
                 (target_id, wl["id"]),
             )
 
+    # ------------------------------------------------------------------
+    # Studio Artifacts CRUD
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _studio_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "artifact_type": row["artifact_type"],
+            "title": row["title"],
+            "rel_path": row["rel_path"],
+            "export_rel_path": row["export_rel_path"],
+            "source_ids": json.loads(row["source_ids_json"] or "[]"),
+            "status": row["status"],
+            "meta": json.loads(row["meta_json"] or "{}"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
     def list_studio_artifacts(self, artifact_type: str | None = None) -> list[dict[str, Any]]:
         with self.connect() as conn:
             if artifact_type:
@@ -771,21 +986,148 @@ class NotebookDB:
                 rows = conn.execute(
                     "SELECT * FROM studio_artifacts ORDER BY updated_at DESC"
                 ).fetchall()
-        return [
-            {
-                "id": row["id"],
-                "artifact_type": row["artifact_type"],
-                "title": row["title"],
-                "rel_path": row["rel_path"],
-                "export_rel_path": row["export_rel_path"],
-                "source_ids": json.loads(row["source_ids_json"] or "[]"),
-                "status": row["status"],
-                "meta": json.loads(row["meta_json"] or "{}"),
-                "created_at": row["created_at"],
-                "updated_at": row["updated_at"],
-            }
-            for row in rows
-        ]
+        return [self._studio_row_to_dict(row) for row in rows]
+
+    def get_studio_artifact(self, artifact_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM studio_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+        return self._studio_row_to_dict(row) if row else None
+
+    def upsert_studio_artifact(
+        self,
+        *,
+        artifact_id: str,
+        artifact_type: str,
+        title: str,
+        rel_path: str,
+        export_rel_path: str | None = None,
+        source_ids: list[str] | None = None,
+        status: str = "ready",
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            existing = conn.execute(
+                "SELECT id FROM studio_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE studio_artifacts
+                    SET artifact_type = ?, title = ?, rel_path = ?, export_rel_path = ?,
+                        source_ids_json = ?, status = ?, meta_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        artifact_type,
+                        title,
+                        rel_path,
+                        export_rel_path,
+                        json.dumps(source_ids or [], ensure_ascii=False),
+                        status,
+                        json.dumps(meta or {}, ensure_ascii=False),
+                        now,
+                        artifact_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO studio_artifacts (
+                        id, artifact_type, title, rel_path, export_rel_path,
+                        source_ids_json, status, meta_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        artifact_id,
+                        artifact_type,
+                        title,
+                        rel_path,
+                        export_rel_path,
+                        json.dumps(source_ids or [], ensure_ascii=False),
+                        status,
+                        json.dumps(meta or {}, ensure_ascii=False),
+                        now,
+                        now,
+                    ),
+                )
+            row = conn.execute(
+                "SELECT * FROM studio_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+        return self._studio_row_to_dict(row)
+
+    def update_studio_artifact(
+        self,
+        artifact_id: str,
+        *,
+        title: str | None = None,
+        rel_path: str | None = None,
+        export_rel_path: str | None = None,
+        status: str | None = None,
+        meta: dict[str, Any] | None = None,
+        source_ids: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM studio_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            new_title = title if title is not None else row["title"]
+            new_rel = rel_path if rel_path is not None else row["rel_path"]
+            new_export = export_rel_path if export_rel_path is not None else row["export_rel_path"]
+            new_status = status if status is not None else row["status"]
+            new_meta = (
+                json.dumps(meta, ensure_ascii=False)
+                if meta is not None
+                else row["meta_json"]
+            )
+            new_sources = (
+                json.dumps(source_ids, ensure_ascii=False)
+                if source_ids is not None
+                else row["source_ids_json"]
+            )
+            conn.execute(
+                """
+                UPDATE studio_artifacts
+                SET title = ?, rel_path = ?, export_rel_path = ?, source_ids_json = ?,
+                    status = ?, meta_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_title,
+                    new_rel,
+                    new_export,
+                    new_sources,
+                    new_status,
+                    new_meta,
+                    now,
+                    artifact_id,
+                ),
+            )
+            updated = conn.execute(
+                "SELECT * FROM studio_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+        return self._studio_row_to_dict(updated)
+
+    def delete_studio_artifact(self, artifact_id: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM studio_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute("DELETE FROM studio_artifacts WHERE id = ?", (artifact_id,))
+        return self._studio_row_to_dict(row)
 
     @staticmethod
     def _doc_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:

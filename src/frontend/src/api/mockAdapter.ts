@@ -1,5 +1,9 @@
 import {
   ApiError,
+  type CardItem,
+  type CardsGenerateRequest,
+  type CardsSchema,
+  type CardsSseEvent,
   type ChatMessage,
   type ChatSession,
   type ChatSseEvent,
@@ -7,11 +11,19 @@ import {
   type CitationObject,
   type CreateNotebookRequest,
   type CreateNoteRequest,
+  type CriticReport,
+  type DeckGenerateRequest,
+  type DeckSchema,
+  type DeckSlide,
+  type DeckSseEvent,
+  type ExportPptxResponse,
   type GlobalSearchItem,
   type GroundingMode,
   type HealthData,
   type ImportSourcesRequest,
   type ImportSourcesResponse,
+  type MindmapNode,
+  type MindmapSchema,
   type NotebookDetail,
   type NotebookSummary,
   type NotebookTreeResponse,
@@ -19,13 +31,20 @@ import {
   type ProviderSecretResponse,
   type ProviderTestRequest,
   type ProviderTestResponse,
+  type RegenerateSlideRequest,
   type ReindexSourceRequest,
   type ReindexSourceResponse,
+  type ReportExportResponse,
+  type ReportGenerateRequest,
+  type ReportOutlineRequest,
+  type ReportOutlineResponse,
+  type ReportSseEvent,
   type SaveMessageAsNoteRequest,
   type SaveMessageAsNoteResponse,
   type SettingsData,
   type SettingsUpdatePayload,
   type SourcePreviewResponse,
+  type StudioArtifactDetail,
   type StudioArtifactSummary,
   type StudioArtifactType,
   type TreeFileNode,
@@ -157,7 +176,7 @@ const notebooksMap = new Map<string, NotebookSummary>([
       archived: false,
       storage_mode: 'managed',
       root_path: 'notebooks/nb_01JF0A11',
-      stats: { source_count: 4, note_count: 2, studio_count: 2 },
+      stats: { source_count: 4, note_count: 2, studio_count: 4 },
       created_at: '2026-12-04T09:10:00Z',
       updated_at: '2026-12-06T05:45:00Z',
     },
@@ -338,13 +357,45 @@ const treesMap = new Map<string, { sources: TreeNode[]; notes: TreeNode[]; studi
           zone: 'studio',
           file_ext: '.json',
           size_bytes: 3200,
-          page_count: 8,
+          page_count: 7,
           token_count: 980,
           index_status: 'ready',
           scanned_pages: [],
           error_message: null,
           selected_in_scope: false,
           updated_at: '2026-12-06T05:35:00Z',
+        },
+        {
+          id: 'studio_cards_01',
+          name: '高可用核心概念闪卡.cards.json',
+          rel_path: 'studio/cards/高可用核心概念闪卡.cards.json',
+          node_type: 'file',
+          zone: 'studio',
+          file_ext: '.json',
+          size_bytes: 2840,
+          page_count: 6,
+          token_count: 760,
+          index_status: 'ready',
+          scanned_pages: [],
+          error_message: null,
+          selected_in_scope: false,
+          updated_at: '2026-12-06T05:38:00Z',
+        },
+        {
+          id: 'studio_mindmap_01',
+          name: '高可用架构知识图谱.mindmap.json',
+          rel_path: 'studio/cards/高可用架构知识图谱.mindmap.json',
+          node_type: 'file',
+          zone: 'studio',
+          file_ext: '.json',
+          size_bytes: 2150,
+          page_count: 1,
+          token_count: 620,
+          index_status: 'ready',
+          scanned_pages: [],
+          error_message: null,
+          selected_in_scope: false,
+          updated_at: '2026-12-06T05:40:00Z',
         },
       ],
     },
@@ -869,6 +920,505 @@ const messagesBySession = new Map<string, ChatMessage[]>([
   ],
 ]);
 
+const ARCH_CITATIONS: CitationObject[] = [
+  {
+    index: 1,
+    anchor_code: 'S1-P3-B1',
+    unit_id: 'u_arch_02',
+    document_id: 'doc_arch_pdf',
+    document_name: '架构方案.pdf',
+    file_ext: '.pdf',
+    page_no: 3,
+    heading_path: '2.3 High-Availability Metrics & Failover',
+    bbox: [0.084, 0.145, 0.916, 0.245],
+    excerpt:
+      'The core gateway cluster MUST guarantee annual SLA >= 99.95% with Recovery Time Objective (RTO) <= 30 seconds and RPO = 0.',
+  },
+  {
+    index: 2,
+    anchor_code: 'S1-P3-B2',
+    unit_id: 'u_arch_03',
+    document_id: 'doc_arch_pdf',
+    document_name: '架构方案.pdf',
+    file_ext: '.pdf',
+    page_no: 3,
+    heading_path: '2.3 High-Availability Metrics & Failover > Traffic Drain',
+    bbox: [0.084, 0.281, 0.916, 0.361],
+    excerpt:
+      'Three consecutive 500ms heartbeat failures isolate an unhealthy node and shift 100% of ingress traffic within 12 seconds.',
+  },
+  {
+    index: 3,
+    anchor_code: 'S2-H2-T1',
+    unit_id: 'u_cost_02',
+    document_id: 'doc_cost_docx',
+    document_name: '成本评估.docx',
+    file_ext: '.docx',
+    page_no: 2,
+    heading_path: '二、两套容灾方案年度成本对比',
+    bbox: null,
+    excerpt: '同城双活预估总成本 72 万元/年（RTO ≤ 30s）；异地多活预估总成本 158 万元/年（RTO ≤ 15s）。',
+  },
+  {
+    index: 4,
+    anchor_code: 'S3-SL3',
+    unit_id: 'u_ppt_03',
+    document_id: 'doc_review_pptx',
+    document_name: '季度评审汇报.pptx',
+    file_ext: '.pptx',
+    page_no: 3,
+    heading_path: 'Slide 3 · 分阶段落地里程碑',
+    bbox: null,
+    excerpt: '12 月完成同城双活网关切流演练，实测切流耗时 11.4 秒（优于 12 秒红线），峰值 QPS 18,500 下零丢包。',
+  },
+  {
+    index: 5,
+    anchor_code: 'S1-P4-B1',
+    unit_id: 'u_arch_04',
+    document_id: 'doc_arch_pdf',
+    document_name: '架构方案.pdf',
+    file_ext: '.pdf',
+    page_no: 4,
+    heading_path: '3.1 Credential Vault & Local Isolation',
+    bbox: [0.084, 0.145, 0.916, 0.245],
+    excerpt: 'All provider API keys are delegated exclusively to Windows Credential Manager via OS keyring APIs.',
+  },
+];
+
+const INITIAL_REPORT_MD = `# 系统架构综合评估报告
+
+> 基于勾选来源：《架构方案.pdf》《成本评估.docx》《季度评审汇报.pptx》· 全部核心论断已绑定原文锚点。
+
+## 一、高可用核心目标与切流红线
+核心网关集群须满足全年 **SLA ≥ 99.95%**、**RTO ≤ 30 秒**，且针对已提交元数据通过同步复制实现 **RPO = 0** [1]。当节点连续 3 次 500ms 心跳检测异常时自动摘除故障节点，并在 **12 秒内**将 100% 入口流量平滑切换至备用可用区 [2]。
+
+在 12 月 2 日双机房混沌演练中，同城双活网关实测切流耗时为 **11.4 秒**，在峰值 QPS 18,500 条件下实现零丢包 [4]。
+
+## 二、容灾方案年度成本与性价比对比
+根据年度预算上限（120 万元）要求，两套备选拓扑的年度基础设施投入对比如下 [3]：
+
+| 方案类型 | 计算与存储 (万/年) | 专线带宽 (万/年) | 预估总成本 | 典型 RTO |
+|---|---|---|---|---|
+| 同城双活方案 | 58 | 14 | **72 万元/年** | ≤ 30 秒 |
+| 异地多活方案 | 112 | 46 | **158 万元/年** | ≤ 15 秒 |
+
+第一阶段推荐优先落地**同城双活方案**，较异地多活可节省 **54.4%** 年度基础设施成本，同时预留跨城异步只读副本扩展能力 [3]。
+
+## 三、凭据安全与本地优先合规基线
+系统所有大模型厂商 API Key 均交由 **Windows Credential Manager** 托管，后端磁盘零明文落盘，前端 REST 接口仅展示脱敏后四位尾号，彻底消除敏感密钥泄露风险 [5]。
+
+## 四、落地里程碑与风险建议
+1. **12 月（已完成）**：完成同城双活网关切流演练并验证 11.4 秒切流指标 [4]。
+2. **次年 Q1**：接入 DeepSeek + OpenAI 双通道熔断退避路由，规避单厂商限流风险 [4]。
+3. **风险提示**：扫描版历史文档占比约 18%，建议在触发视觉识别前按页数阈值弹窗确认成本预算。`;
+
+const INITIAL_DECK_SCHEMA: DeckSchema = {
+  schema_version: 1,
+  title: '季度技术架构评审汇报',
+  subtitle: '高可用网关拓扑、成本决策与分阶段演进路线',
+  theme_preset: 'clean-editorial',
+  aspect_ratio: '16:9',
+  source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+  slides: [
+    {
+      slide_index: 1,
+      layout: 'cover',
+      title: '季度技术架构评审汇报',
+      subtitle: '基于 3 份核心规格与财务文档的极低幻觉综合研判',
+      bullets: [],
+      columns: null,
+      table: null,
+      kpis: null,
+      speaker_notes: '开场明确本次评审仅依据《架构方案.pdf》《成本评估.docx》与《季度评审汇报.pptx》三份权威来源。',
+      citations: [ARCH_CITATIONS[0]],
+    },
+    {
+      slide_index: 2,
+      layout: 'agenda',
+      title: '汇报议程与评审主线',
+      subtitle: '围绕可靠性指标、年度预算约束与演进路线展开',
+      bullets: [
+        '01 · 核心高可用 SLA / RTO / RPO 指标基线 [1]',
+        '02 · 同城双活 vs 异地多活拓扑与成本拆解 [3]',
+        '03 · 12 月混沌演练实测与关键 KPI 达成 [4]',
+        '04 · 安全凭据托管基线与 Q1/Q2 里程碑拍板 [5]',
+      ],
+      columns: null,
+      table: null,
+      kpis: null,
+      speaker_notes: '快速过一遍四大部分，引导技术管理层聚焦 72 万年度预算拍板项。',
+      citations: [ARCH_CITATIONS[0], ARCH_CITATIONS[2], ARCH_CITATIONS[3]],
+    },
+    {
+      slide_index: 3,
+      layout: 'kpi_cards',
+      title: '高可用关键指标达成一览',
+      subtitle: '设计红线与 12 月混沌演练实测数据',
+      bullets: [],
+      columns: null,
+      table: null,
+      kpis: [
+        { label: '全年 SLA 目标', value: '≥ 99.95%', note: '核心网关集群红线 [1]', trend: '已锁定' },
+        { label: '实测切流耗时', value: '11.4 秒', note: '优于 12 秒设计目标 [4]', trend: '↓ 0.6s' },
+        { label: '元数据 RPO', value: '0 丢失', note: '同步复制提交保障 [1]', trend: '零损耗' },
+        { label: '推荐方案年成本', value: '72 万元', note: '较异地多活省 54.4% [3]', trend: '预算内' },
+      ],
+      speaker_notes: '重点强调 11.4 秒切流实测数据与峰值 QPS 18,500 零丢包表现。',
+      citations: [ARCH_CITATIONS[0], ARCH_CITATIONS[2], ARCH_CITATIONS[3]],
+    },
+    {
+      slide_index: 4,
+      layout: 'two_column',
+      title: '两套容灾拓扑方案核心对比',
+      subtitle: '在 120 万元年度预算约束下的架构权衡',
+      bullets: [],
+      columns: [
+        {
+          heading: '同城双活方案（一期推荐）',
+          points: [
+            '年度总投入 72 万元，完全契合 120 万预算上限 [3]',
+            'RTO ≤ 30 秒，混沌演练实测 11.4 秒切流 [1][4]',
+            '同步复制保障核心元数据 RPO = 0 [1]',
+            '预留跨城异步只读副本扩展接口 [3]',
+          ],
+        },
+        {
+          heading: '异地多活方案（远期演进）',
+          points: [
+            '年度总投入 158 万元，超出预算 31.7% [3]',
+            '专线带宽成本达 46 万元/年（3.3 倍于双活） [3]',
+            '支持城市级极端容灾，典型 RTO ≤ 15 秒 [3]',
+            '建议次年业务规模翻倍后再启动升级',
+          ],
+        },
+      ],
+      table: null,
+      kpis: null,
+      speaker_notes: '对比两种方案在预算、带宽成本与容灾级别之间的权衡，论证分阶段落地合理性。',
+      citations: [ARCH_CITATIONS[0], ARCH_CITATIONS[2], ARCH_CITATIONS[3]],
+    },
+    {
+      slide_index: 5,
+      layout: 'table',
+      title: '容灾方案分项成本测算明细',
+      subtitle: '数据来源：《成本评估.docx》第 2 页成本测算表',
+      bullets: [],
+      columns: null,
+      table: {
+        headers: ['方案类型', '计算与存储 (万/年)', '专线带宽 (万/年)', '年度总成本', '典型 RTO'],
+        rows: [
+          ['同城双活方案', '58', '14', '72 万元/年', '≤ 30 秒'],
+          ['异地多活方案', '112', '46', '158 万元/年', '≤ 15 秒'],
+          ['预算红线基准', '—', '—', '≤ 120 万元/年', '≤ 30 秒'],
+        ],
+      },
+      kpis: null,
+      speaker_notes: '直接引用财务测算表，所有数字均可点击右下角溯源至 Word 原文档第 2 页。',
+      citations: [ARCH_CITATIONS[2]],
+    },
+    {
+      slide_index: 6,
+      layout: 'bullets',
+      title: '安全合规基线与分阶段演进路线',
+      subtitle: '零明文凭据托管 + 双通道模型熔断',
+      bullets: [
+        '凭据隔离：全部 API Key 托管于 Windows Credential Manager，接口仅返回末 4 位掩码 [5]',
+        '故障摘除：连续 3 次 500ms 心跳超时即隔离异常节点，12 秒内完成流量排空 [2]',
+        'Milestone 2 (次年 Q1)：接入 DeepSeek + OpenAI 双通道熔断退避路由 [4]',
+        'Milestone 3 (次年 Q2)：全量推行严苛核查审计与按页视觉兜底成本控制 [4]',
+      ],
+      columns: null,
+      table: null,
+      kpis: null,
+      speaker_notes: '说明安全性与可观测性如何护航后续两个季度的演进。',
+      citations: [ARCH_CITATIONS[1], ARCH_CITATIONS[3], ARCH_CITATIONS[4]],
+    },
+    {
+      slide_index: 7,
+      layout: 'summary',
+      title: '评审结论与待拍板事项',
+      subtitle: '请求技术委员会批准以下三项决策',
+      bullets: [
+        '批准一期落地「同城双活方案」及 72 万元年度基础设施预算 [3]',
+        '确认全年 SLA ≥ 99.95% 与 12 秒自动切流作为生产级验收基线 [1][2]',
+        '授权次年 Q1 启动多模型熔断路由与扫描件按需视觉解析预算审批 [4]',
+      ],
+      columns: null,
+      table: null,
+      kpis: null,
+      speaker_notes: '收尾并开放 Q&A，所有数据均支持当场点击引用气泡回跳原文档核验。',
+      citations: [ARCH_CITATIONS[0], ARCH_CITATIONS[1], ARCH_CITATIONS[2], ARCH_CITATIONS[3]],
+    },
+  ],
+};
+
+const INITIAL_CARDS_SCHEMA: CardsSchema = {
+  schema_version: 1,
+  mode: 'flashcard',
+  title: '高可用网关与容灾架构核心闪卡',
+  source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+  columns: ['同城双活方案', '异地多活方案', '设计红线/说明'],
+  items: [
+    {
+      id: 'card_01',
+      title: '核心网关 SLA / RTO / RPO 指标基线',
+      front: '核心网关集群在《架构方案.pdf》中强制要求的 SLA、RTO 和 RPO 指标分别是什么？',
+      back: '全年 SLA ≥ 99.95%，故障恢复时间目标 RTO ≤ 30 秒；已提交元数据通过同步复制实现 RPO = 0（零数据丢失）。',
+      tags: ['高可用', 'SLA'],
+      dimension: '可用性与恢复目标',
+      values: {
+        同城双活方案: 'SLA ≥ 99.95%，RTO ≤ 30 秒，RPO = 0',
+        异地多活方案: '城市级容灾，典型 RTO ≤ 15 秒',
+        '设计红线/说明': '同步复制保证元数据零丢失',
+      },
+      citations: [ARCH_CITATIONS[0]],
+    },
+    {
+      id: 'card_02',
+      title: '故障节点心跳隔离与自动切流机制',
+      front: '网关节点在什么条件下会被自动隔离，入口流量需在多长时间内切换完毕？',
+      back: '连续 3 次 500ms 心跳检测失败即触发不健康节点隔离，并在 12 秒内将 100% 入口流量平滑切至备用可用区。',
+      tags: ['故障转移', '心跳检测'],
+      dimension: '故障检测与切流时效',
+      values: {
+        同城双活方案: '3×500ms 隔离，12s 红线（实测 11.4s）',
+        异地多活方案: '跨城 DNS/GSLB 调度，≤ 15s',
+        '设计红线/说明': '12 月混沌演练 QPS 18,500 零丢包',
+      },
+      citations: [ARCH_CITATIONS[1], ARCH_CITATIONS[3]],
+    },
+    {
+      id: 'card_03',
+      title: '同城双活 vs 异地多活年度总成本对比',
+      front: '在 120 万元年度预算上限下，两套容灾方案的年度费用及节约比例是多少？',
+      back: '同城双活总成本 72 万元/年（计算存储 58 万 + 专线 14 万）；异地多活 158 万元/年（计算存储 112 万 + 专线 46 万）。一期选同城双活可节省 54.4%。',
+      tags: ['成本评估', '财务决策'],
+      dimension: '年度基础设施总成本',
+      values: {
+        同城双活方案: '72 万元/年（58 万计算 + 14 万专线）',
+        异地多活方案: '158 万元/年（112 万计算 + 46 万专线）',
+        '设计红线/说明': '预算上限 120 万/年，双活节省 54.4%',
+      },
+      citations: [ARCH_CITATIONS[2]],
+    },
+    {
+      id: 'card_04',
+      title: 'Windows Credential Manager 零明文凭据托管',
+      front: '系统如何保障多厂商大模型 API Key 不泄露到前端或磁盘配置文件？',
+      back: '所有 API Key 由 Python 后端通过 OS keyring 统一写入 Windows Credential Manager；磁盘零明文，REST GET 接口仅返回 has_api_key 与末 4 位脱敏尾号。',
+      tags: ['安全合规', '密钥托管'],
+      dimension: '凭据与密钥安全',
+      values: {
+        同城双活方案: 'Windows Credential Manager 托管',
+        异地多活方案: '同上 + 跨区密钥轮换',
+        '设计红线/说明': '磁盘零明文，GET 仅回传脱敏尾号',
+      },
+      citations: [ARCH_CITATIONS[4]],
+    },
+    {
+      id: 'card_05',
+      title: '12 月混沌演练实测验证结果',
+      front: '12 月 2 日双机房混沌演练的核心实测数据有哪些？',
+      back: '同城双活网关切流实测耗时 11.4 秒（优于 12 秒设计红线），在峰值 QPS 18,500 压力下实现零丢包。',
+      tags: ['混沌演练', '里程碑'],
+      dimension: '压测与演练验证',
+      values: {
+        同城双活方案: '已完成演练：11.4s 切流 / 18.5k QPS 零丢包',
+        异地多活方案: '待次年规划验证',
+        '设计红线/说明': '源自《季度评审汇报.pptx》第 3 页及备注',
+      },
+      citations: [ARCH_CITATIONS[3]],
+    },
+    {
+      id: 'card_06',
+      title: '扫描版历史文档的按需视觉识别护栏',
+      front: '针对占比约 18% 的扫描版历史 PDF，系统采用什么成本控制策略？',
+      back: '解析时先检测低文本密度扫描页并标为 needs_vision，不自动扣费；仅当用户确认页数与预估费用后才调用 Vision 模型并按 SHA-256 永久缓存复用。',
+      tags: ['视觉兜底', '成本控制'],
+      dimension: '扫描页视觉解析策略',
+      values: {
+        同城双活方案: '按页阈值弹窗确认 + SHA-256 缓存',
+        异地多活方案: '同上',
+        '设计红线/说明': '规避历史扫描件自动烧费风险',
+      },
+      citations: [ARCH_CITATIONS[3]],
+    },
+  ],
+};
+
+const INITIAL_MINDMAP_SCHEMA: MindmapSchema = {
+  schema_version: 1,
+  mode: 'mindmap',
+  title: '高可用架构与容灾演进知识图谱',
+  source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+  root: {
+    id: 'mm_root',
+    label: '高可用网关架构设计',
+    citations: [],
+    children: [
+      {
+        id: 'mm_ha',
+        label: '核心可用性指标',
+        citations: [ARCH_CITATIONS[0]],
+        children: [
+          {
+            id: 'mm_ha_sla',
+            label: '全年 SLA ≥ 99.95% · RTO ≤ 30s',
+            citations: [ARCH_CITATIONS[0]],
+            children: [],
+          },
+          {
+            id: 'mm_ha_rpo',
+            label: '元数据同步复制 · RPO = 0',
+            citations: [ARCH_CITATIONS[0]],
+            children: [],
+          },
+          {
+            id: 'mm_ha_drain',
+            label: '3×500ms 心跳隔离 · 12s 全量切流',
+            citations: [ARCH_CITATIONS[1]],
+            children: [],
+          },
+        ],
+      },
+      {
+        id: 'mm_cost',
+        label: '容灾方案与预算评估',
+        citations: [ARCH_CITATIONS[2]],
+        children: [
+          {
+            id: 'mm_cost_same',
+            label: '同城双活：72 万/年（一期推荐）',
+            citations: [ARCH_CITATIONS[2]],
+            children: [
+              {
+                id: 'mm_cost_same_detail',
+                label: '计算存储 58 万 + 专线 14 万（省 54.4%）',
+                citations: [ARCH_CITATIONS[2]],
+                children: [],
+              },
+            ],
+          },
+          {
+            id: 'mm_cost_geo',
+            label: '异地多活：158 万/年（超 120 万上限）',
+            citations: [ARCH_CITATIONS[2]],
+            children: [],
+          },
+        ],
+      },
+      {
+        id: 'mm_sec',
+        label: '本地安全与凭据隔离',
+        citations: [ARCH_CITATIONS[4]],
+        children: [
+          {
+            id: 'mm_sec_vault',
+            label: 'Windows Credential Manager 托管 Key',
+            citations: [ARCH_CITATIONS[4]],
+            children: [],
+          },
+          {
+            id: 'mm_sec_mask',
+            label: '接口仅返回末 4 位脱敏掩码',
+            citations: [ARCH_CITATIONS[4]],
+            children: [],
+          },
+        ],
+      },
+      {
+        id: 'mm_mile',
+        label: '实测演练与演进路线',
+        citations: [ARCH_CITATIONS[3]],
+        children: [
+          {
+            id: 'mm_mile_m1',
+            label: 'M1 混沌演练：11.4s 切流 · 18.5k QPS 零丢包',
+            citations: [ARCH_CITATIONS[3]],
+            children: [],
+          },
+          {
+            id: 'mm_mile_m2',
+            label: 'M2 (次年 Q1)：DeepSeek + OpenAI 熔断路由',
+            citations: [ARCH_CITATIONS[3]],
+            children: [],
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const studioArtifactDetails = new Map<string, StudioArtifactDetail>([
+  [
+    'studio_report_01',
+    {
+      id: 'studio_report_01',
+      artifact_type: 'report',
+      title: '系统架构综合评估报告',
+      rel_path: 'studio/reports/系统架构综合评估报告.md',
+      export_rel_path: 'studio/reports/系统架构综合评估报告.docx',
+      source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+      status: 'ready',
+      content: INITIAL_REPORT_MD,
+      citations: ARCH_CITATIONS,
+      critic_report: {
+        passed: true,
+        grounding_score: 0.98,
+        revised: false,
+        removed_claims: [],
+      },
+      created_at: '2026-12-06T05:30:00Z',
+      updated_at: '2026-12-06T05:30:00Z',
+    },
+  ],
+  [
+    'studio_deck_01',
+    {
+      id: 'studio_deck_01',
+      artifact_type: 'deck',
+      title: '季度技术架构评审汇报 (7页)',
+      rel_path: 'studio/decks/季度评审.deck.json',
+      export_rel_path: 'studio/decks/季度评审.pptx',
+      source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+      status: 'ready',
+      content: INITIAL_DECK_SCHEMA,
+      created_at: '2026-12-06T05:35:00Z',
+      updated_at: '2026-12-06T05:35:00Z',
+    },
+  ],
+  [
+    'studio_cards_01',
+    {
+      id: 'studio_cards_01',
+      artifact_type: 'cards',
+      title: '高可用网关与容灾架构核心闪卡',
+      rel_path: 'studio/cards/高可用核心概念闪卡.cards.json',
+      export_rel_path: null,
+      source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+      status: 'ready',
+      content: INITIAL_CARDS_SCHEMA,
+      created_at: '2026-12-06T05:38:00Z',
+      updated_at: '2026-12-06T05:38:00Z',
+    },
+  ],
+  [
+    'studio_mindmap_01',
+    {
+      id: 'studio_mindmap_01',
+      artifact_type: 'mindmap',
+      title: '高可用架构与容灾演进知识图谱',
+      rel_path: 'studio/cards/高可用架构知识图谱.mindmap.json',
+      export_rel_path: null,
+      source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+      status: 'ready',
+      content: INITIAL_MINDMAP_SCHEMA,
+      created_at: '2026-12-06T05:40:00Z',
+      updated_at: '2026-12-06T05:40:00Z',
+    },
+  ],
+]);
+
 const studioArtifactsByNotebook = new Map<string, StudioArtifactSummary[]>([
   [
     'nb_01JF0A11',
@@ -887,13 +1437,35 @@ const studioArtifactsByNotebook = new Map<string, StudioArtifactSummary[]>([
       {
         id: 'studio_deck_01',
         artifact_type: 'deck',
-        title: '季度技术评审汇报 (8页)',
+        title: '季度技术架构评审汇报 (7页)',
         rel_path: 'studio/decks/季度评审.deck.json',
         export_rel_path: 'studio/decks/季度评审.pptx',
-        source_ids: ['doc_arch_pdf', 'doc_cost_docx'],
+        source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
         status: 'ready',
         created_at: '2026-12-06T05:35:00Z',
         updated_at: '2026-12-06T05:35:00Z',
+      },
+      {
+        id: 'studio_cards_01',
+        artifact_type: 'cards',
+        title: '高可用网关与容灾架构核心闪卡',
+        rel_path: 'studio/cards/高可用核心概念闪卡.cards.json',
+        export_rel_path: null,
+        source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+        status: 'ready',
+        created_at: '2026-12-06T05:38:00Z',
+        updated_at: '2026-12-06T05:38:00Z',
+      },
+      {
+        id: 'studio_mindmap_01',
+        artifact_type: 'mindmap',
+        title: '高可用架构与容灾演进知识图谱',
+        rel_path: 'studio/cards/高可用架构知识图谱.mindmap.json',
+        export_rel_path: null,
+        source_ids: ['doc_arch_pdf', 'doc_cost_docx', 'doc_review_pptx'],
+        status: 'ready',
+        created_at: '2026-12-06T05:40:00Z',
+        updated_at: '2026-12-06T05:40:00Z',
       },
     ],
   ],
@@ -1149,8 +1721,29 @@ export const mockAdapter = {
     };
   },
 
-  async getUsageSummary(): Promise<UsageSummary> {
-    return structuredClone(usageState);
+  async getUsageSummary(params?: { notebookId?: string; days?: number }): Promise<UsageSummary> {
+    const days = params?.days ?? 30;
+    const dayScale = days <= 7 ? 0.34 : days <= 30 ? 1 : 2.15;
+    const nbScale = params?.notebookId ? 0.68 : 1;
+    const factor = dayScale * nbScale;
+
+    const by_provider = usageState.by_provider.map((row) => ({
+      provider_id: row.provider_id,
+      prompt_tokens: Math.round(row.prompt_tokens * factor),
+      completion_tokens: Math.round(row.completion_tokens * factor),
+      estimated_cost_usd: Number((row.estimated_cost_usd * factor).toFixed(4)),
+    }));
+    const total_prompt_tokens = by_provider.reduce((s, r) => s + r.prompt_tokens, 0);
+    const total_completion_tokens = by_provider.reduce((s, r) => s + r.completion_tokens, 0);
+    const estimated_cost_usd = Number(
+      by_provider.reduce((s, r) => s + r.estimated_cost_usd, 0).toFixed(4)
+    );
+    return {
+      total_prompt_tokens,
+      total_completion_tokens,
+      estimated_cost_usd,
+      by_provider,
+    };
   },
 
   async listNotebooks(params?: {
@@ -2078,12 +2671,23 @@ export const mockAdapter = {
           data: { stage: 'critic_checking', detail: '严苛核查模式：逐句审计断言蕴含关系...' },
         });
         await sleep(240, signal);
-        critic = {
-          passed: true,
-          grounding_score: 0.98,
-          revised: false,
-          removed_claims: [],
-        };
+        const triggerRevision = /(修订|核查|预测|推断|critic)/i.test(payload.query);
+        critic = triggerRevision
+          ? {
+              passed: false,
+              grounding_score: 0.84,
+              revised: true,
+              removed_claims: [
+                '次年下半年硬件采购单价预计再下降 15%（勾选来源文档中无此预测依据，已自动剔除）',
+                '默认建议同步采购第三方商业 APM 监控套件（原文档未提及该组件，已移除）',
+              ],
+            }
+          : {
+              passed: true,
+              grounding_score: 0.98,
+              revised: false,
+              removed_claims: [],
+            };
         onEvent({ event: 'critic', data: critic });
       }
     }
@@ -2142,5 +2746,612 @@ export const mockAdapter = {
     const all = studioArtifactsByNotebook.get(notebookId) || [];
     const items = type ? all.filter((a) => a.artifact_type === type) : all;
     return { items: structuredClone(items) };
+  },
+
+  async getStudioArtifact(notebookId: string, artifactId: string): Promise<StudioArtifactDetail> {
+    const direct = studioArtifactDetails.get(artifactId);
+    if (direct) return structuredClone(direct);
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    const byRel = list.find((a) => a.id === artifactId || a.rel_path === artifactId);
+    if (byRel) {
+      const detail = studioArtifactDetails.get(byRel.id);
+      if (detail) return structuredClone(detail);
+    }
+    throw new ApiError({
+      status: 404,
+      code: 'SOURCE_NOT_FOUND',
+      message: `未找到 Studio 产物：${artifactId}`,
+    });
+  },
+
+  async deleteStudioArtifact(notebookId: string, artifactId: string): Promise<{ deleted: boolean }> {
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    const target = list.find((a) => a.id === artifactId);
+    studioArtifactsByNotebook.set(
+      notebookId,
+      list.filter((a) => a.id !== artifactId)
+    );
+    studioArtifactDetails.delete(artifactId);
+    if (target) {
+      const zones = treesMap.get(notebookId);
+      if (zones) {
+        removeNodeByRelPath(zones.studio, target.rel_path);
+      }
+      refreshNotebookStats(notebookId);
+    }
+    return { deleted: true };
+  },
+
+  async promoteArtifactToNote(
+    notebookId: string,
+    artifactId: string
+  ): Promise<{ document_id: string; rel_path: string }> {
+    const detail = await this.getStudioArtifact(notebookId, artifactId);
+    const safeTitle = detail.title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 42);
+    let mdContent = `# ${detail.title}\n\n> 由 Studio 产物 \`${detail.rel_path}\` 一键沉淀为 Obsidian 笔记。\n\n`;
+
+    if (detail.artifact_type === 'report' && typeof detail.content === 'string') {
+      mdContent = detail.content;
+    } else if (detail.artifact_type === 'deck' && detail.content && typeof detail.content === 'object') {
+      const deck = detail.content as DeckSchema;
+      mdContent += deck.slides
+        .map((s) => {
+          const lines = [`## Slide ${s.slide_index} · ${s.title}`];
+          if (s.subtitle) lines.push(`> ${s.subtitle}`);
+          for (const b of s.bullets) lines.push(`- ${b}`);
+          if (s.columns) {
+            for (const col of s.columns) {
+              lines.push(`### ${col.heading}`);
+              for (const p of col.points) lines.push(`- ${p}`);
+            }
+          }
+          if (s.speaker_notes) lines.push(`\n> [!note] 演讲者备注\n> ${s.speaker_notes}`);
+          return lines.join('\n');
+        })
+        .join('\n\n');
+    } else if (detail.artifact_type === 'cards' && detail.content && typeof detail.content === 'object') {
+      const cards = detail.content as CardsSchema;
+      mdContent += cards.items
+        .map(
+          (c, i) =>
+            `## ${i + 1}. ${c.title}\n\n> [!question] 问题 / 提示\n> ${c.front}\n\n**要点解析**：${c.back}\n\n标签：${c.tags.map((t) => `#${t}`).join(' ')}`
+        )
+        .join('\n\n');
+    } else if (detail.artifact_type === 'mindmap' && detail.content && typeof detail.content === 'object') {
+      const mm = detail.content as MindmapSchema;
+      const walk = (node: MindmapNode, depth: number): string[] => {
+        const prefix = `${'  '.repeat(depth)}- `;
+        const citeText =
+          node.citations.length > 0
+            ? ` (${node.citations.map((c) => `${c.document_name} P.${c.page_no}`).join(', ')})`
+            : '';
+        return [`${prefix}${node.label}${citeText}`, ...node.children.flatMap((ch) => walk(ch, depth + 1))];
+      };
+      mdContent += walk(mm.root, 0).join('\n');
+    }
+
+    const note = await this.createNote(notebookId, {
+      rel_path: `notes/${safeTitle}.md`,
+      content: mdContent,
+    });
+    return { document_id: note.document_id, rel_path: note.rel_path };
+  },
+
+  async generateReportOutline(
+    notebookId: string,
+    payload: ReportOutlineRequest
+  ): Promise<ReportOutlineResponse> {
+    await sleep(220);
+    const activeIds =
+      payload.source_ids.length > 0 ? payload.source_ids : computeScopeSummary(notebookId).selected_source_ids;
+    const first = activeIds[0] ? [activeIds[0]] : ['doc_arch_pdf'];
+    const second = activeIds[1] ? [activeIds[1]] : first;
+    const third = activeIds[2] ? [activeIds[2]] : first;
+    return {
+      outline_id: uid('out'),
+      title: payload.title.trim() || '系统架构深度研读报告',
+      sections: [
+        {
+          id: 'sec_1',
+          heading: '一、核心架构目标与 SLA/RTO 红线',
+          brief: `梳理核心可用性基线、同步复制 RPO 约束与故障自动切流机制${payload.instruction ? `（侧重：${payload.instruction}）` : ''}。`,
+          mapped_source_ids: first,
+        },
+        {
+          id: 'sec_2',
+          heading: '二、同城双活与异地多活成本收益对比',
+          brief: '结合年度预算上限拆解计算存储与专线带宽投入，论证分阶段落地性价比。',
+          mapped_source_ids: second,
+        },
+        {
+          id: 'sec_3',
+          heading: '三、压测演练验证与安全合规基线',
+          brief: '汇总混沌演练切流实测数据、Windows Credential Manager 密钥托管策略与扫描件识别风险。',
+          mapped_source_ids: Array.from(new Set([...first, ...third])),
+        },
+      ],
+    };
+  },
+
+  async streamReportGenerate(
+    notebookId: string,
+    payload: ReportGenerateRequest,
+    onEvent: (evt: ReportSseEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    onEvent({
+      event: 'status',
+      data: { stage: 'retrieving', detail: '正在按大纲章节映射组装原文证据包...', progress: 0.1 },
+    });
+    await sleep(180, signal);
+
+    const sectionsMd = payload.sections.map((sec, idx) => {
+      if (idx === 0) {
+        return `## ${sec.heading}\n核心网关集群须保障全年 **SLA ≥ 99.95%**、**RTO ≤ 30 秒**，同步复制元数据实现 **RPO = 0** [1]。连续 3 次 500ms 心跳异常触发节点隔离，并在 **12 秒内**完成 100% 入口切流 [2]。\n`;
+      }
+      if (idx === 1) {
+        return `## ${sec.heading}\n在 120 万元年度预算约束下，**同城双活方案**年度总成本 **72 万元**（计算存储 58 万 + 专线带宽 14 万），相较**异地多活方案**（158 万元/年）节省 **54.4%** [3]。\n\n| 方案类型 | 计算存储 (万/年) | 专线带宽 (万/年) | 总成本 | 典型 RTO |\n|---|---|---|---|---|\n| 同城双活 | 58 | 14 | 72 万 | ≤ 30 秒 |\n| 异地多活 | 112 | 46 | 158 万 | ≤ 15 秒 |\n`;
+      }
+      return `## ${sec.heading}\n${sec.brief}\n\n12 月混沌演练实测切流耗时 **11.4 秒**，峰值 QPS 18,500 下零丢包 [4]；同时所有 API Key 托管于 Windows Credential Manager，零磁盘明文落盘 [5]。\n`;
+    });
+
+    const fullMd = `# ${payload.title}\n\n> 基于 ${payload.source_ids.length} 份已勾选来源生成 · 支持点击内联编号 \`[1]\` 直达原文档坐标。\n\n${sectionsMd.join('\n')}`;
+
+    let streamed = '';
+    for (let idx = 0; idx < payload.sections.length; idx++) {
+      onEvent({
+        event: 'status',
+        data: {
+          stage: 'generating',
+          detail: `正在撰写第 ${idx + 1}/${payload.sections.length} 节：${payload.sections[idx].heading}`,
+          progress: 0.15 + (idx / Math.max(1, payload.sections.length)) * 0.65,
+        },
+      });
+      await sleep(100, signal);
+    }
+
+    for (let i = 0; i < fullMd.length; i += 24) {
+      await sleep(18, signal);
+      const chunk = fullMd.slice(i, i + 24);
+      streamed += chunk;
+      onEvent({ event: 'token', data: { delta: chunk } });
+    }
+
+    onEvent({
+      event: 'status',
+      data: { stage: 'verifying_citations', detail: '正在运行后置引用校验器并绑定原文坐标...', progress: 0.88 },
+    });
+    await sleep(160, signal);
+    onEvent({ event: 'citations', data: { items: ARCH_CITATIONS } });
+
+    let criticReport: CriticReport | null = null;
+    if (payload.strict_verify) {
+      onEvent({
+        event: 'status',
+        data: { stage: 'critic_checking', detail: '严苛核查节点：逐句审计报告断言与证据一致性...', progress: 0.94 },
+      });
+      await sleep(180, signal);
+      criticReport = {
+        passed: true,
+        grounding_score: 0.99,
+        revised: false,
+        removed_claims: [],
+      };
+      onEvent({ event: 'critic', data: criticReport });
+    }
+
+    const artifactId = uid('art_rep');
+    const safeSlug = payload.title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 32) || '深度研读报告';
+    const relPath = `studio/reports/${safeSlug}-${artifactId.slice(-4)}.md`;
+    const now = nowIso();
+    const summary: StudioArtifactSummary = {
+      id: artifactId,
+      artifact_type: 'report',
+      title: payload.title,
+      rel_path: relPath,
+      export_rel_path: null,
+      source_ids: payload.source_ids,
+      status: 'ready',
+      created_at: now,
+      updated_at: now,
+    };
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    list.unshift(summary);
+    studioArtifactsByNotebook.set(notebookId, list);
+    studioArtifactDetails.set(artifactId, {
+      ...summary,
+      content: streamed,
+      citations: ARCH_CITATIONS,
+      critic_report: criticReport,
+    });
+
+    const zones = treesMap.get(notebookId);
+    if (zones) {
+      zones.studio.unshift({
+        id: artifactId,
+        name: relPath.split('/').pop() || `${safeSlug}.md`,
+        rel_path: relPath,
+        node_type: 'file',
+        zone: 'studio',
+        file_ext: '.md',
+        size_bytes: streamed.length,
+        page_count: 1,
+        token_count: Math.round(streamed.length / 2),
+        index_status: 'ready',
+        scanned_pages: [],
+        error_message: null,
+        selected_in_scope: false,
+        updated_at: now,
+      });
+      refreshNotebookStats(notebookId);
+    }
+
+    usageState.total_prompt_tokens += 6400;
+    usageState.total_completion_tokens += 1450;
+    usageState.estimated_cost_usd = Number((usageState.estimated_cost_usd + 0.0042).toFixed(4));
+
+    onEvent({
+      event: 'done',
+      data: {
+        artifact_id: artifactId,
+        rel_path: relPath,
+        title: payload.title,
+        critic_report: criticReport,
+        usage: { prompt_tokens: 6400, completion_tokens: 1450, estimated_cost_usd: 0.0042 },
+      },
+    });
+  },
+
+  async exportReport(
+    notebookId: string,
+    artifactId: string,
+    format: 'docx' | 'pdf'
+  ): Promise<ReportExportResponse> {
+    await sleep(260);
+    const detail = await this.getStudioArtifact(notebookId, artifactId);
+    const base = detail.rel_path.replace(/\.md$/i, '');
+    const exportRelPath = `${base}.${format}`;
+    detail.export_rel_path = exportRelPath;
+    studioArtifactDetails.set(detail.id, detail);
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    const target = list.find((a) => a.id === detail.id);
+    if (target) target.export_rel_path = exportRelPath;
+    return {
+      export_rel_path: exportRelPath,
+      abs_path: `./local_workspace/notebooks/${notebookId}/${exportRelPath}`,
+    };
+  },
+
+  async streamDeckGenerate(
+    notebookId: string,
+    payload: DeckGenerateRequest,
+    onEvent: (evt: DeckSseEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    onEvent({
+      event: 'status',
+      data: {
+        stage: 'planning',
+        detail: `正在为「${payload.audience || '技术评审'}」规划 ${payload.slide_count} 页 DeckSchema...`,
+      },
+    });
+    await sleep(180, signal);
+
+    const templateSlides = structuredClone(INITIAL_DECK_SCHEMA.slides);
+    templateSlides[0].title = payload.title || templateSlides[0].title;
+    templateSlides[0].subtitle = `面向 ${payload.audience || '核心干系人'} · 基于 ${payload.source_ids.length} 份勾选来源`;
+
+    const count = Math.max(3, Math.min(12, payload.slide_count || 7));
+    const slides: DeckSlide[] = [];
+    for (let i = 0; i < count; i++) {
+      await sleep(180, signal);
+      const base = structuredClone(templateSlides[i % templateSlides.length]);
+      base.slide_index = i + 1;
+      if (i >= templateSlides.length) {
+        base.layout = 'bullets';
+        base.title = `专题补充分析 #${i + 1}`;
+      }
+      slides.push(base);
+      onEvent({ event: 'slide_ready', data: base });
+    }
+
+    const artifactId = uid('art_deck');
+    const safeSlug = (payload.title || '演示文稿').replace(/[\\/:*?"<>|]/g, '-').slice(0, 28);
+    const relPath = `studio/decks/${safeSlug}-${artifactId.slice(-4)}.deck.json`;
+    const now = nowIso();
+    const deck: DeckSchema = {
+      schema_version: 1,
+      title: payload.title || '季度技术评审汇报',
+      subtitle: payload.audience ? `面向 ${payload.audience}` : '',
+      theme_preset: payload.theme_preset,
+      aspect_ratio: '16:9',
+      source_ids: payload.source_ids,
+      slides,
+    };
+    const summary: StudioArtifactSummary = {
+      id: artifactId,
+      artifact_type: 'deck',
+      title: `${deck.title} (${slides.length}页)`,
+      rel_path: relPath,
+      export_rel_path: null,
+      source_ids: payload.source_ids,
+      status: 'ready',
+      created_at: now,
+      updated_at: now,
+    };
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    list.unshift(summary);
+    studioArtifactsByNotebook.set(notebookId, list);
+    studioArtifactDetails.set(artifactId, { ...summary, content: deck });
+
+    const zones = treesMap.get(notebookId);
+    if (zones) {
+      zones.studio.unshift({
+        id: artifactId,
+        name: relPath.split('/').pop() || `${safeSlug}.deck.json`,
+        rel_path: relPath,
+        node_type: 'file',
+        zone: 'studio',
+        file_ext: '.json',
+        size_bytes: JSON.stringify(deck).length,
+        page_count: slides.length,
+        token_count: 1100,
+        index_status: 'ready',
+        scanned_pages: [],
+        error_message: null,
+        selected_in_scope: false,
+        updated_at: now,
+      });
+      refreshNotebookStats(notebookId);
+    }
+
+    usageState.total_prompt_tokens += 5200;
+    usageState.total_completion_tokens += 1860;
+    usageState.estimated_cost_usd = Number((usageState.estimated_cost_usd + 0.0051).toFixed(4));
+
+    onEvent({
+      event: 'done',
+      data: {
+        artifact_id: artifactId,
+        rel_path: relPath,
+        deck,
+        usage: { prompt_tokens: 5200, completion_tokens: 1860, estimated_cost_usd: 0.0051 },
+      },
+    });
+  },
+
+  async saveDeck(notebookId: string, artifactId: string, deck: DeckSchema): Promise<DeckSchema> {
+    await sleep(140);
+    const detail = await this.getStudioArtifact(notebookId, artifactId);
+    detail.content = structuredClone(deck);
+    detail.updated_at = nowIso();
+    studioArtifactDetails.set(detail.id, detail);
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    const target = list.find((a) => a.id === detail.id);
+    if (target) {
+      target.title = `${deck.title} (${deck.slides.length}页)`;
+      target.updated_at = detail.updated_at;
+    }
+    return structuredClone(deck);
+  },
+
+  async regenerateDeckSlide(
+    notebookId: string,
+    artifactId: string,
+    payload: RegenerateSlideRequest
+  ): Promise<DeckSlide> {
+    await sleep(260);
+    const detail = await this.getStudioArtifact(notebookId, artifactId);
+    const deck = structuredClone(detail.content as DeckSchema);
+    const idx = deck.slides.findIndex((s) => s.slide_index === payload.slide_index);
+    if (idx === -1) {
+      throw new ApiError({ status: 404, code: 'SOURCE_NOT_FOUND', message: '目标幻灯片页码不存在' });
+    }
+    const curr = deck.slides[idx];
+    const hint = payload.instruction.trim();
+    const updated: DeckSlide = {
+      ...curr,
+      subtitle: hint ? `AI 重写重点：${hint.slice(0, 36)}` : curr.subtitle,
+      bullets:
+        curr.bullets.length > 0
+          ? [
+              `[精简强化] ${curr.bullets[0]}`,
+              '核心结论：同城双活 72 万/年实现 SLA ≥ 99.95% 与 11.4s 切流 [1][3][4]',
+              `执行动作：${hint || '聚焦管理层决策要点与成本优势'} [3]`,
+            ]
+          : curr.bullets,
+      speaker_notes: `${curr.speaker_notes}\n（已按指令「${hint || '精简提炼'}」完成 AI 重写并保留原文锚点。）`,
+    };
+    deck.slides[idx] = updated;
+    detail.content = deck;
+    detail.updated_at = nowIso();
+    studioArtifactDetails.set(detail.id, detail);
+    return structuredClone(updated);
+  },
+
+  async exportDeckPptx(notebookId: string, artifactId: string): Promise<ExportPptxResponse> {
+    await sleep(320);
+    const detail = await this.getStudioArtifact(notebookId, artifactId);
+    const exportRelPath = detail.rel_path.replace(/\.deck\.json$/i, '.pptx');
+    detail.export_rel_path = exportRelPath;
+    studioArtifactDetails.set(detail.id, detail);
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    const target = list.find((a) => a.id === detail.id);
+    if (target) target.export_rel_path = exportRelPath;
+    return {
+      export_rel_path: exportRelPath,
+      abs_path: `./local_workspace/notebooks/${notebookId}/${exportRelPath}`,
+    };
+  },
+
+  async streamCardsGenerate(
+    notebookId: string,
+    payload: CardsGenerateRequest,
+    onEvent: (evt: CardsSseEvent) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const now = nowIso();
+    if (payload.mode === 'mindmap') {
+      onEvent({
+        event: 'status',
+        data: { stage: 'generating', detail: '正在抽取文档主题层级并扩展思维导图分支...' },
+      });
+      await sleep(160, signal);
+
+      const templateRoot = structuredClone(INITIAL_MINDMAP_SCHEMA.root);
+      templateRoot.label = payload.title || templateRoot.label;
+
+      const builtChildren: MindmapNode[] = [];
+      for (const branch of templateRoot.children) {
+        await sleep(180, signal);
+        builtChildren.push(branch);
+        onEvent({
+          event: 'item_ready',
+          data: {
+            kind: 'mindmap_node',
+            node: branch,
+            parent_id: templateRoot.id,
+          },
+        });
+      }
+
+      const artifactId = uid('art_mm');
+      const safeSlug = (payload.title || '知识导图').replace(/[\\/:*?"<>|]/g, '-').slice(0, 28);
+      const relPath = `studio/cards/${safeSlug}-${artifactId.slice(-4)}.mindmap.json`;
+      const mindmap: MindmapSchema = {
+        schema_version: 1,
+        mode: 'mindmap',
+        title: payload.title || '知识图谱',
+        source_ids: payload.source_ids,
+        root: { ...templateRoot, children: builtChildren },
+      };
+      const summary: StudioArtifactSummary = {
+        id: artifactId,
+        artifact_type: 'mindmap',
+        title: mindmap.title,
+        rel_path: relPath,
+        export_rel_path: null,
+        source_ids: payload.source_ids,
+        status: 'ready',
+        created_at: now,
+        updated_at: now,
+      };
+      const list = studioArtifactsByNotebook.get(notebookId) || [];
+      list.unshift(summary);
+      studioArtifactsByNotebook.set(notebookId, list);
+      studioArtifactDetails.set(artifactId, { ...summary, content: mindmap });
+
+      const zones = treesMap.get(notebookId);
+      if (zones) {
+        zones.studio.unshift({
+          id: artifactId,
+          name: relPath.split('/').pop() || `${safeSlug}.mindmap.json`,
+          rel_path: relPath,
+          node_type: 'file',
+          zone: 'studio',
+          file_ext: '.json',
+          size_bytes: JSON.stringify(mindmap).length,
+          page_count: 1,
+          token_count: 680,
+          index_status: 'ready',
+          scanned_pages: [],
+          error_message: null,
+          selected_in_scope: false,
+          updated_at: now,
+        });
+        refreshNotebookStats(notebookId);
+      }
+
+      onEvent({
+        event: 'done',
+        data: {
+          artifact_id: artifactId,
+          rel_path: relPath,
+          usage: { prompt_tokens: 3100, completion_tokens: 720, estimated_cost_usd: 0.0021 },
+        },
+      });
+      return;
+    }
+
+    onEvent({
+      event: 'status',
+      data: { stage: 'generating', detail: `正在生成 ${payload.count} 张带出处溯源的知识卡片...` },
+    });
+    await sleep(160, signal);
+
+    const templateItems = structuredClone(INITIAL_CARDS_SCHEMA.items);
+    const count = Math.max(3, Math.min(12, payload.count || 6));
+    const items: CardItem[] = [];
+    for (let i = 0; i < count; i++) {
+      await sleep(140, signal);
+      const item = structuredClone(templateItems[i % templateItems.length]);
+      item.id = `card_${Date.now()}_${i + 1}`;
+      items.push(item);
+      onEvent({
+        event: 'item_ready',
+        data: { kind: 'card', item },
+      });
+    }
+
+    const artifactId = uid('art_cards');
+    const safeSlug = (payload.title || '知识卡片').replace(/[\\/:*?"<>|]/g, '-').slice(0, 28);
+    const relPath = `studio/cards/${safeSlug}-${artifactId.slice(-4)}.cards.json`;
+    const cardsSchema: CardsSchema = {
+      schema_version: 1,
+      mode: payload.mode,
+      title: payload.title || '核心知识卡片',
+      source_ids: payload.source_ids,
+      columns: INITIAL_CARDS_SCHEMA.columns,
+      items,
+    };
+    const summary: StudioArtifactSummary = {
+      id: artifactId,
+      artifact_type: 'cards',
+      title: cardsSchema.title,
+      rel_path: relPath,
+      export_rel_path: null,
+      source_ids: payload.source_ids,
+      status: 'ready',
+      created_at: now,
+      updated_at: now,
+    };
+    const list = studioArtifactsByNotebook.get(notebookId) || [];
+    list.unshift(summary);
+    studioArtifactsByNotebook.set(notebookId, list);
+    studioArtifactDetails.set(artifactId, { ...summary, content: cardsSchema });
+
+    const zones = treesMap.get(notebookId);
+    if (zones) {
+      zones.studio.unshift({
+        id: artifactId,
+        name: relPath.split('/').pop() || `${safeSlug}.cards.json`,
+        rel_path: relPath,
+        node_type: 'file',
+        zone: 'studio',
+        file_ext: '.json',
+        size_bytes: JSON.stringify(cardsSchema).length,
+        page_count: items.length,
+        token_count: 840,
+        index_status: 'ready',
+        scanned_pages: [],
+        error_message: null,
+        selected_in_scope: false,
+        updated_at: now,
+      });
+      refreshNotebookStats(notebookId);
+    }
+
+    usageState.total_prompt_tokens += 3600;
+    usageState.total_completion_tokens += 980;
+    usageState.estimated_cost_usd = Number((usageState.estimated_cost_usd + 0.0028).toFixed(4));
+
+    onEvent({
+      event: 'done',
+      data: {
+        artifact_id: artifactId,
+        rel_path: relPath,
+        usage: { prompt_tokens: 3600, completion_tokens: 980, estimated_cost_usd: 0.0028 },
+      },
+    });
   },
 };

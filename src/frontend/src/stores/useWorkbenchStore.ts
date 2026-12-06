@@ -1,18 +1,28 @@
 import { create } from 'zustand';
-import type { CitationObject, TreeZone } from '@/api/types';
+import type { CitationObject, StudioArtifactType, StudioCitation, TreeZone } from '@/api/types';
+import { getExtension } from '@/lib/utils';
 
 export interface WorkbenchTab {
-  id: string; // matches documentId
+  id: string; // matches documentId or studio draftId
   documentId: string;
   title: string;
   zone: TreeZone;
   fileExt: string;
   relPath: string;
   dirty?: boolean;
+  studioType?: StudioArtifactType;
+  artifactId?: string;
 }
 
 export interface TargetCitation extends CitationObject {
   _nonce: number;
+}
+
+export interface VisionConfirmStateTarget {
+  documentId: string;
+  documentName: string;
+  scannedPages: number[];
+  source?: 'sse' | 'manual';
 }
 
 interface WorkbenchState {
@@ -25,6 +35,8 @@ interface WorkbenchState {
   activeTabId: string | null;
   secondaryTabId: string | null;
   targetCitation: TargetCitation | null;
+  visionConfirmTarget: VisionConfirmStateTarget | null;
+  seenVisionEventKeys: Record<string, boolean>;
 
   setLeftWidth: (w: number) => void;
   setRightWidth: (w: number) => void;
@@ -32,13 +44,33 @@ interface WorkbenchState {
   toggleRightCollapsed: () => void;
   setRightTab: (tab: 'ask' | 'studio') => void;
   openDocumentTab: (tab: Omit<WorkbenchTab, 'id'>) => void;
+  replaceTabIdentity: (oldId: string, patch: Partial<WorkbenchTab>) => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
   setTabDirty: (documentId: string, dirty: boolean) => void;
   toggleSplitView: (tabId?: string) => void;
-  jumpToCitation: (citation: CitationObject) => void;
+  jumpToCitation: (citation: CitationObject | StudioCitation) => void;
   clearTargetCitation: () => void;
+  openVisionConfirm: (target: VisionConfirmStateTarget) => void;
+  closeVisionConfirm: () => void;
   resetForNotebook: () => void;
+}
+
+export function toFullCitation(citation: CitationObject | StudioCitation): CitationObject {
+  const inferredExt =
+    citation.file_ext || getExtension(citation.document_name) || '.pdf';
+  return {
+    index: citation.index,
+    anchor_code: citation.anchor_code || `P.${citation.page_no}`,
+    unit_id: citation.unit_id || '',
+    document_id: citation.document_id,
+    document_name: citation.document_name,
+    file_ext: inferredExt,
+    page_no: citation.page_no || 1,
+    heading_path: citation.heading_path || '',
+    bbox: citation.bbox ?? null,
+    excerpt: citation.excerpt || '',
+  };
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set) => ({
@@ -51,6 +83,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
   activeTabId: null,
   secondaryTabId: null,
   targetCitation: null,
+  visionConfirmTarget: null,
+  seenVisionEventKeys: {},
 
   setLeftWidth: (w) => set({ leftWidth: Math.min(420, Math.max(210, Math.round(w))) }),
   setRightWidth: (w) => set({ rightWidth: Math.min(580, Math.max(320, Math.round(w))) }),
@@ -60,14 +94,67 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
 
   openDocumentTab: (doc) =>
     set((s) => {
-      const existing = s.tabs.find((t) => t.documentId === doc.documentId);
+      const isIncomingDraft = doc.documentId.startsWith('draft_');
+      const existing = s.tabs.find((t) => {
+        if (t.documentId === doc.documentId) return true;
+        if (doc.artifactId && t.artifactId === doc.artifactId) return true;
+        const isExistingDraft = t.documentId.startsWith('draft_');
+        if (!isIncomingDraft && !isExistingDraft && doc.relPath && t.relPath === doc.relPath && t.zone === doc.zone) {
+          return true;
+        }
+        return false;
+      });
       if (existing) {
-        return { activeTabId: existing.id };
+        return {
+          tabs: s.tabs.map((t) =>
+            t.id === existing.id
+              ? {
+                  ...t,
+                  title: doc.title || t.title,
+                  studioType: doc.studioType ?? t.studioType,
+                  artifactId: doc.artifactId ?? t.artifactId,
+                }
+              : t
+          ),
+          activeTabId: existing.id,
+        };
       }
       const next: WorkbenchTab = { ...doc, id: doc.documentId };
       return {
         tabs: [...s.tabs, next],
         activeTabId: next.id,
+      };
+    }),
+
+  replaceTabIdentity: (oldId, patch) =>
+    set((s) => {
+      const target = s.tabs.find((t) => t.id === oldId || t.documentId === oldId);
+      if (!target) return s;
+      const nextId = patch.id ?? patch.documentId ?? target.id;
+      const nextDocId = patch.documentId ?? nextId;
+      // Avoid duplicate tabs if target artifact was already opened
+      const duplicate = nextId !== target.id ? s.tabs.find((t) => t.id === nextId) : undefined;
+      if (duplicate) {
+        const filtered = s.tabs.filter((t) => t.id !== target.id);
+        return {
+          tabs: filtered.map((t) => (t.id === duplicate.id ? { ...t, ...patch, id: nextId, documentId: nextDocId } : t)),
+          activeTabId: s.activeTabId === target.id ? nextId : s.activeTabId,
+          secondaryTabId: s.secondaryTabId === target.id ? nextId : s.secondaryTabId,
+        };
+      }
+      return {
+        tabs: s.tabs.map((t) =>
+          t.id === target.id
+            ? {
+                ...t,
+                ...patch,
+                id: nextId,
+                documentId: nextDocId,
+              }
+            : t
+        ),
+        activeTabId: s.activeTabId === target.id ? nextId : s.activeTabId,
+        secondaryTabId: s.secondaryTabId === target.id ? nextId : s.secondaryTabId,
       };
     }),
 
@@ -92,7 +179,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
 
   setTabDirty: (documentId, dirty) =>
     set((s) => ({
-      tabs: s.tabs.map((t) => (t.documentId === documentId ? { ...t, dirty } : t)),
+      tabs: s.tabs.map((t) =>
+        t.documentId === documentId || t.id === documentId ? { ...t, dirty } : t
+      ),
     })),
 
   toggleSplitView: (tabId) =>
@@ -107,8 +196,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
       return { secondaryTabId: other ? other.id : null };
     }),
 
-  jumpToCitation: (citation) =>
+  jumpToCitation: (rawCitation) =>
     set((s) => {
+      const citation = toFullCitation(rawCitation);
       const existing = s.tabs.find((t) => t.documentId === citation.document_id);
       const nextTabs = existing
         ? s.tabs
@@ -132,12 +222,31 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
 
   clearTargetCitation: () => set({ targetCitation: null }),
 
+  openVisionConfirm: (target) =>
+    set((s) => {
+      const key = `${target.documentId}:${target.scannedPages.join(',')}`;
+      if (target.source === 'sse' && s.seenVisionEventKeys[key]) {
+        return s;
+      }
+      return {
+        visionConfirmTarget: target,
+        seenVisionEventKeys:
+          target.source === 'sse'
+            ? { ...s.seenVisionEventKeys, [key]: true }
+            : s.seenVisionEventKeys,
+      };
+    }),
+
+  closeVisionConfirm: () => set({ visionConfirmTarget: null }),
+
   resetForNotebook: () =>
     set({
       tabs: [],
       activeTabId: null,
       secondaryTabId: null,
       targetCitation: null,
+      visionConfirmTarget: null,
+      seenVisionEventKeys: {},
       rightTab: 'ask',
     }),
 }));

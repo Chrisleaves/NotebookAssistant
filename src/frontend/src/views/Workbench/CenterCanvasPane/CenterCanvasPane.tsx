@@ -5,10 +5,16 @@ import { TabBar } from '@/views/Workbench/CenterCanvasPane/TabBar';
 import { MarkdownEditor } from '@/views/Workbench/CenterCanvasPane/MarkdownEditor';
 import { PdfCitationViewer } from '@/views/Workbench/CenterCanvasPane/PdfCitationViewer';
 import { OfficePreviewer } from '@/views/Workbench/CenterCanvasPane/OfficePreviewer';
+import { ReportCanvas } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/ReportCanvas';
+import { DeckSlideEditor } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor';
+import { CardsWall } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/CardsWall';
+import { MindmapView } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/MindmapView';
+import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 
 interface CenterCanvasPaneProps {
   notebookId: string;
   availableNotes: TreeFileNode[];
+  availableSources?: TreeFileNode[];
   onQuickOpenFirstNote?: () => void;
   onQuickOpenFirstSource?: () => void;
 }
@@ -16,8 +22,59 @@ interface CenterCanvasPaneProps {
 function renderTabBody(
   notebookId: string,
   tab: WorkbenchTab,
-  availableNotes: TreeFileNode[]
+  availableNotes: TreeFileNode[],
+  availableSources: TreeFileNode[]
 ) {
+  // Studio canvases take priority over raw .md / .json editors
+  if (tab.zone === 'studio' || tab.studioType) {
+    const studioKind = tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt);
+    if (studioKind === 'report') {
+      return (
+        <ReportCanvas
+          key={tab.id}
+          notebookId={notebookId}
+          tabId={tab.id}
+          artifactId={tab.artifactId}
+          relPath={tab.relPath}
+          availableSources={availableSources}
+        />
+      );
+    }
+    if (studioKind === 'deck') {
+      return (
+        <DeckSlideEditor
+          key={tab.id}
+          notebookId={notebookId}
+          tabId={tab.id}
+          artifactId={tab.artifactId}
+          relPath={tab.relPath}
+        />
+      );
+    }
+    if (studioKind === 'cards') {
+      return (
+        <CardsWall
+          key={tab.id}
+          notebookId={notebookId}
+          tabId={tab.id}
+          artifactId={tab.artifactId}
+          relPath={tab.relPath}
+        />
+      );
+    }
+    if (studioKind === 'mindmap') {
+      return (
+        <MindmapView
+          key={tab.id}
+          notebookId={notebookId}
+          tabId={tab.id}
+          artifactId={tab.artifactId}
+          relPath={tab.relPath}
+        />
+      );
+    }
+  }
+
   if (tab.fileExt === '.pdf') {
     return <PdfCitationViewer key={tab.documentId} notebookId={notebookId} documentId={tab.documentId} />;
   }
@@ -46,7 +103,7 @@ function renderTabBody(
       <Sparkles className="h-6 w-6 text-warning" strokeWidth={1.5} aria-hidden="true" />
       <h3 className="text-sm font-semibold text-foreground">{tab.title}</h3>
       <p className="max-w-sm text-xs text-muted-foreground">
-        该文件为 Studio 结构化产物（<code>{tab.relPath}</code>），完整可视化画布与交互编辑将于 Phase 2 上线。
+        暂不支持直接预览该文件类型（<code>{tab.relPath}</code>）。
       </p>
     </div>
   );
@@ -55,6 +112,7 @@ function renderTabBody(
 export function CenterCanvasPane({
   notebookId,
   availableNotes,
+  availableSources = [],
   onQuickOpenFirstNote,
   onQuickOpenFirstSource,
 }: CenterCanvasPaneProps) {
@@ -77,7 +135,7 @@ export function CenterCanvasPane({
           </div>
           <h2 className="text-sm font-semibold text-foreground">中栏文档画布已就绪</h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-secondary-foreground">
-            从左栏点击任意 PDF / Word / PPT 来源即可预览原文档，或打开 Notes 撰写 Obsidian 风格双链笔记；点击右栏 AI 回答中的引用编号 <code className="font-mono text-accent">[1]</code> 将自动在此跳页并脉冲高亮原文定位框。
+            从左栏点击任意 PDF / Word / PPT 来源即可预览原文档，或打开 Notes 撰写 Obsidian 风格双链笔记；点击右栏 AI 回答或 Studio 产物中的引用编号 <code className="font-mono text-accent">[1]</code> 将自动在此跳页并脉冲高亮原文定位框。
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             {onQuickOpenFirstSource && (
@@ -105,15 +163,15 @@ export function CenterCanvasPane({
       ) : secondaryTab ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="h-full w-1/2 min-w-0 border-r border-border">
-            {renderTabBody(notebookId, primaryTab, availableNotes)}
+            {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
           </div>
           <div className="h-full w-1/2 min-w-0">
-            {renderTabBody(notebookId, secondaryTab, availableNotes)}
+            {renderTabBody(notebookId, secondaryTab, availableNotes, availableSources)}
           </div>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-hidden">
-          {renderTabBody(notebookId, primaryTab, availableNotes)}
+          {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
         </div>
       )}
     </main>

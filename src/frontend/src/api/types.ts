@@ -514,6 +514,19 @@ export interface SaveMessageAsNoteResponse {
 
 export type StudioArtifactType = 'report' | 'deck' | 'cards' | 'mindmap';
 
+export interface StudioCitation {
+  index: number;
+  anchor_code: string;
+  document_id: string;
+  document_name: string;
+  page_no: number;
+  unit_id?: string;
+  file_ext?: string;
+  heading_path?: string;
+  bbox?: BBox | null;
+  excerpt?: string;
+}
+
 export interface StudioArtifactSummary {
   id: string;
   artifact_type: StudioArtifactType;
@@ -525,6 +538,222 @@ export interface StudioArtifactSummary {
   meta?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+}
+
+export interface StudioUsageInfo {
+  prompt_tokens: number;
+  completion_tokens: number;
+  estimated_cost_usd: number;
+}
+
+// ① Deep Report (Two-Stage)
+export interface ReportOutlineSection {
+  id: string;
+  heading: string;
+  brief: string;
+  mapped_source_ids: string[];
+}
+
+export interface ReportOutlineRequest {
+  title: string;
+  instruction: string;
+  source_ids: string[];
+}
+
+export interface ReportOutlineResponse {
+  outline_id: string;
+  title: string;
+  sections: ReportOutlineSection[];
+}
+
+export interface ReportGenerateRequest {
+  title: string;
+  source_ids: string[];
+  sections: ReportOutlineSection[];
+  strict_verify: boolean;
+}
+
+export interface ReportExportRequest {
+  format: 'docx' | 'pdf';
+}
+
+export interface ReportExportResponse {
+  export_rel_path: string;
+  abs_path: string;
+}
+
+export type ReportSseEvent =
+  | { event: 'status'; data: { stage: string; detail: string; progress?: number } }
+  | { event: 'token'; data: { delta: string } }
+  | { event: 'citations'; data: { items: CitationObject[] } }
+  | { event: 'critic'; data: CriticReport }
+  | {
+      event: 'done';
+      data: {
+        artifact_id: string;
+        rel_path: string;
+        title?: string;
+        usage?: StudioUsageInfo;
+        critic_report?: CriticReport | null;
+      };
+    }
+  | { event: 'error'; data: { code: string; message: string; retryable: boolean } };
+
+// ② Presentation Deck (DeckSchema -> HTML Live Editor -> python-pptx)
+export type DeckThemePreset = 'clean-editorial' | 'modern-slate' | 'minimal-warm';
+
+export type DeckSlideLayout =
+  | 'cover'
+  | 'agenda'
+  | 'bullets'
+  | 'two_column'
+  | 'table'
+  | 'kpi_cards'
+  | 'summary';
+
+export interface DeckSlideColumn {
+  heading: string;
+  points: string[];
+}
+
+export interface DeckSlideTable {
+  headers: string[];
+  rows: string[][];
+}
+
+export interface DeckSlideKpi {
+  label: string;
+  value: string;
+  note?: string;
+  trend?: string;
+}
+
+export interface DeckSlide {
+  slide_index: number;
+  layout: DeckSlideLayout;
+  title: string;
+  subtitle?: string;
+  bullets: string[];
+  columns: DeckSlideColumn[] | null;
+  table: DeckSlideTable | null;
+  kpis?: DeckSlideKpi[] | null;
+  speaker_notes: string;
+  citations: StudioCitation[];
+}
+
+export interface DeckSchema {
+  schema_version: number;
+  title: string;
+  subtitle?: string;
+  theme_preset: DeckThemePreset;
+  aspect_ratio: '16:9' | string;
+  source_ids: string[];
+  slides: DeckSlide[];
+}
+
+export interface DeckGenerateRequest {
+  title: string;
+  audience: string;
+  slide_count: number;
+  theme_preset: DeckThemePreset;
+  source_ids: string[];
+}
+
+export interface RegenerateSlideRequest {
+  slide_index: number;
+  instruction: string;
+}
+
+export interface ExportPptxRequest {
+  template_path?: string | null;
+}
+
+export interface ExportPptxResponse {
+  export_rel_path: string;
+  abs_path: string;
+}
+
+export type DeckSseEvent =
+  | { event: 'status'; data: { stage: string; detail: string; progress?: number } }
+  | { event: 'slide_ready'; data: DeckSlide }
+  | {
+      event: 'done';
+      data: {
+        artifact_id: string;
+        rel_path: string;
+        deck?: DeckSchema;
+        usage?: StudioUsageInfo;
+      };
+    }
+  | { event: 'error'; data: { code: string; message: string; retryable: boolean } };
+
+// ③ Knowledge Cards & Mindmap
+export type CardsMode = 'concept' | 'flashcard' | 'compare' | 'mindmap';
+
+export interface CardItem {
+  id: string;
+  title: string;
+  front: string;
+  back: string;
+  tags: string[];
+  citations: StudioCitation[];
+  dimension?: string;
+  values?: Record<string, string>;
+}
+
+export interface CardsSchema {
+  schema_version: number;
+  mode: 'concept' | 'flashcard' | 'compare';
+  title: string;
+  source_ids: string[];
+  items: CardItem[];
+  columns?: string[];
+}
+
+export interface MindmapNode {
+  id: string;
+  label: string;
+  citations: StudioCitation[];
+  children: MindmapNode[];
+}
+
+export interface MindmapSchema {
+  schema_version: number;
+  mode: 'mindmap';
+  title: string;
+  source_ids: string[];
+  root: MindmapNode;
+}
+
+export interface CardsGenerateRequest {
+  mode: CardsMode;
+  title: string;
+  count: number;
+  source_ids: string[];
+}
+
+export type CardsSseEvent =
+  | { event: 'status'; data: { stage: string; detail: string; progress?: number } }
+  | {
+      event: 'item_ready';
+      data:
+        | { kind: 'card'; item: CardItem }
+        | { kind: 'mindmap_node'; node: MindmapNode; parent_id?: string | null; root?: MindmapNode };
+    }
+  | {
+      event: 'done';
+      data: {
+        artifact_id: string;
+        rel_path: string;
+        usage?: StudioUsageInfo;
+      };
+    }
+  | { event: 'error'; data: { code: string; message: string; retryable: boolean } };
+
+export interface StudioArtifactDetail extends StudioArtifactSummary {
+  content: string | DeckSchema | CardsSchema | MindmapSchema | Record<string, unknown> | null;
+  citations?: StudioCitation[];
+  critic_report?: CriticReport | null;
 }
 
 // --- 3.6 Background Jobs & Notebook Events ---

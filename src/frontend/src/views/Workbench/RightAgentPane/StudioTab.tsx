@@ -1,63 +1,432 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookmarkPlus,
+  Download,
+  ExternalLink,
   FileText,
   GitBranch,
   Layers,
+  Loader2,
   Presentation,
   Sparkles,
+  Square,
+  Trash2,
 } from 'lucide-react';
-import { listStudioArtifacts, promoteArtifactToNote } from '@/api/endpoints/studio';
-import type { StudioArtifactSummary } from '@/api/types';
+import {
+  deleteStudioArtifact,
+  exportDeckPptx,
+  exportReport,
+  generateReportOutline,
+  listStudioArtifacts,
+  promoteArtifactToNote,
+  streamCardsGenerate,
+  streamDeckGenerate,
+} from '@/api/endpoints/studio';
+import { openWithDefaultApp } from '@/api/tauriBridge';
+import type {
+  CardsMode,
+  DeckThemePreset,
+  StudioArtifactSummary,
+  StudioArtifactType,
+} from '@/api/types';
 import { useScopeStore } from '@/stores/useScopeStore';
+import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { DECK_THEMES } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/controls';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { pushToast } from '@/components/ui/toast';
-import { formatRelativeTime, getExtension } from '@/lib/utils';
+import { cn, formatRelativeTime, getExtension } from '@/lib/utils';
 
 interface StudioTabProps {
   notebookId: string;
 }
 
-const STUDIO_GENERATORS = [
+type LauncherKind = 'report' | 'deck' | 'cards';
+
+const STUDIO_GENERATORS: Array<{
+  id: LauncherKind;
+  title: string;
+  desc: string;
+  cta: string;
+  icon: typeof FileText;
+  color: string;
+}> = [
   {
     id: 'report',
     title: '深度研读报告',
-    desc: '两阶段大纲审阅 → 流式生成带引用报告 → 导出 .docx',
+    desc: '阶段一大纲审阅与编辑 → 流式溯源撰写 → 导出 .docx / 转存 Notes',
+    cta: '新建报告',
     icon: FileText,
     color: 'text-blue-500',
   },
   {
     id: 'deck',
     title: '演示文稿 PPT',
-    desc: '结构化 DeckSchema 实时预览微调 → 原生可编辑 .pptx',
+    desc: '逐页流式 16:9 幻灯片实时微调与单页重写 → 导出原生 .pptx',
+    cta: '生成 PPT',
     icon: Presentation,
     color: 'text-amber-500',
   },
   {
     id: 'cards',
     title: '知识卡片 / 思维导图',
-    desc: '概念卡、复习闪卡与可缩放知识导图，一键转入 Notes',
+    desc: '概念卡、翻转闪卡自测、对比矩阵与可缩放知识导图',
+    cta: '创建卡片/导图',
     icon: GitBranch,
     color: 'text-emerald-500',
   },
 ];
 
+const ARTIFACT_TYPE_META: Record<
+  StudioArtifactType,
+  { label: string; icon: typeof FileText; color: string }
+> = {
+  report: { label: '报告', icon: FileText, color: 'text-blue-500' },
+  deck: { label: 'PPT', icon: Presentation, color: 'text-amber-500' },
+  cards: { label: '卡片', icon: Layers, color: 'text-emerald-500' },
+  mindmap: { label: '导图', icon: GitBranch, color: 'text-violet-500' },
+};
+
 export function StudioTab({ notebookId }: StudioTabProps) {
   const queryClient = useQueryClient();
   const { selectedSourceIds } = useScopeStore();
-  const { openDocumentTab } = useWorkbenchStore();
+  const { openDocumentTab, replaceTabIdentity, closeTab, setActiveTab } = useWorkbenchStore();
+  const {
+    activeJob,
+    initReportOutline,
+    startDeckStream,
+    setDeckStage,
+    appendDeckSlide,
+    finishDeckStream,
+    failDeckStream,
+    startCardsStream,
+    setCardsStage,
+    appendCardItem,
+    finishCardsStream,
+    failCardsStream,
+    startMindmapStream,
+    setMindmapStage,
+    appendMindmapBranch,
+    finishMindmapStream,
+    failMindmapStream,
+    abortActiveJob,
+  } = useStudioStore();
+
+  const [filterType, setFilterType] = useState<'all' | StudioArtifactType>('all');
+  const [openModal, setOpenModal] = useState<LauncherKind | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StudioArtifactSummary | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
+
+  // Report launcher form
+  const [reportTitle, setReportTitle] = useState('系统架构综合评估报告');
+  const [reportInstruction, setReportInstruction] = useState('重点关注核心指标、成本对比与风险落地建议');
+  const [reportStrictVerify, setReportStrictVerify] = useState(true);
+
+  // Deck launcher form
+  const [deckTitle, setDeckTitle] = useState('季度技术评审汇报');
+  const [deckAudience, setDeckAudience] = useState('技术管理层与架构评审委员会');
+  const [deckSlideCount, setDeckSlideCount] = useState(7);
+  const [deckTheme, setDeckTheme] = useState<DeckThemePreset>('clean-editorial');
+
+  // Cards / Mindmap launcher form
+  const [cardsMode, setCardsMode] = useState<CardsMode>('flashcard');
+  const [cardsTitle, setCardsTitle] = useState('核心概念与指标复习卡');
+  const [cardsCount, setCardsCount] = useState(6);
 
   const artifactsQuery = useQuery({
     queryKey: ['studio-artifacts', notebookId],
     queryFn: () => listStudioArtifacts(notebookId),
   });
 
+  const invalidateAfterStudioChange = () => {
+    void queryClient.invalidateQueries({ queryKey: ['studio-artifacts', notebookId] });
+    void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+    void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+    void queryClient.invalidateQueries({ queryKey: ['usage'] });
+  };
+
+  // Stage 1 Report Outline mutation
+  const outlineMutation = useMutation({
+    mutationFn: () =>
+      generateReportOutline(notebookId, {
+        title: reportTitle.trim() || '深度研读报告',
+        instruction: reportInstruction.trim(),
+        source_ids: selectedSourceIds,
+      }),
+    onSuccess: (res) => {
+      const tabId = `draft_report_${Date.now()}`;
+      initReportOutline({
+        tabId,
+        outlineId: res.outline_id,
+        title: res.title,
+        instruction: reportInstruction.trim(),
+        sourceIds: selectedSourceIds,
+        strictVerify: reportStrictVerify,
+        sections: res.sections,
+      });
+      openDocumentTab({
+        documentId: tabId,
+        title: `[大纲] ${res.title}`,
+        zone: 'studio',
+        fileExt: '.md',
+        relPath: `studio/reports/${tabId}.draft.md`,
+        studioType: 'report',
+      });
+      setOpenModal(null);
+      pushToast('报告大纲已生成，请在中栏审阅调整后开始撰写', 'success');
+    },
+    onError: (err: Error) => pushToast('生成报告大纲失败', 'error', err.message),
+  });
+
+  // Start Deck Streaming
+  const handleStartDeck = async () => {
+    if (selectedSourceIds.length === 0) {
+      pushToast('请先在左栏勾选至少一份来源文档', 'warning');
+      return;
+    }
+    if (activeJob) {
+      pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
+      return;
+    }
+    const cleanTitle = deckTitle.trim() || '演示文稿汇报';
+    const tabId = `draft_deck_${Date.now()}`;
+    const controller = new AbortController();
+
+    startDeckStream({
+      tabId,
+      title: cleanTitle,
+      audience: deckAudience.trim(),
+      themePreset: deckTheme,
+      sourceIds: selectedSourceIds,
+      expectedSlides: deckSlideCount,
+      controller,
+    });
+    openDocumentTab({
+      documentId: tabId,
+      title: `${cleanTitle}.deck.json`,
+      zone: 'studio',
+      fileExt: '.json',
+      relPath: `studio/decks/${tabId}.draft.deck.json`,
+      studioType: 'deck',
+    });
+    setOpenModal(null);
+
+    try {
+      await streamDeckGenerate(
+        notebookId,
+        {
+          title: cleanTitle,
+          audience: deckAudience.trim(),
+          slide_count: deckSlideCount,
+          theme_preset: deckTheme,
+          source_ids: selectedSourceIds,
+        },
+        (evt) => {
+          if (evt.event === 'status') {
+            setDeckStage(tabId, evt.data.detail);
+          } else if (evt.event === 'slide_ready') {
+            appendDeckSlide(tabId, evt.data);
+          } else if (evt.event === 'error') {
+            failDeckStream(tabId, evt.data.message);
+            pushToast('PPT 生成失败', 'error', evt.data.message);
+          } else if (evt.event === 'done') {
+            finishDeckStream(tabId, evt.data.artifact_id, evt.data.rel_path, evt.data.deck);
+            replaceTabIdentity(tabId, {
+              id: evt.data.artifact_id,
+              documentId: evt.data.artifact_id,
+              artifactId: evt.data.artifact_id,
+              title: evt.data.rel_path.split('/').pop() || `${cleanTitle}.deck.json`,
+              relPath: evt.data.rel_path,
+              zone: 'studio',
+              fileExt: '.json',
+              studioType: 'deck',
+            });
+            invalidateAfterStudioChange();
+            pushToast('PPT 演示文稿已生成，可直接微调或导出 .pptx', 'success');
+          }
+        },
+        controller.signal
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        failDeckStream(tabId, '已手动中止 PPT 生成');
+        pushToast('已中止 PPT 生成', 'info');
+      } else {
+        const msg = (err as Error).message || 'PPT 生成异常中断';
+        failDeckStream(tabId, msg);
+        pushToast('PPT 生成失败', 'error', msg);
+      }
+    }
+  };
+
+  // Start Cards or Mindmap Streaming
+  const handleStartCardsOrMindmap = async () => {
+    if (selectedSourceIds.length === 0) {
+      pushToast('请先在左栏勾选至少一份来源文档', 'warning');
+      return;
+    }
+    if (activeJob) {
+      pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
+      return;
+    }
+    const cleanTitle =
+      cardsTitle.trim() || (cardsMode === 'mindmap' ? '知识图谱导图' : '核心知识卡片');
+    const controller = new AbortController();
+
+    if (cardsMode === 'mindmap') {
+      const tabId = `draft_mindmap_${Date.now()}`;
+      startMindmapStream({
+        tabId,
+        title: cleanTitle,
+        sourceIds: selectedSourceIds,
+        expectedCount: cardsCount,
+        controller,
+      });
+      openDocumentTab({
+        documentId: tabId,
+        title: `${cleanTitle}.mindmap.json`,
+        zone: 'studio',
+        fileExt: '.json',
+        relPath: `studio/cards/${tabId}.draft.mindmap.json`,
+        studioType: 'mindmap',
+      });
+      setOpenModal(null);
+
+      try {
+        await streamCardsGenerate(
+          notebookId,
+          {
+            mode: 'mindmap',
+            title: cleanTitle,
+            count: cardsCount,
+            source_ids: selectedSourceIds,
+          },
+          (evt) => {
+            if (evt.event === 'status') {
+              setMindmapStage(tabId, evt.data.detail);
+            } else if (evt.event === 'item_ready' && evt.data.kind === 'mindmap_node') {
+              appendMindmapBranch(tabId, {
+                node: evt.data.node,
+                parentId: evt.data.parent_id,
+                root: evt.data.root,
+              });
+            } else if (evt.event === 'error') {
+              failMindmapStream(tabId, evt.data.message);
+              pushToast('思维导图生成失败', 'error', evt.data.message);
+            } else if (evt.event === 'done') {
+              finishMindmapStream(tabId, evt.data.artifact_id, evt.data.rel_path);
+              replaceTabIdentity(tabId, {
+                id: evt.data.artifact_id,
+                documentId: evt.data.artifact_id,
+                artifactId: evt.data.artifact_id,
+                title: evt.data.rel_path.split('/').pop() || `${cleanTitle}.mindmap.json`,
+                relPath: evt.data.rel_path,
+                zone: 'studio',
+                fileExt: '.json',
+                studioType: 'mindmap',
+              });
+              invalidateAfterStudioChange();
+              pushToast('思维导图已生成并落盘', 'success');
+            }
+          },
+          controller.signal
+        );
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          failMindmapStream(tabId, '已手动中止思维导图生成');
+          pushToast('已中止思维导图生成', 'info');
+        } else {
+          const msg = (err as Error).message || '思维导图生成失败';
+          failMindmapStream(tabId, msg);
+          pushToast('思维导图生成失败', 'error', msg);
+        }
+      }
+      return;
+    }
+
+    // Concept / Flashcard / Compare
+    const tabId = `draft_cards_${Date.now()}`;
+    startCardsStream({
+      tabId,
+      title: cleanTitle,
+      mode: cardsMode,
+      sourceIds: selectedSourceIds,
+      expectedCount: cardsCount,
+      controller,
+    });
+    openDocumentTab({
+      documentId: tabId,
+      title: `${cleanTitle}.cards.json`,
+      zone: 'studio',
+      fileExt: '.json',
+      relPath: `studio/cards/${tabId}.draft.cards.json`,
+      studioType: 'cards',
+    });
+    setOpenModal(null);
+
+    try {
+      await streamCardsGenerate(
+        notebookId,
+        {
+          mode: cardsMode,
+          title: cleanTitle,
+          count: cardsCount,
+          source_ids: selectedSourceIds,
+        },
+        (evt) => {
+          if (evt.event === 'status') {
+            setCardsStage(tabId, evt.data.detail);
+          } else if (evt.event === 'item_ready' && evt.data.kind === 'card') {
+            appendCardItem(tabId, evt.data.item);
+          } else if (evt.event === 'error') {
+            failCardsStream(tabId, evt.data.message);
+            pushToast('知识卡片生成失败', 'error', evt.data.message);
+          } else if (evt.event === 'done') {
+            finishCardsStream(tabId, evt.data.artifact_id, evt.data.rel_path);
+            replaceTabIdentity(tabId, {
+              id: evt.data.artifact_id,
+              documentId: evt.data.artifact_id,
+              artifactId: evt.data.artifact_id,
+              title: evt.data.rel_path.split('/').pop() || `${cleanTitle}.cards.json`,
+              relPath: evt.data.rel_path,
+              zone: 'studio',
+              fileExt: '.json',
+              studioType: 'cards',
+            });
+            invalidateAfterStudioChange();
+            pushToast('知识卡片已生成并落盘', 'success');
+          }
+        },
+        controller.signal
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        failCardsStream(tabId, '已手动中止卡片生成');
+        pushToast('已中止知识卡片生成', 'info');
+      } else {
+        const msg = (err as Error).message || '知识卡片生成失败';
+        failCardsStream(tabId, msg);
+        pushToast('知识卡片生成失败', 'error', msg);
+      }
+    }
+  };
+
   const promoteMutation = useMutation({
     mutationFn: (artifactId: string) => promoteArtifactToNote(notebookId, artifactId),
     onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      invalidateAfterStudioChange();
       openDocumentTab({
         documentId: res.document_id,
         title: res.rel_path.split('/').pop() || 'Studio笔记.md',
@@ -70,27 +439,122 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     onError: (err: Error) => pushToast('转存笔记失败', 'error', err.message),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (artifactId: string) => deleteStudioArtifact(notebookId, artifactId),
+    onSuccess: (_res, artifactId) => {
+      closeTab(artifactId);
+      setDeleteTarget(null);
+      invalidateAfterStudioChange();
+      pushToast('已删除 Studio 产物', 'info');
+    },
+    onError: (err: Error) => pushToast('删除产物失败', 'error', err.message),
+  });
+
+  const handleQuickExport = async (art: StudioArtifactSummary) => {
+    setExportingId(art.id);
+    try {
+      const res =
+        art.artifact_type === 'deck'
+          ? await exportDeckPptx(notebookId, art.id, null)
+          : await exportReport(notebookId, art.id, 'docx');
+      invalidateAfterStudioChange();
+      const opened = await openWithDefaultApp(res.abs_path).catch(() => false);
+      pushToast(
+        art.artifact_type === 'deck' ? '已导出原生 .pptx' : '已导出 .docx 报告',
+        'success',
+        opened ? `已用默认软件打开 ${res.export_rel_path}` : `已保存至 ${res.export_rel_path}`
+      );
+    } catch (err) {
+      pushToast('导出失败', 'error', (err as Error).message);
+    } finally {
+      setExportingId(null);
+    }
+  };
+
   const handleOpenArtifact = (artifact: StudioArtifactSummary) => {
     openDocumentTab({
       documentId: artifact.id,
+      artifactId: artifact.id,
       title: artifact.rel_path.split('/').pop() || artifact.title,
       zone: 'studio',
-      fileExt: getExtension(artifact.rel_path) || '.md',
+      fileExt: getExtension(artifact.rel_path) || '.json',
       relPath: artifact.rel_path,
+      studioType: artifact.artifact_type,
     });
   };
 
-  const artifacts = artifactsQuery.data?.items ?? [];
+  const handleLauncherClick = (kind: LauncherKind) => {
+    if (selectedSourceIds.length === 0) {
+      pushToast('请先在左栏勾选至少一份来源文档', 'warning', 'Studio 产物严格基于已勾选来源生成');
+      return;
+    }
+    if (activeJob) {
+      pushToast('当前已有 Studio 生成任务在运行', 'info', '请等待完成或先中止当前任务');
+      setActiveTab(activeJob.tabId);
+      return;
+    }
+    setOpenModal(kind);
+  };
+
+  const allArtifacts = artifactsQuery.data?.items ?? [];
+  const artifacts =
+    filterType === 'all'
+      ? allArtifacts
+      : allArtifacts.filter((a) => a.artifact_type === filterType);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-3 space-y-4">
-      {/* Phase 2 Studio Launchers */}
+      {/* Live Streaming Progress Card */}
+      {activeJob && (
+        <div
+          data-testid="studio-active-progress"
+          className="rounded-lg border border-accent/40 bg-accent-soft/60 p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" aria-hidden="true" />
+              <span className="truncate text-xs font-semibold text-accent">
+                正在生成：{activeJob.title}
+              </span>
+            </div>
+            <Button size="xs" variant="destructive" onClick={abortActiveJob}>
+              <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+              停止
+            </Button>
+          </div>
+          <p className="truncate text-[11px] text-secondary-foreground">{activeJob.stageDetail}</p>
+          <div className="flex items-center gap-2">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
+              <div
+                className="h-full rounded-full bg-accent transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.max(8, Math.round((activeJob.current / Math.max(1, activeJob.total)) * 100))
+                  )}%`,
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab(activeJob.tabId)}
+              className="shrink-0 text-[10.5px] font-medium text-accent hover:underline cursor-pointer"
+            >
+              查看画布
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Studio Launchers */}
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             Studio 产物引擎
           </span>
-          <Badge variant="neutral">基于已选 {selectedSourceIds.length} 份来源</Badge>
+          <Badge variant={selectedSourceIds.length > 0 ? 'zeroloss' : 'warning'}>
+            已选 {selectedSourceIds.length} 份来源
+          </Badge>
         </div>
 
         <div className="space-y-2">
@@ -100,14 +564,9 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               <button
                 key={item.id}
                 type="button"
-                onClick={() =>
-                  pushToast(
-                    `${item.title} 生成管线将于 Phase 2 完整开放`,
-                    'info',
-                    'Phase 1 MVP 优先聚焦极低幻觉 Ask 溯源问答与原文定位闭环'
-                  )
-                }
-                className="flex w-full items-start gap-2.5 rounded-lg border border-border bg-elevated p-3 text-left transition-colors hover:border-accent/40 hover:bg-accent-soft/30 cursor-pointer"
+                data-testid={`studio-launch-${item.id}`}
+                onClick={() => handleLauncherClick(item.id)}
+                className="flex w-full items-start gap-2.5 rounded-lg border border-border bg-elevated p-3 text-left transition-colors hover:border-accent/50 hover:bg-accent-soft/35 cursor-pointer"
               >
                 <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-canvas border border-border">
                   <Icon className={`h-4 w-4 ${item.color}`} strokeWidth={1.6} aria-hidden="true" />
@@ -116,7 +575,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-foreground">{item.title}</span>
                     <Badge variant="accent" className="text-[9.5px] py-0">
-                      Phase 2
+                      {item.cta}
                     </Badge>
                   </div>
                   <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
@@ -133,65 +592,385 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            已沉淀产物 ({artifacts.length})
+            已沉淀产物 ({allArtifacts.length})
           </span>
+        </div>
+
+        {/* Type Filter Strip */}
+        <div className="flex flex-wrap gap-1">
+          {(
+            [
+              { id: 'all', label: '全部' },
+              { id: 'report', label: '报告' },
+              { id: 'deck', label: 'PPT' },
+              { id: 'cards', label: '卡片' },
+              { id: 'mindmap', label: '导图' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilterType(f.id)}
+              className={cn(
+                'rounded-md border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                filterType === f.id
+                  ? 'border-accent bg-accent-soft text-accent font-medium'
+                  : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
 
         {artifacts.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border bg-elevated/50 py-8 text-center text-xs text-muted-foreground">
             <Sparkles className="mx-auto mb-1.5 h-5 w-5 opacity-60" strokeWidth={1.5} aria-hidden="true" />
-            暂无 Studio 产物
+            暂无对应 Studio 产物
           </div>
         ) : (
           <div className="space-y-2">
-            {artifacts.map((art) => (
-              <div
-                key={art.id}
-                className="rounded-lg border border-border bg-elevated p-3 space-y-2"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenArtifact(art)}
-                    className="min-w-0 flex-1 text-left cursor-pointer group"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Layers className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-                      <span className="truncate text-xs font-semibold text-foreground group-hover:text-accent">
-                        {art.title}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
-                      {art.rel_path}
-                    </div>
-                  </button>
-                  <Badge variant="neutral" className="text-[10px]">
-                    {art.artifact_type}
-                  </Badge>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-border/70 pt-2 text-[10.5px] text-muted-foreground">
-                  <span>{formatRelativeTime(art.updated_at)}</span>
-                  <div className="flex items-center gap-1">
-                    <Button size="xs" variant="ghost" onClick={() => handleOpenArtifact(art)}>
-                      预览
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={promoteMutation.isPending}
-                      onClick={() => promoteMutation.mutate(art.id)}
+            {artifacts.map((art) => {
+              const meta = ARTIFACT_TYPE_META[art.artifact_type];
+              const TypeIcon = meta.icon;
+              const canExport = art.artifact_type === 'report' || art.artifact_type === 'deck';
+              return (
+                <div
+                  key={art.id}
+                  data-testid={`studio-artifact-${art.id}`}
+                  className="rounded-lg border border-border bg-elevated p-3 space-y-2 transition-colors hover:border-border-strong"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenArtifact(art)}
+                      className="min-w-0 flex-1 text-left cursor-pointer group"
                     >
-                      <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
-                      转为笔记
-                    </Button>
+                      <div className="flex items-center gap-1.5">
+                        <TypeIcon className={`h-3.5 w-3.5 shrink-0 ${meta.color}`} aria-hidden="true" />
+                        <span className="truncate text-xs font-semibold text-foreground group-hover:text-accent">
+                          {art.title}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground">
+                        {art.rel_path}
+                      </div>
+                    </button>
+                    <Badge variant="neutral" className="shrink-0 text-[10px]">
+                      {meta.label}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/70 pt-2 text-[10.5px] text-muted-foreground">
+                    <span>{formatRelativeTime(art.updated_at)}</span>
+                    <div className="flex items-center gap-1">
+                      <Button size="xs" variant="ghost" onClick={() => handleOpenArtifact(art)}>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        打开
+                      </Button>
+                      {canExport && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={exportingId === art.id}
+                          onClick={() => void handleQuickExport(art)}
+                          title={art.artifact_type === 'deck' ? '导出原生 .pptx' : '导出 .docx'}
+                        >
+                          {exportingId === art.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          导出
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={promoteMutation.isPending}
+                        onClick={() => promoteMutation.mutate(art.id)}
+                      >
+                        <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
+                        转笔记
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`删除产物 ${art.title}`}
+                        title="删除产物"
+                        onClick={() => setDeleteTarget(art)}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
+
+      {/* Modal 1: Deep Report Configuration */}
+      <Dialog open={openModal === 'report'} onOpenChange={(v) => !v && setOpenModal(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-blue-500" aria-hidden="true" />
+              新建深度研读报告（两阶段）
+            </DialogTitle>
+            <DialogDescription>
+              基于当前勾选的 {selectedSourceIds.length} 份来源先生成结构化大纲，审阅修改后再逐节流式撰写带引用报告。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="mb-1 block font-medium text-secondary-foreground">报告标题</label>
+              <Input
+                value={reportTitle}
+                onChange={(e) => setReportTitle(e.target.value)}
+                placeholder="例如：系统架构综合评估报告"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-secondary-foreground">
+                分析侧重与写作指令
+              </label>
+              <textarea
+                rows={3}
+                value={reportInstruction}
+                onChange={(e) => setReportInstruction(e.target.value)}
+                placeholder="例如：重点关注高可用指标对比、成本效益与风险项"
+                className="w-full resize-none rounded-md border border-border bg-canvas px-2.5 py-2 text-xs text-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+              />
+            </div>
+            <label className="flex items-center justify-between rounded-md border border-border bg-canvas/60 px-3 py-2 cursor-pointer">
+              <div>
+                <div className="font-medium text-foreground">开启严苛核查模式</div>
+                <div className="text-[11px] text-muted-foreground">
+                  撰写结束后自动审计全部断言与原文出处蕴含关系
+                </div>
+              </div>
+              <Switch
+                checked={reportStrictVerify}
+                onCheckedChange={setReportStrictVerify}
+                aria-label="开启报告严苛核查"
+              />
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setOpenModal(null)}>
+              取消
+            </Button>
+            <Button
+              disabled={outlineMutation.isPending || !reportTitle.trim()}
+              onClick={() => outlineMutation.mutate()}
+            >
+              {outlineMutation.isPending && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              )}
+              生成阶段一大纲
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal 2: Presentation Deck PPT Configuration */}
+      <Dialog open={openModal === 'deck'} onOpenChange={(v) => !v && setOpenModal(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Presentation className="h-4 w-4 text-amber-500" aria-hidden="true" />
+              生成演示文稿 PPT
+            </DialogTitle>
+            <DialogDescription>
+              基于当前勾选的 {selectedSourceIds.length} 份来源逐页推送 16:9 幻灯片（SSE <code>slide_ready</code>），支持即时微调与原生 <code>.pptx</code> 导出。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="mb-1 block font-medium text-secondary-foreground">演示文稿主题</label>
+              <Input
+                value={deckTitle}
+                onChange={(e) => setDeckTitle(e.target.value)}
+                placeholder="例如：季度技术评审汇报"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-2">
+                <label className="mb-1 block font-medium text-secondary-foreground">目标受众</label>
+                <Input
+                  value={deckAudience}
+                  onChange={(e) => setDeckAudience(e.target.value)}
+                  placeholder="如技术管理层 / 评审专家"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-secondary-foreground">目标页数</label>
+                <Input
+                  type="number"
+                  min={4}
+                  max={20}
+                  value={deckSlideCount}
+                  onChange={(e) =>
+                    setDeckSlideCount(Math.min(20, Math.max(4, Number(e.target.value) || 7)))
+                  }
+                  className="font-mono tabular-nums"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-secondary-foreground">
+                版式主题配色（同步应用于导出 .pptx）
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {Object.values(DECK_THEMES).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setDeckTheme(t.id)}
+                    className={cn(
+                      'flex flex-col items-start gap-1.5 rounded-lg border p-2.5 text-left transition-colors cursor-pointer',
+                      deckTheme === t.id
+                        ? 'border-accent bg-accent-soft/70 text-accent'
+                        : 'border-border bg-canvas hover:bg-muted'
+                    )}
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <span
+                        className="h-3.5 w-3.5 rounded-full border border-black/15"
+                        style={{ backgroundColor: t.swatch }}
+                      />
+                      <span className="font-mono text-[9.5px] opacity-70">16:9</span>
+                    </div>
+                    <span className="text-[11.5px] font-semibold">{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setOpenModal(null)}>
+              取消
+            </Button>
+            <Button disabled={!deckTitle.trim()} onClick={() => void handleStartDeck()}>
+              开始流式生成 PPT
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal 3: Knowledge Cards / Mindmap Configuration */}
+      <Dialog open={openModal === 'cards'} onOpenChange={(v) => !v && setOpenModal(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <GitBranch className="h-4 w-4 text-emerald-500" aria-hidden="true" />
+              生成知识卡片 / 思维导图
+            </DialogTitle>
+            <DialogDescription>
+              每张卡片与导图节点均绑定勾选来源的原文锚点，支持一键回跳原文档与转存 Obsidian 笔记。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="mb-1.5 block font-medium text-secondary-foreground">产物形态</label>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'concept', label: '概念知识卡', desc: '提炼核心定义与关键事实' },
+                    { id: 'flashcard', label: '问答翻转闪卡', desc: '正面提问 + 背面解析自测' },
+                    { id: 'compare', label: '跨文档对比矩阵', desc: '多来源方案/指标结构对照' },
+                    { id: 'mindmap', label: '层级思维导图', desc: '可缩放折叠的知识脉络树' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setCardsMode(opt.id);
+                      if (opt.id === 'mindmap' && cardsTitle === '核心概念与指标复习卡') {
+                        setCardsTitle('核心架构与知识脉络导图');
+                      }
+                    }}
+                    className={cn(
+                      'rounded-lg border p-2.5 text-left transition-colors cursor-pointer',
+                      cardsMode === opt.id
+                        ? 'border-accent bg-accent-soft/70 text-accent'
+                        : 'border-border bg-canvas hover:bg-muted'
+                    )}
+                  >
+                    <div className="text-xs font-semibold">{opt.label}</div>
+                    <div className="mt-0.5 text-[10.5px] text-muted-foreground">{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-2">
+                <label className="mb-1 block font-medium text-secondary-foreground">标题</label>
+                <Input
+                  value={cardsTitle}
+                  onChange={(e) => setCardsTitle(e.target.value)}
+                  placeholder="输入卡片集或导图标题"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-secondary-foreground">
+                  {cardsMode === 'mindmap' ? '核心分支数' : '目标数量'}
+                </label>
+                <Input
+                  type="number"
+                  min={3}
+                  max={20}
+                  value={cardsCount}
+                  onChange={(e) =>
+                    setCardsCount(Math.min(20, Math.max(3, Number(e.target.value) || 6)))
+                  }
+                  className="font-mono tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setOpenModal(null)}>
+              取消
+            </Button>
+            <Button disabled={!cardsTitle.trim()} onClick={() => void handleStartCardsOrMindmap()}>
+              开始流式生成
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(v) => !v && setDeleteTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>确认删除 Studio 产物</DialogTitle>
+            <DialogDescription>
+              将移除产物「{deleteTarget?.title}」（<code>{deleteTarget?.rel_path}</code>）及其关联元数据，是否继续？
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+            >
+              {deleteMutation.isPending && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              )}
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

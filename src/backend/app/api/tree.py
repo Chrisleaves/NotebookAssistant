@@ -27,6 +27,7 @@ from app.core.security import (
 from app.parsers.base import format_scoped_anchor
 from app.parsers.indexer import index_single_document, run_batch_index_job
 from app.parsers.md_parser import extract_frontmatter_and_body
+from app.parsers.vision_fallback import run_vision_fallback
 from app.storage.atomic_io import atomic_write_bytes, atomic_write_text, safe_delete_path
 
 router = APIRouter(
@@ -553,11 +554,12 @@ async def reindex_source(
         notebook_root=nb_root,
         document_id=document_id,
         rel_path=doc["rel_path"],
-        job_bus=container.job_bus,
+        job_bus=None if payload.enable_vision else container.job_bus,
     )
 
     settings = container.workspace.get_settings_raw()
     threshold = int(settings["grounding_defaults"].get("vision_confirm_page_threshold", 5))
+    vision_dpi = int(settings["grounding_defaults"].get("vision_render_dpi", 150))
     scanned_pages = updated.get("scanned_pages") or []
 
     if not payload.enable_vision and len(scanned_pages) > threshold:
@@ -572,6 +574,33 @@ async def reindex_source(
             },
         )
 
+    vision_processed_pages: list[int] = []
+    vision_cache_hits = 0
+    vision_api_calls = 0
+
+    if payload.enable_vision:
+        target_pages = list(payload.vision_pages) if payload.vision_pages else list(scanned_pages)
+        vision_override = getattr(request.app.state, "vision_override", None)
+        pricing_overrides = container.workspace.get_pricing_overrides()
+        vision_res = await run_vision_fallback(
+            db=db,
+            gateway=container.gateway,
+            notebook_id=notebook_id,
+            notebook_root=nb_root,
+            document_id=document_id,
+            target_pages=target_pages,
+            dpi=vision_dpi,
+            job_bus=container.job_bus,
+            pricing_overrides=pricing_overrides,
+            vision_override=vision_override,
+        )
+        updated = vision_res.document
+        scanned_pages = updated.get("scanned_pages") or []
+        vision_processed_pages = vision_res.processed_pages
+        vision_cache_hits = vision_res.cache_hits
+        vision_api_calls = vision_res.api_calls
+
+    container.workspace.touch_notebook(notebook_id)
     return ok(
         {
             "document_id": updated["id"],
@@ -580,6 +609,9 @@ async def reindex_source(
             "page_count": updated["page_count"],
             "token_count": updated["token_count"],
             "scanned_pages": scanned_pages,
+            "vision_processed_pages": vision_processed_pages,
+            "vision_cache_hits": vision_cache_hits,
+            "vision_api_calls": vision_api_calls,
         },
         request_id=get_request_id(request),
     )

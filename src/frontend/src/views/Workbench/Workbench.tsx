@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
 import { subscribeNotebookEvents } from '@/api/endpoints/events';
-import { fetchNotebookTree } from '@/api/endpoints/tree';
+import { fetchNotebookTree, reindexSource } from '@/api/endpoints/tree';
 import { watchNotebookDir } from '@/api/tauriBridge';
 import type { TreeFileNode, TreeNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { ProjectTree } from '@/views/Workbench/LeftTreePane/ProjectTree';
+import { VisionConfirmDialog } from '@/views/Workbench/LeftTreePane/VisionConfirmDialog';
 import { CenterCanvasPane } from '@/views/Workbench/CenterCanvasPane/CenterCanvasPane';
 import { RightAgentPane } from '@/views/Workbench/RightAgentPane/RightAgentPane';
 import { pushToast } from '@/components/ui/toast';
@@ -38,7 +39,33 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     toggleRightCollapsed,
     tabs,
     openDocumentTab,
+    visionConfirmTarget,
+    openVisionConfirm,
+    closeVisionConfirm,
   } = useWorkbenchStore();
+
+  const visionReindexMutation = useMutation({
+    mutationFn: ({ documentId, visionPages }: { documentId: string; visionPages: number[] }) =>
+      reindexSource(notebookId, documentId, {
+        enable_vision: true,
+        vision_pages: visionPages,
+      }),
+    onSuccess: (_data, vars) => {
+      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+      void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, vars.documentId] });
+      void queryClient.invalidateQueries({ queryKey: ['usage'] });
+      closeVisionConfirm();
+      pushToast(
+        '多模态视觉兜底识别已触发并入库',
+        'success',
+        `已处理 ${vars.visionPages.length} 页扫描页，结果按 SHA-256 缓存复用`
+      );
+    },
+    onError: (err: Error) => {
+      pushToast('视觉兜底解析失败', 'error', err.message);
+    },
+  });
 
   const draggingSideRef = useRef<'left' | 'right' | null>(null);
   const startXRef = useRef(0);
@@ -129,8 +156,20 @@ export function Workbench({ notebookId }: WorkbenchProps) {
               pushToast(
                 `检测到 ${evt.data.scanned_pages.length} 页扫描页`,
                 'warning',
-                `${fileName} 可在左栏点击橙色徽章按需触发视觉识别`
+                `${fileName} 已弹出视觉解析确认窗口，也可随时在左栏橙色徽章触发`
               );
+              if (evt.data.scanned_pages.length > 0) {
+                openVisionConfirm({
+                  documentId: evt.data.document_id,
+                  documentName: fileName,
+                  scannedPages: evt.data.scanned_pages,
+                  source: 'sse',
+                });
+              }
+            } else if (evt.event === 'index_progress') {
+              if (evt.data.progress >= 1) {
+                void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              }
             } else if (evt.event === 'fs_external_change') {
               void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
             }
@@ -153,7 +192,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       controller.abort();
     };
-  }, [notebookId, queryClient]);
+  }, [notebookId, queryClient, openVisionConfirm]);
 
   // Keyboard shortcuts: Ctrl+B (left pane), Ctrl+J (right pane)
   useEffect(() => {
@@ -243,6 +282,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
         <CenterCanvasPane
           notebookId={notebookId}
           availableNotes={availableNotes}
+          availableSources={availableSources}
           onQuickOpenFirstSource={
             availableSources[0]
               ? () => {
@@ -294,6 +334,19 @@ export function Workbench({ notebookId }: WorkbenchProps) {
           </>
         )}
       </div>
+
+      {/* Coordinated Vision Confirm Dialog (driven by /events SSE vision_needed & ProjectTree badge) */}
+      <VisionConfirmDialog
+        target={visionConfirmTarget}
+        submitting={visionReindexMutation.isPending}
+        onClose={closeVisionConfirm}
+        onConfirm={(target, selectedPages) =>
+          visionReindexMutation.mutate({
+            documentId: target.documentId,
+            visionPages: selectedPages,
+          })
+        }
+      />
     </div>
   );
 }

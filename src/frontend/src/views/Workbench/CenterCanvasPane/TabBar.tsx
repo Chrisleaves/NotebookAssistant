@@ -1,8 +1,33 @@
-import { Columns2, FileCode2, FileJson, FileText, Presentation, X } from 'lucide-react';
+import {
+  Columns2,
+  FileCode2,
+  FileJson,
+  FileText,
+  GitBranch,
+  Layers,
+  Presentation,
+  X,
+} from 'lucide-react';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
+import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { cn } from '@/lib/utils';
 
 function TabIcon({ tab }: { tab: WorkbenchTab }) {
+  if (tab.zone === 'studio' || tab.studioType) {
+    const kind = tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt);
+    if (kind === 'deck') {
+      return <Presentation className="h-3.5 w-3.5 shrink-0 text-amber-500" strokeWidth={1.6} aria-hidden="true" />;
+    }
+    if (kind === 'cards') {
+      return <Layers className="h-3.5 w-3.5 shrink-0 text-emerald-500" strokeWidth={1.6} aria-hidden="true" />;
+    }
+    if (kind === 'mindmap') {
+      return <GitBranch className="h-3.5 w-3.5 shrink-0 text-violet-500" strokeWidth={1.6} aria-hidden="true" />;
+    }
+    if (kind === 'report') {
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-blue-500" strokeWidth={1.6} aria-hidden="true" />;
+    }
+  }
   if (tab.fileExt === '.pdf') {
     return <FileText className="h-3.5 w-3.5 shrink-0 text-rose-500" strokeWidth={1.6} aria-hidden="true" />;
   }

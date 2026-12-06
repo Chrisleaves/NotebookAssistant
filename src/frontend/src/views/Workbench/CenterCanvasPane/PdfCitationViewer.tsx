@@ -191,10 +191,14 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
     }
   };
 
-  // React to citation clicks from RightAgentPane -> jump to page & paint bbox
+  // React to citation clicks from RightAgentPane / StudioCanvas -> jump to page & paint bbox
   useEffect(() => {
     if (!targetCitation || targetCitation.document_id !== documentId) return;
-    const bbox: BBox = targetCitation.bbox ?? [0.08, 0.14, 0.92, 0.25];
+    const units = previewQuery.data?.units ?? [];
+    const matchedUnit =
+      units.find((u) => targetCitation.unit_id && u.unit_id === targetCitation.unit_id) ||
+      units.find((u) => targetCitation.anchor_code && u.anchor_code === targetCitation.anchor_code);
+    const bbox: BBox = targetCitation.bbox ?? matchedUnit?.bbox ?? [0.08, 0.14, 0.92, 0.25];
     setHighlight({
       pageNo: targetCitation.page_no,
       bbox,
@@ -205,7 +209,7 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
       scrollToPage(targetCitation.page_no);
     }, 100);
     return () => window.clearTimeout(timer);
-  }, [targetCitation, documentId, pdfDoc]);
+  }, [targetCitation, documentId, pdfDoc, previewQuery.data?.units]);
 
   const handleUnitClick = (unit: SourceUnit) => {
     if (unit.bbox) {

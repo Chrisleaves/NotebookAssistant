@@ -34,29 +34,13 @@ class PackedContext:
     context_text: str = ""
 
 
-def pack_scoped_context(
+def build_packed_context_from_units(
     *,
-    db: NotebookDB,
-    scoped_source_ids: list[str],
-    query: str,
-    zero_loss_token_limit: int = 48000,
+    docs: list[dict[str, Any]],
+    selected_units: list[dict[str, Any]],
+    grounding_mode: str,
 ) -> PackedContext:
-    """Pack only units belonging to scoped_source_ids into an anchor-annotated prompt context."""
-    # Deduplicate while preserving caller order and filtering to existing documents
-    docs: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for doc_id in scoped_source_ids:
-        if doc_id in seen_ids:
-            continue
-        doc = db.get_document(doc_id)
-        if doc is not None:
-            seen_ids.add(doc_id)
-            docs.append(doc)
-
-    valid_ids = [d["id"] for d in docs]
-    total_tokens = sum(int(d["token_count"] or 0) for d in docs)
-    mode = choose_grounding_mode(total_tokens, zero_loss_token_limit)
-
+    """Assemble anchor-annotated prompt context and strict exposed_anchors whitelist from selected units."""
     if not docs:
         return PackedContext(
             grounding_mode="zero_loss",
@@ -66,6 +50,9 @@ def pack_scoped_context(
             exposed_anchors={},
             context_text="",
         )
+
+    valid_ids = [d["id"] for d in docs]
+    total_tokens = sum(int(d["token_count"] or 0) for d in docs)
 
     doc_ordinal: dict[str, int] = {}
     doc_by_id: dict[str, dict[str, Any]] = {}
@@ -84,42 +71,6 @@ def pack_scoped_context(
                 "token_count": doc["token_count"],
             }
         )
-
-    if mode == "zero_loss":
-        selected_units = db.list_units_for_documents(valid_ids)
-    else:
-        # Phase 1 safe FTS5 scoped retrieval with neighbor expansion inside budget
-        hits = search_scoped_units(db, query, valid_ids, top_k=24)
-        if not hits:
-            # If query terms didn't match FTS, include opening units of each scoped doc within budget
-            selected_units = []
-            budget = zero_loss_token_limit
-            for u in db.list_units_for_documents(valid_ids):
-                if budget - u["token_count"] < 0 and selected_units:
-                    break
-                selected_units.append(u)
-                budget -= u["token_count"]
-        else:
-            # Expand +/- 1 neighboring units within the same document while honoring token budget
-            all_scoped = db.list_units_for_documents(valid_ids)
-            by_doc_idx: dict[tuple[str, int], dict[str, Any]] = {
-                (u["document_id"], u["unit_index"]): u for u in all_scoped
-            }
-            picked: dict[str, dict[str, Any]] = {}
-            used_tokens = 0
-            for hit in hits:
-                for offset in (0, -1, 1):
-                    cand = by_doc_idx.get((hit["document_id"], hit["unit_index"] + offset))
-                    if cand is None or cand["id"] in picked:
-                        continue
-                    if used_tokens + cand["token_count"] > zero_loss_token_limit and picked:
-                        continue
-                    picked[cand["id"]] = cand
-                    used_tokens += cand["token_count"]
-            selected_units = sorted(
-                picked.values(),
-                key=lambda u: (doc_ordinal[u["document_id"]], u["unit_index"]),
-            )
 
     exposed_anchors: dict[str, ExposedUnit] = {}
     blocks_by_doc: dict[str, list[str]] = {d["id"]: [] for d in docs}
@@ -170,10 +121,77 @@ def pack_scoped_context(
             sections.append("(该文档暂未提取到可检索文本单元)")
 
     return PackedContext(
-        grounding_mode=mode,
+        grounding_mode=grounding_mode,
         total_tokens=total_tokens,
         scoped_source_ids=valid_ids,
         source_manifest=source_manifest,
         exposed_anchors=exposed_anchors,
         context_text="\n".join(sections),
+    )
+
+
+def pack_scoped_context(
+    *,
+    db: NotebookDB,
+    scoped_source_ids: list[str],
+    query: str,
+    zero_loss_token_limit: int = 48000,
+) -> PackedContext:
+    """Pack only units belonging to scoped_source_ids into an anchor-annotated prompt context."""
+    docs: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for doc_id in scoped_source_ids:
+        if doc_id in seen_ids:
+            continue
+        doc = db.get_document(doc_id)
+        if doc is not None:
+            seen_ids.add(doc_id)
+            docs.append(doc)
+
+    valid_ids = [d["id"] for d in docs]
+    total_tokens = sum(int(d["token_count"] or 0) for d in docs)
+    mode = choose_grounding_mode(total_tokens, zero_loss_token_limit)
+
+    if not docs:
+        return build_packed_context_from_units(docs=[], selected_units=[], grounding_mode="zero_loss")
+
+    doc_ordinal = {doc["id"]: idx for idx, doc in enumerate(docs, start=1)}
+
+    if mode == "zero_loss":
+        selected_units = db.list_units_for_documents(valid_ids)
+    else:
+        hits = search_scoped_units(db, query, valid_ids, top_k=24)
+        if not hits:
+            selected_units = []
+            budget = zero_loss_token_limit
+            for u in db.list_units_for_documents(valid_ids):
+                if budget - u["token_count"] < 0 and selected_units:
+                    break
+                selected_units.append(u)
+                budget -= u["token_count"]
+        else:
+            all_scoped = db.list_units_for_documents(valid_ids)
+            by_doc_idx: dict[tuple[str, int], dict[str, Any]] = {
+                (u["document_id"], u["unit_index"]): u for u in all_scoped
+            }
+            picked: dict[str, dict[str, Any]] = {}
+            used_tokens = 0
+            for hit in hits:
+                for offset in (0, -1, 1):
+                    cand = by_doc_idx.get((hit["document_id"], hit["unit_index"] + offset))
+                    if cand is None or cand["id"] in picked:
+                        continue
+                    if used_tokens + cand["token_count"] > zero_loss_token_limit and picked:
+                        continue
+                    picked[cand["id"]] = cand
+                    used_tokens += cand["token_count"]
+            selected_units = sorted(
+                picked.values(),
+                key=lambda u: (doc_ordinal[u["document_id"]], u["unit_index"]),
+            )
+
+    return build_packed_context_from_units(
+        docs=docs,
+        selected_units=selected_units,
+        grounding_mode=mode,
     )

@@ -156,6 +156,8 @@ async def chat_stream(
     assistant_msg_id = generate_id("msg")
     pricing_overrides = container.workspace.get_pricing_overrides()
     stream_override = getattr(request.app.state, "chat_stream_override", None)
+    critic_override = getattr(request.app.state, "critic_override", None)
+    tree_navigator_override = getattr(request.app.state, "tree_navigator_override", None)
 
     async def sse_generator():
         async for event_name, data in run_grounded_chat_stream(
@@ -171,6 +173,8 @@ async def chat_stream(
             zero_loss_token_limit=zero_loss_limit,
             pricing_overrides=pricing_overrides,
             stream_override=stream_override,
+            critic_override=critic_override,
+            tree_navigator_override=tree_navigator_override,
         ):
             yield _sse_frame(event_name, data)
 

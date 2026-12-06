@@ -24,10 +24,7 @@ import { ApiError, type NotebookTreeResponse, type TreeFileNode, type TreeNode }
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { TreeNodeRow } from '@/views/Workbench/LeftTreePane/TreeNodeRow';
-import {
-  VisionConfirmDialog,
-  type VisionConfirmTarget,
-} from '@/views/Workbench/LeftTreePane/VisionConfirmDialog';
+import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -60,7 +57,7 @@ function collectSourceFiles(nodes: TreeNode[]): TreeFileNode[] {
 export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectTreeProps) {
   const queryClient = useQueryClient();
   const { syncFromTree, setScope, selectedSourceIds, totalTokens } = useScopeStore();
-  const { activeTabId, openDocumentTab, closeTab } = useWorkbenchStore();
+  const { activeTabId, openDocumentTab, closeTab, openVisionConfirm } = useWorkbenchStore();
 
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
     'sources/specs': true,
@@ -70,7 +67,6 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
   const [dragOver, setDragOver] = useState(false);
 
   // Dialog states
-  const [visionTarget, setVisionTarget] = useState<VisionConfirmTarget | null>(null);
   const [promptModal, setPromptModal] = useState<
     | { kind: 'note'; parentDir: string }
     | { kind: 'folder'; parentDir: string }
@@ -200,7 +196,6 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
     onSuccess: (_data, vars) => {
       invalidateTree();
       void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, vars.documentId] });
-      setVisionTarget(null);
       pushToast(
         vars.enableVision ? '视觉兜底识别完成并已缓存' : '文档已重新解析索引',
         'success'
@@ -212,10 +207,11 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
           ? (err.details?.scanned_pages as number[])
           : [];
         const file = allSourceFiles.find((f) => f.id === vars.documentId);
-        setVisionTarget({
+        openVisionConfirm({
           documentId: vars.documentId,
           documentName: file?.name || vars.documentId,
           scannedPages: pages.length > 0 ? pages : file?.scanned_pages || [],
+          source: 'manual',
         });
         return;
       }
@@ -224,12 +220,17 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
   });
 
   const handleOpenFile = (file: TreeFileNode) => {
+    const studioType =
+      file.zone === 'studio'
+        ? inferStudioTypeFromPath(file.rel_path, file.file_ext) ?? undefined
+        : undefined;
     openDocumentTab({
       documentId: file.id,
       title: file.name,
       zone: file.zone,
       fileExt: file.file_ext,
       relPath: file.rel_path,
+      studioType,
     });
   };
 
@@ -307,10 +308,11 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
             onOpenFile={handleOpenFile}
             onToggleScope={handleToggleScope}
             onRequestVision={(file) =>
-              setVisionTarget({
+              openVisionConfirm({
                 documentId: file.id,
                 documentName: file.name,
                 scannedPages: file.scanned_pages,
+                source: 'manual',
               })
             }
             onReindex={(file) =>
@@ -544,20 +546,6 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
           导入 / 拖拽文档到 Sources
         </button>
       </div>
-
-      {/* Vision Confirm Dialog */}
-      <VisionConfirmDialog
-        target={visionTarget}
-        submitting={reindexMutation.isPending}
-        onClose={() => setVisionTarget(null)}
-        onConfirm={(t) =>
-          reindexMutation.mutate({
-            documentId: t.documentId,
-            enableVision: true,
-            visionPages: t.scannedPages,
-          })
-        }
-      />
 
       {/* Create Note / Folder / Rename Modal */}
       <Dialog open={Boolean(promptModal)} onOpenChange={(v) => !v && setPromptModal(null)}>

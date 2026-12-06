@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { ThemeMode } from '@/api/types';
 
-export type SettingsTabKey = 'providers' | 'slots' | 'grounding' | 'general';
+export type SettingsTabKey = 'providers' | 'slots' | 'grounding' | 'usage' | 'general';
 
 interface AppState {
   activeNotebookId: string | null;

@@ -33,6 +33,11 @@ testdata/
 *.sqlite-wal
 *.sqlite-shm
 
+# Local AI workflow docs, design specs & project skills (keep local only)
+geminidoc/
+.agents/
+Design/
+
 # OS / Editor clutter
 .DS_Store
 Thumbs.db

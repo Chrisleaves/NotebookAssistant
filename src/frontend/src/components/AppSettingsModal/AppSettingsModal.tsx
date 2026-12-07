@@ -75,6 +75,10 @@ export function AppSettingsModal() {
         theme: updated.theme,
         grounding_defaults: structuredClone(updated.grounding_defaults),
       });
+      // Refresh project tree & notebook scope summary immediately when zero_loss_token_limit / workspace_root changes
+      void queryClient.invalidateQueries({ queryKey: ['tree'] });
+      void queryClient.invalidateQueries({ queryKey: ['notebook'] });
+      void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
       pushToast('应用设置已保存', 'success');
     },
     onError: (err: Error) => {

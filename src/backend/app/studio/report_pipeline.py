@@ -257,6 +257,7 @@ async def generate_report_stream(
         {
             "stage": "preparing",
             "detail": f"正在准备 {len(docs)} 份来源文档证据（模式：{mode}）...",
+            "progress": 0.08,
         },
     )
 
@@ -329,6 +330,7 @@ async def generate_report_stream(
                 {
                     "stage": "writing_section",
                     "detail": f"正在撰写第 {idx}/{len(sections)} 节：{heading}...",
+                    "progress": round(0.15 + 0.65 * (idx - 1) / max(1, len(sections)), 2),
                 },
             )
 
@@ -410,6 +412,7 @@ async def generate_report_stream(
         {
             "stage": "verifying_citations",
             "detail": "正在核验全篇报告引用锚点...",
+            "progress": 0.85,
         },
     )
 
@@ -423,6 +426,7 @@ async def generate_report_stream(
             {
                 "stage": "critic_checking",
                 "detail": "正在执行深度报告断言与证据一致性核查...",
+                "progress": 0.92,
             },
         )
         critic_res = await run_critic_verification(
@@ -699,6 +703,29 @@ def _compile_markdown_to_docx(md_text: str, output_tmp_path: Path) -> None:
     doc.save(str(output_tmp_path))
 
 
+def _inline_markdown_to_html(text: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _INLINE_TOKEN_RE.finditer(text):
+        if m.start() > pos:
+            out.append(html.escape(text[pos : m.start()]))
+        tok = m.group(0)
+        if tok.startswith("**") and tok.endswith("**"):
+            out.append(f"<strong>{html.escape(tok[2:-2])}</strong>")
+        elif tok.startswith("`") and tok.endswith("`"):
+            out.append(f"<code>{html.escape(tok[1:-1])}</code>")
+        elif tok.startswith("*") and tok.endswith("*"):
+            out.append(f"<em>{html.escape(tok[1:-1])}</em>")
+        elif tok.startswith("[") and tok.endswith("]"):
+            out.append(f"<sup style='color:#2563eb;font-weight:bold'>{html.escape(tok)}</sup>")
+        else:
+            out.append(html.escape(tok))
+        pos = m.end()
+    if pos < len(text):
+        out.append(html.escape(text[pos:]))
+    return "".join(out)
+
+
 def _markdown_to_simple_html(md_text: str) -> str:
     html_parts: list[str] = [
         "<html><head><meta charset='utf-8'><style>"
@@ -706,29 +733,51 @@ def _markdown_to_simple_html(md_text: str) -> str:
         "h1 { font-size: 18pt; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }"
         "h2 { font-size: 14pt; color: #1e3a8a; margin-top: 14px; }"
         "h3 { font-size: 12pt; color: #334155; }"
-        "table { border-collapse: collapse; width: 100%; margin: 8px 0; }"
+        "code { font-family: monospace; color: #1e40af; background: #eff6ff; padding: 1px 3px; }"
+        "table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 9.5pt; }"
         "th, td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }"
-        "th { background-color: #eff6ff; }"
+        "th { background-color: #eff6ff; font-weight: bold; }"
         "blockquote { border-left: 3px solid #2563eb; padding-left: 8px; color: #475569; }"
         "</style></head><body>"
     ]
-    for line in md_text.splitlines():
-        s = line.strip()
+    lines = md_text.splitlines()
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
         if not s:
+            i += 1
             continue
-        esc = html.escape(s)
+        if s.startswith("|") and "|" in s[1:]:
+            table_rows: list[list[str]] = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                row_str = lines[i].strip().strip("|")
+                cells = [c.strip() for c in row_str.split("|")]
+                if not all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in cells if c):
+                    table_rows.append(cells)
+                i += 1
+            if table_rows:
+                html_parts.append("<table>")
+                for r_idx, row_vals in enumerate(table_rows):
+                    tag = "th" if r_idx == 0 else "td"
+                    cells_html = "".join(
+                        f"<{tag}>{_inline_markdown_to_html(c)}</{tag}>" for c in row_vals
+                    )
+                    html_parts.append(f"<tr>{cells_html}</tr>")
+                html_parts.append("</table>")
+            continue
         if s.startswith("### "):
-            html_parts.append(f"<h3>{html.escape(s[4:])}</h3>")
+            html_parts.append(f"<h3>{_inline_markdown_to_html(s[4:])}</h3>")
         elif s.startswith("## "):
-            html_parts.append(f"<h2>{html.escape(s[3:])}</h2>")
+            html_parts.append(f"<h2>{_inline_markdown_to_html(s[3:])}</h2>")
         elif s.startswith("# "):
-            html_parts.append(f"<h1>{html.escape(s[2:])}</h1>")
+            html_parts.append(f"<h1>{_inline_markdown_to_html(s[2:])}</h1>")
         elif s.startswith("- ") or s.startswith("* "):
-            html_parts.append(f"<p>&bull; {html.escape(s[2:])}</p>")
+            html_parts.append(f"<p>&bull; {_inline_markdown_to_html(s[2:])}</p>")
         elif s.startswith("> "):
-            html_parts.append(f"<blockquote>{html.escape(s[2:])}</blockquote>")
+            html_parts.append(f"<blockquote>{_inline_markdown_to_html(s[2:])}</blockquote>")
         else:
-            html_parts.append(f"<p>{esc}</p>")
+            html_parts.append(f"<p>{_inline_markdown_to_html(s)}</p>")
+        i += 1
     html_parts.append("</body></html>")
     return "\n".join(html_parts)
 
@@ -749,6 +798,7 @@ def _compile_markdown_to_pdf(md_text: str, output_tmp_path: Path) -> None:
             writer.end_page()
     finally:
         writer.close()
+        del writer
 
 
 async def export_report_artifact(

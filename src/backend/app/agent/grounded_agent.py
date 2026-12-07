@@ -405,6 +405,16 @@ async def run_grounded_chat_stream(
             },
         )
     else:
+        doc_names = "、".join(f"《{d['name']}》" for d in scoped_docs[:3])
+        if len(scoped_docs) > 3:
+            doc_names += f" 等 {len(scoped_docs)} 份文档"
+        yield (
+            "status",
+            {
+                "stage": "reading_tree",
+                "detail": f"正在分析 {doc_names} 的章节目录树与索引（模式：tree_hybrid）...",
+            },
+        )
         nav_result = await navigate_scoped_trees(
             db=db,
             scoped_source_ids=valid_ids,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   BookmarkPlus,
   CheckCircle2,
   ChevronLeft,
@@ -23,6 +24,7 @@ import type { CardItem, CardsSchema } from '@/api/types';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import {
+  canFetchArtifactDetail,
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
@@ -66,7 +68,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
   const detailQuery = useQuery({
     queryKey: ['studio-artifact', notebookId, resolvedId],
     queryFn: () => getStudioArtifact(notebookId, resolvedId),
-    enabled: !isStreaming && !resolvedId.startsWith('draft_'),
+    enabled: !isStreaming && canFetchArtifactDetail(resolvedId, artifactsListQuery.isFetched),
   });
 
   const cardsData: CardsSchema | null = useMemo(() => {
@@ -218,7 +220,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
           </Badge>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           {/* 3-View Switcher */}
           <div
             role="tablist"
@@ -288,6 +290,17 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
           <span className="shrink-0 font-mono text-[11px] tabular-nums">
             {streamState.cards.items.length} / {streamState.expectedCount} 张
           </span>
+        </div>
+      )}
+
+      {/* Error / Aborted Banner */}
+      {streamState?.status === 'error' && streamState.error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-destructive/30 bg-destructive-bg/70 px-4 py-1.5 text-xs text-destructive"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate font-medium">{streamState.error}</span>
         </div>
       )}
 

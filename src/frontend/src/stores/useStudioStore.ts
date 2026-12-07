@@ -82,6 +82,9 @@ function insertMindmapNode(
   node: MindmapNode,
   parentId?: string | null
 ): MindmapNode {
+  if (node.id === root.id) {
+    return node;
+  }
   if (!parentId || parentId === root.id) {
     const exists = root.children.some((c) => c.id === node.id);
     return {
@@ -143,6 +146,7 @@ interface StudioState {
   setReportCritic: (tabId: string, critic: CriticReport) => void;
   finishReportStream: (tabId: string, artifactId: string, relPath: string) => void;
   failReportStream: (tabId: string, message: string) => void;
+  returnReportToOutline: (tabId: string) => void;
   removeReportDraft: (tabId: string) => void;
 
   // Deck stream lifecycle
@@ -380,6 +384,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             phase: prev.streamedContent ? 'error' : 'outline',
             error: message,
             stageDetail: message,
+          },
+        },
+      };
+    }),
+
+  returnReportToOutline: (tabId) =>
+    set((s) => {
+      const prev = s.reportDrafts[tabId];
+      if (!prev) return s;
+      return {
+        reportDrafts: {
+          ...s.reportDrafts,
+          [tabId]: {
+            ...prev,
+            phase: 'outline',
+            error: undefined,
+            stageDetail: '已返回大纲阶段，可调整章节后重新撰写',
           },
         },
       };

@@ -36,6 +36,7 @@ import { useStudioStore } from '@/stores/useStudioStore';
 import { toFullCitation, useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { GroundedMarkdown } from '@/views/Workbench/RightAgentPane/GroundedMarkdown';
 import {
+  canFetchArtifactDetail,
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
@@ -74,6 +75,7 @@ export function ReportCanvas({
     setReportCritic,
     finishReportStream,
     failReportStream,
+    returnReportToOutline,
     abortActiveJob,
   } = useStudioStore();
 
@@ -98,7 +100,7 @@ export function ReportCanvas({
   const detailQuery = useQuery({
     queryKey: ['studio-artifact', notebookId, resolvedId],
     queryFn: () => getStudioArtifact(notebookId, resolvedId),
-    enabled: isPersistedDraft && !resolvedId.startsWith('draft_'),
+    enabled: isPersistedDraft && canFetchArtifactDetail(resolvedId, artifactsListQuery.isFetched),
   });
 
   const sourceNameMap = useMemo(() => {
@@ -116,13 +118,14 @@ export function ReportCanvas({
       if (!activeArtifactId) throw new Error('报告尚未完成落盘，请稍后再导出');
       return exportReport(notebookId, activeArtifactId, format);
     },
-    onSuccess: async (res) => {
+    onSuccess: async (res, format) => {
+      const extLabel = format === 'pdf' ? '.pdf' : '.docx';
       setExportedPath({ rel: res.export_rel_path, abs: res.abs_path });
       void queryClient.invalidateQueries({ queryKey: ['studio-artifacts', notebookId] });
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
       const opened = await openWithDefaultApp(res.abs_path).catch(() => false);
       pushToast(
-        '报告已成功导出为 .docx',
+        `报告已成功导出为 ${extLabel}`,
         'success',
         opened ? `已调用默认软件打开 ${res.export_rel_path}` : `已保存至 ${res.export_rel_path}`
       );
@@ -205,7 +208,7 @@ export function ReportCanvas({
         controller.signal
       );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string })?.name === 'AbortError') {
         failReportStream(draft.tabId, '已手动中止报告撰写');
         pushToast('已中止深度报告生成', 'info');
       } else {
@@ -215,6 +218,38 @@ export function ReportCanvas({
       }
     }
   };
+
+  // Derive stage-2 values unconditionally BEFORE any early return so React Hooks
+  // execute in the exact same order across Stage 1 (outline) -> Stage 2 (streaming) transitions.
+  const isStreaming = draft?.phase === 'streaming';
+  const markdownContent =
+    draft && (draft.streamedContent || isStreaming)
+      ? draft.streamedContent
+      : typeof detailQuery.data?.content === 'string'
+        ? detailQuery.data.content
+        : '';
+
+  const citations: CitationObject[] = useMemo(() => {
+    const raw =
+      draft && draft.citations.length > 0
+        ? draft.citations
+        : detailQuery.data?.citations ?? [];
+    return raw.map((c) => toFullCitation(c));
+  }, [draft, detailQuery.data?.citations]);
+
+  const criticReport: CriticReport | null =
+    draft?.criticReport ?? detailQuery.data?.critic_report ?? null;
+
+  const title = draft?.title || detailQuery.data?.title || relPath.split('/').pop() || '深度研读报告';
+
+  const headings = useMemo(() => {
+    const out: Array<{ level: number; text: string }> = [];
+    for (const line of markdownContent.split('\n')) {
+      const m = /^(#{1,3})\s+(.+)$/.exec(line.trim());
+      if (m) out.push({ level: m[1].length, text: m[2].replace(/\*\*/g, '').trim() });
+    }
+    return out;
+  }, [markdownContent]);
 
   // --- Stage 1: Outline Review & Edit View ---
   if (draft && draft.phase === 'outline') {
@@ -262,7 +297,7 @@ export function ReportCanvas({
             </span>
             <Badge variant="accent">Step 1 / 2</Badge>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <label className="inline-flex items-center gap-1.5 text-[11px] text-secondary-foreground cursor-pointer">
               <Switch
                 checked={draft.strictVerify}
@@ -399,36 +434,6 @@ export function ReportCanvas({
   }
 
   // --- Stage 2: Streaming & Persisted Grounded Reader ---
-  const isStreaming = draft?.phase === 'streaming';
-  const markdownContent =
-    draft && (draft.streamedContent || isStreaming)
-      ? draft.streamedContent
-      : typeof detailQuery.data?.content === 'string'
-        ? detailQuery.data.content
-        : '';
-
-  const citations: CitationObject[] = useMemo(() => {
-    const raw =
-      draft && draft.citations.length > 0
-        ? draft.citations
-        : detailQuery.data?.citations ?? [];
-    return raw.map((c) => toFullCitation(c));
-  }, [draft, detailQuery.data?.citations]);
-
-  const criticReport: CriticReport | null =
-    draft?.criticReport ?? detailQuery.data?.critic_report ?? null;
-
-  const title = draft?.title || detailQuery.data?.title || relPath.split('/').pop() || '深度研读报告';
-
-  const headings = useMemo(() => {
-    const out: Array<{ level: number; text: string }> = [];
-    for (const line of markdownContent.split('\n')) {
-      const m = /^(#{1,3})\s+(.+)$/.exec(line.trim());
-      if (m) out.push({ level: m[1].length, text: m[2].replace(/\*\*/g, '').trim() });
-    }
-    return out;
-  }, [markdownContent]);
-
   if (!draft && detailQuery.isLoading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -467,7 +472,7 @@ export function ReportCanvas({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           {isStreaming ? (
             <Button size="xs" variant="destructive" onClick={abortActiveJob}>
               <Square className="h-3 w-3 fill-current" aria-hidden="true" />
@@ -481,12 +486,25 @@ export function ReportCanvas({
                 disabled={!activeArtifactId || exportMutation.isPending}
                 onClick={() => exportMutation.mutate('docx')}
               >
-                {exportMutation.isPending ? (
+                {exportMutation.isPending && exportMutation.variables === 'docx' ? (
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                 ) : (
                   <Download className="h-3 w-3" aria-hidden="true" />
                 )}
                 导出 .docx
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!activeArtifactId || exportMutation.isPending}
+                onClick={() => exportMutation.mutate('pdf')}
+              >
+                {exportMutation.isPending && exportMutation.variables === 'pdf' ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                )}
+                导出 .pdf
               </Button>
               <Button
                 size="xs"
@@ -513,7 +531,7 @@ export function ReportCanvas({
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate font-medium">{draft.stageDetail}</span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <div className="h-1.5 w-28 overflow-hidden rounded-full bg-border">
               <div
                 className="h-full rounded-full bg-accent transition-all duration-300"
@@ -524,6 +542,26 @@ export function ReportCanvas({
               {Math.round(draft.progress * 100)}%
             </span>
           </div>
+        </div>
+      )}
+
+      {/* Error / Aborted Banner in Stage 2 */}
+      {draft?.phase === 'error' && draft.error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive-bg/70 px-4 py-2 text-xs text-destructive"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate font-medium">{draft.error}</span>
+          </div>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => returnReportToOutline(draft.tabId)}
+          >
+            返回大纲重试
+          </Button>
         </div>
       )}
 
@@ -590,7 +628,9 @@ export function ReportCanvas({
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     {criticReport.passed
                       ? `严苛核查通过 · 依据覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`
-                      : `严苛核查已修订 ${criticReport.removed_claims.length} 条无依据断言 · 覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`}
+                      : criticReport.removed_claims.length > 0
+                        ? `严苛核查已修订 ${criticReport.removed_claims.length} 条无依据断言 · 覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`
+                        : `严苛核查存疑（建议复核出处） · 覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`}
                   </span>
                   {criticOpen ? (
                     <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />

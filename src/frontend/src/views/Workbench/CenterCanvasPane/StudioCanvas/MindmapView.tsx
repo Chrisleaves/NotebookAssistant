@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   BookmarkPlus,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -24,6 +25,7 @@ import type { MindmapNode, MindmapSchema } from '@/api/types';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import {
+  canFetchArtifactDetail,
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
@@ -214,7 +216,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   const detailQuery = useQuery({
     queryKey: ['studio-artifact', notebookId, resolvedId],
     queryFn: () => getStudioArtifact(notebookId, resolvedId),
-    enabled: !isStreaming && !resolvedId.startsWith('draft_'),
+    enabled: !isStreaming && canFetchArtifactDetail(resolvedId, artifactsListQuery.isFetched),
   });
 
   const mindmap: MindmapSchema | null = useMemo(() => {
@@ -345,7 +347,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           </Badge>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
           <div className="relative hidden lg:block w-36 mr-1">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
@@ -452,6 +454,17 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           <span className="shrink-0 font-mono text-[11px] tabular-nums">
             已生成 {streamState.receivedBranches} 个分支
           </span>
+        </div>
+      )}
+
+      {/* Error / Aborted Banner */}
+      {streamState?.status === 'error' && streamState.error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-destructive/30 bg-destructive-bg/70 px-4 py-1.5 text-xs text-destructive"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate font-medium">{streamState.error}</span>
         </div>
       )}
 

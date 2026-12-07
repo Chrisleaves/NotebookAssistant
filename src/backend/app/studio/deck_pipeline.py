@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.agent.citation_verifier import StreamingCitationRewriter
 from app.core.envelope import AppError, ErrorCode, generate_id
@@ -107,6 +107,15 @@ class DeckKpiCard(BaseModel):
     value: str
     detail: str = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_note_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("detail") and data.get("note"):
+            merged = dict(data)
+            merged["detail"] = str(data.get("note") or "")
+            return merged
+        return data
+
 
 class SlideSchema(BaseModel):
     slide_index: int = Field(ge=1)
@@ -119,6 +128,15 @@ class SlideSchema(BaseModel):
     kpi_cards: list[DeckKpiCard] | None = None
     speaker_notes: str = ""
     citations: list[dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_kpis_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("kpi_cards") is None and data.get("kpis") is not None:
+            merged = dict(data)
+            merged["kpi_cards"] = data.get("kpis")
+            return merged
+        return data
 
 
 class DeckSchema(BaseModel):
@@ -189,15 +207,18 @@ def validate_and_ground_slide(
 
     kpi_cards: list[dict[str, str]] | None = None
     raw_kpis = raw_slide.get("kpi_cards")
+    if raw_kpis is None:
+        raw_kpis = raw_slide.get("kpis")
     if isinstance(raw_kpis, list) and raw_kpis:
         parsed_kpis: list[dict[str, str]] = []
         for k in raw_kpis[:4]:
             if isinstance(k, dict):
+                detail_raw = k.get("detail") if k.get("detail") is not None else k.get("note")
                 parsed_kpis.append(
                     {
                         "label": _rewrite_str_with(rewriter, str(k.get("label") or "核心指标")),
                         "value": _rewrite_str_with(rewriter, str(k.get("value") or "-")),
-                        "detail": _rewrite_str_with(rewriter, str(k.get("detail") or "")),
+                        "detail": _rewrite_str_with(rewriter, str(detail_raw or "")),
                     }
                 )
         if parsed_kpis:

@@ -8,6 +8,7 @@ import {
   generateReportOutline,
   getStudioArtifact,
   normalizeCardItem,
+  normalizeDeckSchema,
   normalizeSlide,
   parseArtifactDetailContent,
   promoteArtifactToNote,
@@ -29,6 +30,10 @@ import { useChatStore } from '@/stores/useChatStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { ReportCanvas } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/ReportCanvas';
+import {
+  canFetchArtifactDetail,
+  inferStudioTypeFromPath,
+} from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { DeckSlideEditor } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor';
 import { CardsWall } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/CardsWall';
 import { MindmapView } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/MindmapView';
@@ -530,5 +535,120 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     const next = useWorkbenchStore.getState();
     expect(next.tabs).toHaveLength(2);
     expect(next.activeTabId).toBe('draft_report_999');
+  });
+
+  it('normalizes wrapped PUT deck responses and kpi_cards/detail aliases cleanly', () => {
+    const slide = normalizeSlide({
+      slide_index: 2,
+      layout: 'kpi_cards',
+      title: '指标卡片',
+      bullets: [],
+      kpi_cards: [{ label: '安全属性', value: 'CIA 三要素', detail: '机密性与完整性 [1]' }],
+      speaker_notes: '',
+      citations: [],
+    });
+    expect(slide.kpi_cards?.[0].detail).toBe('机密性与完整性 [1]');
+    expect(slide.kpis?.[0].note).toBe('机密性与完整性 [1]');
+
+    const unwrapped = normalizeDeckSchema({
+      artifact_id: 'art_deck_1',
+      rel_path: 'studio/decks/demo.deck.json',
+      deck: {
+        title: '保存后的演示文稿',
+        theme_preset: 'clean-editorial',
+        slides: [slide],
+      },
+    });
+    expect(unwrapped.title).toBe('保存后的演示文稿');
+    expect(unwrapped.slides).toHaveLength(1);
+    expect(unwrapped.slides[0].kpi_cards?.[0].value).toBe('CIA 三要素');
+  });
+
+  it('prevents cold-cache doc_* artifact fetches and avoids misrouting exported binaries', () => {
+    expect(inferStudioTypeFromPath('studio/decks/report.pptx', '.pptx')).toBeNull();
+    expect(inferStudioTypeFromPath('studio/reports/report.docx', '.docx')).toBeNull();
+    expect(inferStudioTypeFromPath('studio/reports/report.pdf', '.pdf')).toBeNull();
+    expect(inferStudioTypeFromPath('studio/decks/demo.deck.json', '.json')).toBe('deck');
+    expect(inferStudioTypeFromPath('studio/reports/demo.md', '.md')).toBe('report');
+
+    expect(canFetchArtifactDetail('doc_123456', false)).toBe(false);
+    expect(canFetchArtifactDetail('doc_123456', true)).toBe(false);
+    expect(canFetchArtifactDetail('draft_report_1', true)).toBe(false);
+    expect(canFetchArtifactDetail('art_123456', false)).toBe(true);
+  });
+
+  it('transitions ReportCanvas Stage 1 -> Stage 2 -> Abort Recovery -> Ready without Hooks crash and exposes .pdf export', () => {
+    const qc = makeQueryClient();
+    const tabId = 'draft_hooks_regression';
+    useStudioStore.getState().initReportOutline({
+      tabId,
+      outlineId: 'out_hooks',
+      title: 'Hooks 顺序回归测试报告',
+      instruction: '测试流式切换',
+      sourceIds: ['doc_arch_pdf'],
+      strictVerify: true,
+      sections: [
+        { id: 's1', heading: '一、概述', brief: '要点一', mapped_source_ids: ['doc_arch_pdf'] },
+      ],
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ReportCanvas
+          notebookId="nb_01JF0A11"
+          tabId={tabId}
+          relPath="studio/reports/hooks.draft.md"
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText('深度报告 · 阶段一大纲审阅')).toBeInTheDocument();
+
+    // Live transition Stage 1 -> Stage 2 streaming on the same mounted component
+    act(() => {
+      useStudioStore.getState().startReportStream(tabId, new AbortController());
+      useStudioStore.getState().appendReportToken(tabId, '# Hooks 顺序回归测试报告\n\n正文内容 [1]。');
+    });
+    expect(screen.getByText('流式撰写中')).toBeInTheDocument();
+
+    // Abort mid-stream -> error recovery banner with 返回大纲重试
+    act(() => {
+      useStudioStore.getState().failReportStream(tabId, '已手动中止报告撰写');
+    });
+    expect(screen.getByText('已手动中止报告撰写')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '返回大纲重试' }));
+    expect(screen.getByText('深度报告 · 阶段一大纲审阅')).toBeInTheDocument();
+
+    // Resume & finish -> both .docx and .pdf export buttons present
+    act(() => {
+      useStudioStore.getState().startReportStream(tabId, new AbortController());
+      useStudioStore.getState().appendReportToken(tabId, '# 完成稿\n\n内容 [1]。');
+      useStudioStore.getState().finishReportStream(tabId, 'art_hooks_done', 'studio/reports/完成稿.md');
+    });
+    expect(screen.getByRole('button', { name: /导出 \.docx/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /导出 \.pdf/ })).toBeInTheDocument();
+  });
+
+  it('prevents self-nesting when appendMindmapBranch receives root id', () => {
+    const store = useStudioStore.getState();
+    store.startMindmapStream({
+      tabId: 'mm_tab_1',
+      title: '导图测试',
+      sourceIds: ['doc_arch_pdf'],
+      expectedCount: 3,
+      controller: new AbortController(),
+    });
+    store.appendMindmapBranch('mm_tab_1', {
+      parentId: 'mm_root',
+      node: {
+        id: 'mm_root',
+        label: '真实根节点标题',
+        citations: [],
+        children: [],
+      },
+    });
+    const root = useStudioStore.getState().mindmapStreams['mm_tab_1'].mindmap.root;
+    expect(root.label).toBe('真实根节点标题');
+    expect(root.children).toHaveLength(0);
   });
 });

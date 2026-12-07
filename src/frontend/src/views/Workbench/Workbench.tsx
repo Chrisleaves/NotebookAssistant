@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
 import { subscribeNotebookEvents } from '@/api/endpoints/events';
+import { fetchSettings } from '@/api/endpoints/settings';
 import { fetchNotebookTree, reindexSource } from '@/api/endpoints/tree';
 import { watchNotebookDir } from '@/api/tauriBridge';
 import type { TreeFileNode, TreeNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { ProjectTree } from '@/views/Workbench/LeftTreePane/ProjectTree';
 import { VisionConfirmDialog } from '@/views/Workbench/LeftTreePane/VisionConfirmDialog';
@@ -50,17 +52,20 @@ export function Workbench({ notebookId }: WorkbenchProps) {
         enable_vision: true,
         vision_pages: visionPages,
       }),
-    onSuccess: (_data, vars) => {
+    onSuccess: (data, vars) => {
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
       void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
       void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, vars.documentId] });
       void queryClient.invalidateQueries({ queryKey: ['usage'] });
       closeVisionConfirm();
-      pushToast(
-        '多模态视觉兜底识别已触发并入库',
-        'success',
-        `已处理 ${vars.visionPages.length} 页扫描页，结果按 SHA-256 缓存复用`
-      );
+      const processed = data.vision_processed_pages?.length ?? vars.visionPages.length;
+      const cacheHits = data.vision_cache_hits ?? 0;
+      const apiCalls = data.vision_api_calls ?? 0;
+      const detail =
+        cacheHits > 0 || apiCalls > 0
+          ? `共处理 ${processed} 页（新增模型调用 ${apiCalls} 次，命中缓存 ${cacheHits} 页）`
+          : `已处理 ${processed} 页扫描页，结果按 SHA-256 缓存复用`;
+      pushToast('多模态视觉兜底识别已完成并入库', 'success', detail);
     },
     onError: (err: Error) => {
       pushToast('视觉兜底解析失败', 'error', err.message);
@@ -70,6 +75,36 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   const draggingSideRef = useRef<'left' | 'right' | null>(null);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
+  const { ref: bodyRef, width: bodyWidth } = useContainerWidth(1280);
+
+  // Guarantee a healthy center canvas width on narrower desktop viewports so
+  // Studio canvases and toolbars never clip or collapse into unreadable strips.
+  const { effectiveLeftWidth, effectiveRightWidth } = useMemo(() => {
+    const rawLeft = leftCollapsed ? 0 : leftWidth;
+    const rawRight = rightCollapsed ? 0 : rightWidth;
+    const handles = (leftCollapsed ? 0 : 3) + (rightCollapsed ? 0 : 3);
+    const minCenter = Math.min(440, Math.max(320, Math.round(bodyWidth * 0.42)));
+    const budget = Math.max(0, bodyWidth - handles - minCenter);
+    if (rawLeft + rawRight <= budget || rawLeft + rawRight === 0) {
+      return { effectiveLeftWidth: rawLeft, effectiveRightWidth: rawRight };
+    }
+    const scale = budget / (rawLeft + rawRight);
+    let nextLeft = leftCollapsed ? 0 : Math.max(180, Math.round(rawLeft * scale));
+    let nextRight = rightCollapsed ? 0 : Math.max(250, Math.round(rawRight * scale));
+    if (nextLeft + nextRight > budget) {
+      const overflow = nextLeft + nextRight - budget;
+      if (!leftCollapsed && !rightCollapsed) {
+        const leftCut = Math.round(overflow * 0.4);
+        nextLeft = Math.max(150, nextLeft - leftCut);
+        nextRight = Math.max(210, nextRight - (overflow - leftCut));
+      } else if (!rightCollapsed) {
+        nextRight = Math.max(210, budget);
+      } else {
+        nextLeft = Math.max(150, budget);
+      }
+    }
+    return { effectiveLeftWidth: nextLeft, effectiveRightWidth: nextRight };
+  }, [bodyWidth, leftCollapsed, leftWidth, rightCollapsed, rightWidth]);
 
   const notebookQuery = useQuery({
     queryKey: ['notebook', notebookId],
@@ -79,6 +114,11 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   const allNotebooksQuery = useQuery({
     queryKey: ['notebooks', { archived: false }],
     queryFn: () => listNotebooks({ archived: false }),
+  });
+
+  const settingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: fetchSettings,
   });
 
   const treeQuery = useQuery({
@@ -114,10 +154,22 @@ export function Workbench({ notebookId }: WorkbenchProps) {
 
   // Tauri native filesystem watcher (graceful no-op in browser mode)
   useEffect(() => {
-    const rootPath = notebookQuery.data?.root_path;
-    if (!rootPath) return;
+    const rawRootPath = notebookQuery.data?.root_path;
+    if (!rawRootPath) return;
+    const isAbs =
+      rawRootPath.startsWith('/') ||
+      /^[a-zA-Z]:[\\/]/.test(rawRootPath) ||
+      rawRootPath.startsWith('\\\\');
+    const wsRoot = settingsQuery.data?.workspace_root;
+    const wsIsAbs = Boolean(
+      wsRoot && (wsRoot.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(wsRoot) || wsRoot.startsWith('\\\\'))
+    );
+    const watchTarget =
+      !isAbs && wsRoot && wsIsAbs
+        ? `${wsRoot.replace(/[\\/]+$/, '')}/${rawRootPath.replace(/^[\\/]+/, '')}`
+        : rawRootPath;
     let dispose: (() => void) | undefined;
-    void watchNotebookDir(notebookId, rootPath, () => {
+    void watchNotebookDir(notebookId, watchTarget, () => {
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
       void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
       pushToast('检测到本地文件变动，已自动同步工程树', 'info');
@@ -127,7 +179,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     return () => {
       dispose?.();
     };
-  }, [notebookId, notebookQuery.data?.root_path, queryClient]);
+  }, [notebookId, notebookQuery.data?.root_path, settingsQuery.data?.workspace_root, queryClient]);
 
   // Real-time per-notebook SSE events (index_completed / index_failed / vision_needed / fs_external_change)
   useEffect(() => {
@@ -239,7 +291,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   const startDrag = (side: 'left' | 'right', clientX: number) => {
     draggingSideRef.current = side;
     startXRef.current = clientX;
-    startWidthRef.current = side === 'left' ? leftWidth : rightWidth;
+    startWidthRef.current = side === 'left' ? effectiveLeftWidth : effectiveRightWidth;
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
   };
@@ -251,11 +303,11 @@ export function Workbench({ notebookId }: WorkbenchProps) {
         allNotebooks={allNotebooksQuery.data?.items ?? []}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div ref={bodyRef} className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Pane: Project Tree */}
         {!leftCollapsed && (
           <>
-            <div style={{ width: leftWidth }} className="h-full shrink-0 overflow-hidden">
+            <div style={{ width: effectiveLeftWidth }} className="h-full shrink-0 overflow-hidden">
               <ProjectTree
                 notebookId={notebookId}
                 tree={treeQuery.data}
@@ -328,7 +380,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
               }}
               className="w-[3px] shrink-0 cursor-col-resize bg-border/80 hover:bg-accent transition-colors focus-visible:bg-accent"
             />
-            <div style={{ width: rightWidth }} className="h-full shrink-0 overflow-hidden">
+            <div style={{ width: effectiveRightWidth }} className="h-full shrink-0 overflow-hidden">
               <RightAgentPane notebookId={notebookId} />
             </div>
           </>

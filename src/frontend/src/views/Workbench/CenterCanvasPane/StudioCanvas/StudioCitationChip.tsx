@@ -5,10 +5,13 @@ import { cn, getExtension } from '@/lib/utils';
 
 export function inferStudioTypeFromPath(relPath: string, fileExt?: string): StudioArtifactType | null {
   const lower = relPath.toLowerCase();
-  if (lower.endsWith('.deck.json') || lower.includes('/decks/')) return 'deck';
+  const ext = (fileExt || getExtension(relPath)).toLowerCase();
+  if (lower.endsWith('.deck.json')) return 'deck';
   if (lower.endsWith('.mindmap.json')) return 'mindmap';
   if (lower.endsWith('.cards.json')) return 'cards';
-  if (lower.includes('/reports/') || fileExt === '.md') return 'report';
+  if (ext === '.md' && (lower.includes('/reports/') || lower.startsWith('studio/reports/'))) {
+    return 'report';
+  }
   return null;
 }
 
@@ -21,10 +24,17 @@ export function resolveArtifactId(
   const byId = artifacts.find((a) => a.id === candidateId);
   if (byId) return byId.id;
   if (relPath) {
-    const byRel = artifacts.find((a) => a.rel_path === relPath);
+    const byRel = artifacts.find((a) => a.rel_path === relPath || a.export_rel_path === relPath);
     if (byRel) return byRel.id;
   }
   return candidateId;
+}
+
+export function canFetchArtifactDetail(resolvedId: string, listFetched: boolean): boolean {
+  if (!resolvedId || resolvedId.startsWith('draft_')) return false;
+  if (resolvedId.startsWith('art_')) return true;
+  // Wait for artifacts list resolution before hitting /studio/artifacts/{id} with a tree doc_* id
+  return listFetched && !resolvedId.startsWith('doc_') && !resolvedId.startsWith('fs_');
 }
 
 interface StudioCitationChipProps {

@@ -1,10 +1,71 @@
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::watcher::WatcherRegistry;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Resolve an absolute or workspace-relative path to a normalized OS path and verify it exists.
+fn resolve_existing_path(raw_path: &str) -> Result<String, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("目标路径不能为空".to_string());
+    }
+
+    let raw = Path::new(trimmed);
+    let mut resolved: Option<PathBuf> = None;
+
+    if raw.is_absolute() && raw.exists() {
+        resolved = Some(raw.to_path_buf());
+    } else if !raw.is_absolute() {
+        if let Ok(ws_env) = std::env::var("NOTEBOOK_WORKSPACE_ROOT") {
+            let candidate = PathBuf::from(ws_env.trim()).join(raw);
+            if candidate.exists() {
+                resolved = Some(candidate);
+            }
+        }
+        if resolved.is_none() {
+            if let Ok(cwd) = std::env::current_dir() {
+                let direct = cwd.join(raw);
+                if direct.exists() {
+                    resolved = Some(direct);
+                } else {
+                    for ancestor in cwd.ancestors() {
+                        let under_local_ws = ancestor.join("local_workspace").join(raw);
+                        if under_local_ws.exists() {
+                            resolved = Some(under_local_ws);
+                            break;
+                        }
+                        let under_ancestor = ancestor.join(raw);
+                        if under_ancestor.exists() {
+                            resolved = Some(under_ancestor);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let existing = resolved.ok_or_else(|| format!("目标文件或目录不存在: {trimmed}"))?;
+    let canonical = existing.canonicalize().unwrap_or(existing);
+    let mut text = canonical.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(stripped) = text.strip_prefix(r"\\?\") {
+            text = stripped.to_string();
+        }
+    }
+    Ok(text)
+}
 
 #[derive(Debug, Serialize)]
 pub struct BackendConnection {
@@ -95,9 +156,10 @@ pub async fn pick_directory(
 pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
+        let target = resolve_existing_path(&abs_path)?;
         Command::new("explorer")
             .arg("/select,")
-            .arg(&abs_path)
+            .arg(&target)
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
         return Ok(());
@@ -113,8 +175,10 @@ pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
 pub fn open_with_default_app(abs_path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
+        let target = resolve_existing_path(&abs_path)?;
         Command::new("cmd")
-            .args(["/C", "start", "", &abs_path])
+            .args(["/C", "start", "", &target])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Failed to open file with default app: {e}"))?;
         return Ok(());
@@ -143,4 +207,20 @@ pub fn unwatch_notebook_dir(
 ) -> Result<(), String> {
     registry.unwatch(&notebook_id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_existing_path;
+
+    #[test]
+    fn resolve_existing_path_handles_absolute_relative_and_missing() {
+        let missing = resolve_existing_path("definitely_missing_phase2_probe.pptx");
+        assert!(missing.is_err());
+
+        let cargo_toml = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let resolved_abs = resolve_existing_path(&cargo_toml.to_string_lossy()).expect("abs path");
+        assert!(resolved_abs.ends_with("Cargo.toml"));
+        assert!(!resolved_abs.starts_with(r"\\?\"));
+    }
 }

@@ -426,9 +426,9 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
-                  {outgoing.map((link) => (
+                  {outgoing.map((link, idx) => (
                     <button
-                      key={link.target_raw}
+                      key={`${link.target_raw}-${idx}`}
                       type="button"
                       onClick={() => handleOpenLinkedNote(link.target_doc_id, link.target_raw)}
                       className={cn(
@@ -454,9 +454,9 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
                 <p className="text-[11px] text-muted-foreground">暂无其他笔记引用当前文档</p>
               ) : (
                 <div className="space-y-1">
-                  {backlinks.map((bl) => (
+                  {backlinks.map((bl, idx) => (
                     <button
-                      key={`${bl.source_doc_id}-${bl.snippet}`}
+                      key={`${bl.source_doc_id}-${idx}`}
                       type="button"
                       onClick={() => handleOpenLinkedNote(bl.source_doc_id, bl.source_title)}
                       className="block w-full rounded border border-border bg-elevated px-2 py-1 text-left hover:border-accent/40 transition-colors cursor-pointer"

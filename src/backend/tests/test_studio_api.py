@@ -517,3 +517,125 @@ class TestStudioDeckAndCardsAPI:
         note_md = r_note.json()["data"]["content"]
         assert "```mermaid" in note_md
         assert "[[架构方案]]" in note_md
+
+    @pytest.mark.asyncio
+    async def test_deck_put_accepts_kpis_note_aliases_and_report_pdf_export_renders_cjk_tables(
+        self,
+        test_app,
+        api_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+    ):
+        import pymupdf
+
+        nb_id, pdf_id, docx_id = await _setup_notebook_with_sources(api_client, auth_headers, tmp_path)
+
+        async def mock_llm(
+            task: str, target: ResolvedModelTarget, messages: list[dict[str, Any]]
+        ) -> str:
+            if task == "deck_generate":
+                return json.dumps(
+                    {
+                        "title": "别名兼容演示文稿",
+                        "subtitle": "KPI 字段契约回归",
+                        "slides": [
+                            {
+                                "slide_index": 1,
+                                "layout": "kpi_cards",
+                                "title": "关键指标总览",
+                                "bullets": [],
+                                "kpis": [
+                                    {"label": "可用性", "value": "99.95%", "note": "核心网关基线 [S1-P1-B1]"},
+                                    {"label": "月度预算", "value": "12000 USD", "note": "峰值负载控制 [S1-P2-B1]"},
+                                ],
+                                "speaker_notes": "校验 kpis/note 别名归一化。",
+                                "citations": ["S1-P1-B1", "S1-P2-B1"],
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+            return "# 中文表格报告\n\n| 指标 | 基线 |\n| --- | --- |\n| 全年 SLA | 99.95% [S1-P1-B1] |\n"
+
+        async def mock_report_stream(
+            target: ResolvedModelTarget, messages: list[dict[str, str]]
+        ) -> AsyncIterator[StreamDelta]:
+            yield StreamDelta(
+                kind="token",
+                text="# 中文表格报告\n\n| 指标 | 基线 |\n| --- | --- |\n| 全年 SLA | 99.95% [S1-P1-B1] |\n",
+            )
+            yield StreamDelta(kind="usage", prompt_tokens=160, completion_tokens=45)
+
+        test_app.state.studio_llm_override = mock_llm
+        test_app.state.studio_stream_override = mock_report_stream
+
+        # 1. Deck KPI alias normalization on stream + PUT
+        r_deck = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/studio/decks/generate/stream",
+            headers=auth_headers,
+            json={"title": "别名兼容演示文稿", "slide_count": 1, "source_ids": [pdf_id, docx_id]},
+        )
+        assert r_deck.status_code == 200
+        deck_evs = parse_sse_events(r_deck.text)
+        deck_id = next(p for e, p in deck_evs if e == "done")["artifact_id"]
+
+        r_put = await api_client.put(
+            f"/api/v1/notebooks/{nb_id}/studio/decks/{deck_id}",
+            headers=auth_headers,
+            json={
+                "title": "别名兼容演示文稿",
+                "subtitle": "KPI 字段契约回归",
+                "theme_preset": "clean-editorial",
+                "slides": [
+                    {
+                        "slide_index": 1,
+                        "layout": "kpi_cards",
+                        "title": "关键指标总览（编辑）",
+                        "bullets": [],
+                        "kpis": [
+                            {"label": "可用性", "value": "99.95%", "note": "核心网关基线 [1]"},
+                        ],
+                        "speaker_notes": "编辑后保存",
+                        "citations": [],
+                    }
+                ],
+            },
+        )
+        assert r_put.status_code == 200
+        saved_slide = r_put.json()["data"]["deck"]["slides"][0]
+        assert saved_slide["kpi_cards"][0]["label"] == "可用性"
+        assert saved_slide["kpi_cards"][0]["detail"] == "核心网关基线 [1]"
+
+        # 2. Report CJK + Markdown table PDF export
+        r_rep = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/studio/reports/generate/stream",
+            headers=auth_headers,
+            json={
+                "title": "中文表格报告",
+                "source_ids": [pdf_id, docx_id],
+                "sections": [
+                    {"id": "s1", "heading": "一、核心指标", "brief": "表格汇总", "mapped_source_ids": [pdf_id]}
+                ],
+                "strict_verify": False,
+            },
+        )
+        assert r_rep.status_code == 200
+        rep_evs = parse_sse_events(r_rep.text)
+        rep_id = next(p for e, p in rep_evs if e == "done")["artifact_id"]
+        # Status frames should include numeric progress for frontend progress bar
+        status_frames = [p for e, p in rep_evs if e == "status"]
+        assert any(isinstance(p.get("progress"), (int, float)) for p in status_frames)
+
+        r_pdf = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/studio/reports/{rep_id}/export",
+            headers=auth_headers,
+            json={"format": "pdf"},
+        )
+        assert r_pdf.status_code == 200
+        pdf_abs = Path(r_pdf.json()["data"]["abs_path"])
+        assert pdf_abs.exists()
+        doc = pymupdf.open(str(pdf_abs))
+        extracted = "\n".join(page.get_text("text") for page in doc)
+        doc.close()
+        assert "中文表格报告" in extracted
+        assert "99.95%" in extracted

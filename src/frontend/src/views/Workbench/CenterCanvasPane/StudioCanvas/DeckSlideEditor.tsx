@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   BookmarkPlus,
   Check,
   Download,
@@ -33,6 +34,7 @@ import type {
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import {
+  canFetchArtifactDetail,
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
@@ -137,7 +139,8 @@ const LAYOUT_LABELS: Record<DeckSlideLayout, string> = {
 };
 
 function deriveKpis(slide: DeckSlide): DeckSlideKpi[] {
-  if (slide.kpis && slide.kpis.length > 0) return slide.kpis;
+  const explicit = slide.kpi_cards?.length ? slide.kpi_cards : slide.kpis;
+  if (explicit && explicit.length > 0) return explicit;
   if (slide.columns && slide.columns.length > 0) {
     return slide.columns.map((c) => ({
       label: c.heading,
@@ -184,7 +187,7 @@ export function DeckSlideEditor({
   const detailQuery = useQuery({
     queryKey: ['studio-artifact', notebookId, resolvedId],
     queryFn: () => getStudioArtifact(notebookId, resolvedId),
-    enabled: !isStreaming && !resolvedId.startsWith('draft_'),
+    enabled: !isStreaming && canFetchArtifactDetail(resolvedId, artifactsListQuery.isFetched),
   });
 
   const { ref: containerRef, width: containerWidth } = useContainerWidth(800);
@@ -376,7 +379,7 @@ export function DeckSlideEditor({
           {dirty && <Badge variant="warning">未保存</Badge>}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           {/* 3 Theme Preset Switcher (always accessible) */}
           <div
             className="flex items-center gap-1 rounded-md border border-border bg-canvas px-1.5 py-0.5"
@@ -472,6 +475,17 @@ export function DeckSlideEditor({
           <span className="shrink-0 font-mono text-[11px] tabular-nums">
             {streamState.deck.slides.length} / {streamState.expectedSlides} 页
           </span>
+        </div>
+      )}
+
+      {/* Error / Aborted Banner */}
+      {streamState?.status === 'error' && streamState.error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 border-b border-destructive/30 bg-destructive-bg/70 px-4 py-1.5 text-xs text-destructive"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate font-medium">{streamState.error}</span>
         </div>
       )}
 
@@ -876,8 +890,10 @@ export function DeckSlideEditor({
                               >
                                 {kpi.value}
                               </div>
-                              {kpi.note && (
-                                <div className={cn('text-[11px]', theme.bodyColor)}>{kpi.note}</div>
+                              {(kpi.detail || kpi.note) && (
+                                <div className={cn('text-[11px]', theme.bodyColor)}>
+                                  {kpi.detail || kpi.note}
+                                </div>
                               )}
                             </div>
                           ))}

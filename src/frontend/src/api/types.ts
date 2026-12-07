@@ -331,8 +331,14 @@ export interface ReindexSourceRequest {
 export interface ReindexSourceResponse {
   job_id?: string;
   document_id: string;
+  rel_path?: string;
   index_status: IndexStatus;
+  page_count?: number;
+  token_count?: number;
   scanned_pages?: number[];
+  vision_processed_pages?: number[];
+  vision_cache_hits?: number;
+  vision_api_calls?: number;
 }
 
 export interface UpdateScopeResponse {
@@ -645,6 +651,7 @@ export interface DeckSlideTable {
 export interface DeckSlideKpi {
   label: string;
   value: string;
+  detail?: string;
   note?: string;
   trend?: string;
 }
@@ -658,6 +665,7 @@ export interface DeckSlide {
   columns: DeckSlideColumn[] | null;
   table: DeckSlideTable | null;
   kpis?: DeckSlideKpi[] | null;
+  kpi_cards?: DeckSlideKpi[] | null;
   speaker_notes: string;
   citations: StudioCitation[];
 }

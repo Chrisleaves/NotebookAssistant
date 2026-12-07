@@ -48,6 +48,31 @@ export function normalizeSlide(raw: unknown, fallbackIndex = 1): DeckSlide {
   ]);
   const layout = (validLayouts.has(layoutRaw) ? layoutRaw : 'bullets') as DeckSlide['layout'];
 
+  const rawKpis = Array.isArray(obj.kpi_cards)
+    ? obj.kpi_cards
+    : Array.isArray(obj.kpis)
+      ? obj.kpis
+      : null;
+  const normalizedKpis = rawKpis
+    ? rawKpis
+        .filter((k): k is Record<string, unknown> => Boolean(k) && typeof k === 'object')
+        .map((k) => {
+          const detailStr =
+            typeof k.detail === 'string'
+              ? k.detail
+              : typeof k.note === 'string'
+                ? k.note
+                : '';
+          return {
+            label: String(k.label ?? '核心指标'),
+            value: String(k.value ?? '-'),
+            detail: detailStr,
+            note: typeof k.note === 'string' ? k.note : detailStr,
+            trend: typeof k.trend === 'string' ? k.trend : undefined,
+          };
+        })
+    : null;
+
   return {
     slide_index: Number(obj.slide_index ?? fallbackIndex),
     layout,
@@ -61,9 +86,35 @@ export function normalizeSlide(raw: unknown, fallbackIndex = 1): DeckSlide {
       obj.table && typeof obj.table === 'object'
         ? (obj.table as DeckSlide['table'])
         : null,
-    kpis: Array.isArray(obj.kpis) ? (obj.kpis as DeckSlide['kpis']) : null,
+    kpis: normalizedKpis,
+    kpi_cards: normalizedKpis,
     speaker_notes: String(obj.speaker_notes ?? ''),
     citations: Array.isArray(obj.citations) ? (obj.citations as StudioCitation[]) : [],
+  };
+}
+
+export function normalizeDeckSchema(raw: unknown, fallback?: Partial<DeckSchema>): DeckSchema {
+  const container = (raw ?? {}) as Record<string, unknown>;
+  const obj =
+    container.deck && typeof container.deck === 'object'
+      ? (container.deck as Record<string, unknown>)
+      : container;
+  const slides = Array.isArray(obj.slides)
+    ? obj.slides.map((s, idx) => normalizeSlide(s, idx + 1))
+    : fallback?.slides ?? [];
+  return {
+    schema_version: Number(obj.schema_version ?? fallback?.schema_version ?? 1),
+    title: String(obj.title ?? fallback?.title ?? '演示文稿'),
+    subtitle: typeof obj.subtitle === 'string' ? obj.subtitle : fallback?.subtitle ?? '',
+    theme_preset:
+      (obj.theme_preset as DeckSchema['theme_preset']) ||
+      fallback?.theme_preset ||
+      'clean-editorial',
+    aspect_ratio: String(obj.aspect_ratio ?? fallback?.aspect_ratio ?? '16:9'),
+    source_ids: Array.isArray(obj.source_ids)
+      ? obj.source_ids.map(String)
+      : fallback?.source_ids ?? [],
+    slides,
   };
 }
 
@@ -336,10 +387,35 @@ export async function saveDeck(
 ): Promise<DeckSchema> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) return mockAdapter.saveDeck(notebookId, artifactId, deck);
-  return apiRequest<DeckSchema>(
+  const payload = {
+    ...deck,
+    slides: deck.slides.map((s) => {
+      const kpiList = s.kpi_cards ?? s.kpis ?? null;
+      return {
+        slide_index: s.slide_index,
+        layout: s.layout,
+        title: s.title,
+        subtitle: s.subtitle ?? '',
+        bullets: s.bullets ?? [],
+        columns: s.columns ?? null,
+        table: s.table ?? null,
+        kpi_cards: kpiList
+          ? kpiList.map((k) => ({
+              label: k.label,
+              value: k.value,
+              detail: k.detail ?? k.note ?? '',
+            }))
+          : null,
+        speaker_notes: s.speaker_notes ?? '',
+        citations: s.citations ?? [],
+      };
+    }),
+  };
+  const raw = await apiRequest<unknown>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/decks/${encodeURIComponent(artifactId)}`,
-    { method: 'PUT', body: deck }
+    { method: 'PUT', body: payload }
   );
+  return normalizeDeckSchema(raw, deck);
 }
 
 export async function regenerateDeckSlide(

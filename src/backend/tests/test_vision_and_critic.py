@@ -457,3 +457,98 @@ class TestTreeNavigatorAndStrictCritic:
         assert res.report["grounding_score"] == 0.5
         assert "999999" not in res.final_content
         assert "99.95%" in res.final_content
+
+    @pytest.mark.asyncio
+    async def test_incremental_vision_batches_preserve_previous_vision_units(
+        self,
+        test_app,
+        api_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+    ):
+        r_nb = await api_client.post(
+            "/api/v1/notebooks",
+            headers=auth_headers,
+            json={"title": "增量视觉分批验证本"},
+        )
+        nb_id = r_nb.json()["data"]["id"]
+
+        # Build a 3-page PDF: page 1 has normal text, pages 2 & 3 are image-only scanned pages
+        import io
+        from PIL import Image
+
+        pdf_path = tmp_path / "two_scanned_pages.pdf"
+        doc = pymupdf.open()
+        p1 = doc.new_page(width=595, height=842)
+        p1.insert_text((72, 90), "Normal cover text page 1 with enough tokens to skip vision.", fontsize=12)
+        for idx in (2, 3):
+            p = doc.new_page(width=595, height=842)
+            img = Image.new("RGB", (600, 800), color=(240 - idx * 10, 240, 245))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            p.insert_image(pymupdf.Rect(30, 30, 560, 790), stream=buf.getvalue())
+        doc.save(str(pdf_path))
+        doc.close()
+
+        r_imp = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/sources/import",
+            headers=auth_headers,
+            json={"file_paths": [str(pdf_path)], "target_dir": "sources"},
+        )
+        await _wait_job(api_client, auth_headers, nb_id, r_imp.json()["data"]["job_id"])
+        doc_id = r_imp.json()["data"]["imported"][0]["document_id"]
+
+        await api_client.put(
+            "/api/v1/providers/openai/secret",
+            headers=auth_headers,
+            json={"api_key": "sk-vision-batch-9999"},
+        )
+        await api_client.put(
+            "/api/v1/settings",
+            headers=auth_headers,
+            json={"model_slots": {"vision": {"provider_id": "openai", "model": "gpt-5-mini"}}},
+        )
+
+        vision_calls: list[int] = []
+
+        async def mock_vision(
+            target: ResolvedModelTarget, page_no: int, image_bytes: bytes
+        ) -> tuple[str, int, int]:
+            assert image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+            vision_calls.append(page_no)
+            return f"【视觉转写 P.{page_no}】关键图表数据 {page_no * 100}%", 120, 40
+
+        test_app.state.vision_override = mock_vision
+
+        # Batch 1: only transcribe page 2
+        r_b1 = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/reindex",
+            headers=auth_headers,
+            json={"enable_vision": True, "vision_pages": [2]},
+        )
+        assert r_b1.status_code == 200
+        d1 = r_b1.json()["data"]
+        assert d1["vision_processed_pages"] == [2]
+        assert d1["vision_api_calls"] == 1
+        assert d1["scanned_pages"] == [3]
+
+        # Batch 2: transcribe page 3 incrementally — must preserve page 2 vision_desc unit!
+        r_b2 = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/reindex",
+            headers=auth_headers,
+            json={"enable_vision": True, "vision_pages": [3]},
+        )
+        assert r_b2.status_code == 200
+        d2 = r_b2.json()["data"]
+        assert d2["vision_processed_pages"] == [3]
+        assert d2["vision_api_calls"] == 1
+        assert d2["scanned_pages"] == []
+
+        r_prev = await api_client.get(
+            f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/preview",
+            headers=auth_headers,
+        )
+        assert r_prev.status_code == 200
+        vision_units = [u for u in r_prev.json()["data"]["units"] if u["unit_type"] == "vision_desc"]
+        assert sorted(u["page_no"] for u in vision_units) == [2, 3]
+        assert vision_calls == [2, 3]

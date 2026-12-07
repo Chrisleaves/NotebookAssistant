@@ -260,7 +260,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         controller.signal
       );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string })?.name === 'AbortError') {
         failDeckStream(tabId, '已手动中止 PPT 生成');
         pushToast('已中止 PPT 生成', 'info');
       } else {
@@ -344,7 +344,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           controller.signal
         );
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        if ((err as { name?: string })?.name === 'AbortError') {
           failMindmapStream(tabId, '已手动中止思维导图生成');
           pushToast('已中止思维导图生成', 'info');
         } else {
@@ -412,7 +412,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         controller.signal
       );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string })?.name === 'AbortError') {
         failCardsStream(tabId, '已手动中止卡片生成');
         pushToast('已中止知识卡片生成', 'info');
       } else {

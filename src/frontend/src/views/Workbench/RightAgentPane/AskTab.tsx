@@ -98,7 +98,9 @@ function CriticAuditCard({ report }: { report: CriticReport }) {
           <span className="truncate">
             {report.passed && !hasRevisions
               ? '严苛核查通过'
-              : `已修订 ${report.removed_claims.length} 条无依据断言`}
+              : report.removed_claims.length > 0
+                ? `已修订 ${report.removed_claims.length} 条无依据断言`
+                : '严苛核查存疑（建议复核出处）'}
           </span>
         </span>
 
@@ -327,9 +329,10 @@ export function AskTab({ notebookId }: AskTabProps) {
         endStream();
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if ((err as { name?: string })?.name === 'AbortError') {
         pushToast('已中止本次流式生成', 'info');
         endStream();
+        void queryClient.invalidateQueries({ queryKey: ['messages', notebookId, sessionId] });
         return;
       }
       if (err instanceof ApiError) {

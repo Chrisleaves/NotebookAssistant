@@ -547,15 +547,33 @@ async def reindex_source(
             details={"document_id": document_id},
         )
 
-    updated = await asyncio.to_thread(
-        index_single_document,
-        db=db,
-        notebook_id=notebook_id,
-        notebook_root=nb_root,
-        document_id=document_id,
-        rel_path=doc["rel_path"],
-        job_bus=None if payload.enable_vision else container.job_bus,
-    )
+    need_full_reindex = True
+    if payload.enable_vision and doc.get("index_status") in ("ready", "needs_vision"):
+        try:
+            abs_doc_path = resolve_safe_path(nb_root, doc["rel_path"])
+            if (
+                abs_doc_path.exists()
+                and abs_doc_path.is_file()
+                and int(doc.get("page_count") or 0) > 0
+                and sha256_file(abs_doc_path) == doc.get("sha256")
+            ):
+                # Preserve existing electronic & previously transcribed vision_desc units
+                need_full_reindex = False
+        except AppError:
+            need_full_reindex = True
+
+    if need_full_reindex:
+        updated = await asyncio.to_thread(
+            index_single_document,
+            db=db,
+            notebook_id=notebook_id,
+            notebook_root=nb_root,
+            document_id=document_id,
+            rel_path=doc["rel_path"],
+            job_bus=None if payload.enable_vision else container.job_bus,
+        )
+    else:
+        updated = doc
 
     settings = container.workspace.get_settings_raw()
     threshold = int(settings["grounding_defaults"].get("vision_confirm_page_threshold", 5))

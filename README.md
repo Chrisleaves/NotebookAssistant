@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
 融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.3-2563EB.svg)](#路线图)
+[![Version](https://img.shields.io/badge/version-v0.0.4-2563EB.svg)](#路线图)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
@@ -93,14 +93,14 @@ flowchart LR
     │   ├── pyproject.toml        # 后端依赖声明
     │   ├── app/                  # api / agent (grounded + critic) / core / parsers (+ vision_fallback)
     │   │                         # providers (+ /models/fetch) / retrieval (+ tree_navigator) / storage / studio
-    │   └── tests/                # pytest 自动化测试套件 (53 tests)
+    │   └── tests/                # pytest 自动化测试套件 (55 tests)
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
         ├── index.html            # 内联 B3 手写闪光开屏动画与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo (light / dark / favicon)
         ├── src/                  # HomeHub / Workbench (+ StudioCanvas 四画布) / AppSettingsModal
-        │                         # ModelSettingsModal (渐进式向导) / API & SSE Client / Mock / Vitest (32 tests)
-        └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher) 与多尺寸 Windows 图标 (.png / .ico)
+        │                         # ModelSettingsModal (渐进式向导) / API & SSE Client / Mock / Vitest (36 tests)
+        └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / cargo test) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
 ---
@@ -125,7 +125,7 @@ conda activate NAenv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 
-# 运行后端全量自动化测试 (53 tests)
+# 运行后端全量自动化测试 (55 tests)
 python -m pytest -v
 
 # 启动本地开发服务（支持热重载与 Swagger 调试）
@@ -154,7 +154,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、32 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、36 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -171,11 +171,12 @@ npm run verify
 ## 路线图
 
 - [x] **Phase 1（`v0.0.1` MVP）**：两级视图大厅与三栏工作台、PDF/Word/PPT/MD 解析、SQLite WAL + FTS5、Windows 凭据管理器托管多厂商 API Key、Zero-Loss 低幻觉流式溯源与 PDF `bbox` 跳页高亮、方案 B3 矢量徽标与 Apple 风格手写闪光开屏动画。
-- [x] **Phase 2（`v0.0.2` / `v0.0.3`）**：
+- [x] **Phase 2（`v0.0.2` ~ `v0.0.4`）**：
   - Tauri 2.0 Windows 桌面壳真机联调与目录监听闭环；
-  - Studio 三件套与四大交互画布（两阶段深度报告 + `.docx`/`.pdf` 导出、PPT 7 版式 × 3 主题实时预览微调与原生 `.pptx` 编译导出、概念卡/3D 翻转闪卡/对比矩阵、交互式 SVG 思维导图及一键转存 Notes）；
-  - 扫描页按需多模态视觉兜底与 SHA-256 缓存、PageIndex 目录树多步检索、`rag-critic` 严苛核查审计与 Token 用量统计；
-  - 动态拉取可用模型（`/models/fetch`）、DeepSeek / 小米 MiMo（双端点 + 双鉴权头）/ OpenAI 官方规范适配，以及独立「应用设置」与「大模型设置」渐进式向导重构。
+  - Studio 三件套与四大交互画布（两阶段深度报告 + `.docx`/中文表格 `.pdf` 导出、PPT 7 版式 × 3 主题实时预览微调与原生 `.pptx` 编译导出、概念卡/3D 翻转闪卡/对比矩阵、交互式 SVG 思维导图及一键转存 Notes）；
+  - 扫描页按需多模态视觉兜底与 SHA-256 分批增量缓存、PageIndex 目录树多步检索、`rag-critic` 严苛核查审计与 Token 用量统计；
+  - 动态拉取可用模型（`/models/fetch`）、DeepSeek / 小米 MiMo（双端点 + 双鉴权头）/ OpenAI 官方规范适配，以及独立「应用设置」与「大模型设置」渐进式向导重构；
+  - `v0.0.4` Phase 2 全栈实时联调与 Tauri 桌面壳 5 条闭环验收完成（16 项跨端/UI/Rust 路径解析修复，后端 `55` + 前端 `36` + Rust `1` 自动化测试全通）。
 - [ ] **Phase 3（深度知识库与独立交付）**：Obsidian 双向链接图谱（Graph View）、自定义 `.pptx` 企业/学术母版导入、可选云端 Embedding 混合召回、Python Sidecar 守护封装与独立 Windows `.exe`（NSIS/MSI）安装包构建。
 
 ---

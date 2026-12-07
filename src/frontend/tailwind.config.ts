@@ -32,6 +32,11 @@ const config: Config = {
           soft: 'hsl(var(--accent-soft) / <alpha-value>)',
           foreground: 'hsl(var(--accent-foreground) / <alpha-value>)',
         },
+        cinnabar: {
+          DEFAULT: 'hsl(var(--cinnabar) / <alpha-value>)',
+          bg: 'hsl(var(--cinnabar-bg) / <alpha-value>)',
+          border: 'hsl(var(--cinnabar-border) / <alpha-value>)',
+        },
         grounding: {
           zeroloss: 'hsl(var(--grounding-zeroloss) / <alpha-value>)',
           'zeroloss-bg': 'hsl(var(--grounding-zeroloss-bg) / <alpha-value>)',
@@ -56,21 +61,23 @@ const config: Config = {
         sm: 'var(--radius-sm)',
         md: 'var(--radius-md)',
         lg: 'var(--radius-lg)',
+        xl: 'var(--radius-xl)',
       },
       boxShadow: {
         subtle: 'var(--shadow-subtle)',
+        card: 'var(--shadow-card)',
         popover: 'var(--shadow-popover)',
         modal: 'var(--shadow-modal)',
       },
       keyframes: {
         'citation-pulse': {
-          '0%': { boxShadow: '0 0 0 0 rgba(217, 119, 6, 0.55)' },
-          '50%': { boxShadow: '0 0 0 6px rgba(217, 119, 6, 0)' },
-          '100%': { boxShadow: '0 0 0 0 rgba(217, 119, 6, 0)' },
+          '0%': { boxShadow: '0 0 0 0 rgba(40, 89, 115, 0.45)' },
+          '55%': { boxShadow: '0 0 0 9px rgba(40, 89, 115, 0)' },
+          '100%': { boxShadow: '0 0 0 0 rgba(40, 89, 115, 0)' },
         },
       },
       animation: {
-        'citation-pulse': 'citation-pulse 1.1s ease-out 2',
+        'citation-pulse': 'citation-pulse 1.15s cubic-bezier(0.22, 1, 0.36, 1) 2',
       },
     },
   },

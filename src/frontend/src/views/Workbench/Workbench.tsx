@@ -1,22 +1,34 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Upload } from 'lucide-react';
 import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
 import { subscribeNotebookEvents } from '@/api/endpoints/events';
 import { fetchSettings } from '@/api/endpoints/settings';
-import { fetchNotebookTree, reindexSource } from '@/api/endpoints/tree';
-import { watchNotebookDir } from '@/api/tauriBridge';
+import { fetchNotebookTree, importSourcesNative } from '@/api/endpoints/tree';
+import {
+  listenNativeFileDrop,
+  partitionSupportedSourcePaths,
+  watchNotebookDir,
+} from '@/api/tauriBridge';
 import type { TreeFileNode, TreeNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { ProjectTree } from '@/views/Workbench/LeftTreePane/ProjectTree';
-import { VisionConfirmDialog } from '@/views/Workbench/LeftTreePane/VisionConfirmDialog';
 import { CenterCanvasPane } from '@/views/Workbench/CenterCanvasPane/CenterCanvasPane';
 import { RightAgentPane } from '@/views/Workbench/RightAgentPane/RightAgentPane';
 import { pushToast } from '@/components/ui/toast';
 
 interface WorkbenchProps {
   notebookId: string;
+}
+
+type WidthBand = 'wide' | 'medium' | 'narrow';
+
+function getWidthBand(width: number): WidthBand {
+  if (width < 860) return 'narrow';
+  if (width < 1080) return 'medium';
+  return 'wide';
 }
 
 function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
@@ -37,68 +49,87 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     rightCollapsed,
     setLeftWidth,
     setRightWidth,
+    setLeftCollapsed,
+    setRightCollapsed,
     toggleLeftCollapsed,
     toggleRightCollapsed,
     tabs,
     openDocumentTab,
-    visionConfirmTarget,
-    openVisionConfirm,
-    closeVisionConfirm,
   } = useWorkbenchStore();
 
-  const visionReindexMutation = useMutation({
-    mutationFn: ({ documentId, visionPages }: { documentId: string; visionPages: number[] }) =>
-      reindexSource(notebookId, documentId, {
-        enable_vision: true,
-        vision_pages: visionPages,
-      }),
-    onSuccess: (data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
-      void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
-      void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, vars.documentId] });
-      void queryClient.invalidateQueries({ queryKey: ['usage'] });
-      closeVisionConfirm();
-      const processed = data.vision_processed_pages?.length ?? vars.visionPages.length;
-      const cacheHits = data.vision_cache_hits ?? 0;
-      const apiCalls = data.vision_api_calls ?? 0;
-      const detail =
-        cacheHits > 0 || apiCalls > 0
-          ? `共处理 ${processed} 页（新增模型调用 ${apiCalls} 次，命中缓存 ${cacheHits} 页）`
-          : `已处理 ${processed} 页扫描页，结果按 SHA-256 缓存复用`;
-      pushToast('多模态视觉兜底识别已完成并入库', 'success', detail);
-    },
-    onError: (err: Error) => {
-      pushToast('视觉兜底解析失败', 'error', err.message);
-    },
-  });
+  const [nativeDragState, setNativeDragState] = useState<'idle' | 'left' | 'workspace'>('idle');
+  const [nativeImporting, setNativeImporting] = useState(false);
 
   const draggingSideRef = useRef<'left' | 'right' | null>(null);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
+  const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const { ref: bodyRef, width: bodyWidth } = useContainerWidth(1280);
 
-  // Guarantee a healthy center canvas width on narrower desktop viewports so
-  // Studio canvases and toolbars never clip or collapse into unreadable strips.
+  // Responsive side-pane auto-collapse when shrinking below 1080px / 860px,
+  // while respecting manual re-expansions and restoring only auto-collapsed panes.
+  const prevBandRef = useRef<WidthBand | null>(null);
+  const autoCollapsedRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
+
+  useEffect(() => {
+    if (!bodyWidth || bodyWidth <= 0) return;
+    const nextBand = getWidthBand(bodyWidth);
+    const prevBand = prevBandRef.current;
+    if (prevBand === nextBand) return;
+    prevBandRef.current = nextBand;
+
+    const store = useWorkbenchStore.getState();
+    if (nextBand === 'narrow') {
+      if (!store.leftCollapsed) {
+        setLeftCollapsed(true);
+        autoCollapsedRef.current.left = true;
+      }
+      if (!store.rightCollapsed) {
+        setRightCollapsed(true);
+        autoCollapsedRef.current.right = true;
+      }
+    } else if (nextBand === 'medium') {
+      if (!store.leftCollapsed) {
+        setLeftCollapsed(true);
+        autoCollapsedRef.current.left = true;
+      }
+      if (prevBand === 'narrow' && autoCollapsedRef.current.right) {
+        setRightCollapsed(false);
+        autoCollapsedRef.current.right = false;
+      }
+    } else {
+      if (autoCollapsedRef.current.left) {
+        setLeftCollapsed(false);
+        autoCollapsedRef.current.left = false;
+      }
+      if (autoCollapsedRef.current.right) {
+        setRightCollapsed(false);
+        autoCollapsedRef.current.right = false;
+      }
+    }
+  }, [bodyWidth, setLeftCollapsed, setRightCollapsed]);
+
+  // Guarantee a healthy center canvas width when side panes are open on narrower viewports
   const { effectiveLeftWidth, effectiveRightWidth } = useMemo(() => {
     const rawLeft = leftCollapsed ? 0 : leftWidth;
     const rawRight = rightCollapsed ? 0 : rightWidth;
     const handles = (leftCollapsed ? 0 : 3) + (rightCollapsed ? 0 : 3);
-    const minCenter = Math.min(440, Math.max(320, Math.round(bodyWidth * 0.42)));
+    const minCenter = Math.min(460, Math.max(340, Math.round(bodyWidth * 0.44)));
     const budget = Math.max(0, bodyWidth - handles - minCenter);
     if (rawLeft + rawRight <= budget || rawLeft + rawRight === 0) {
       return { effectiveLeftWidth: rawLeft, effectiveRightWidth: rawRight };
     }
     const scale = budget / (rawLeft + rawRight);
     let nextLeft = leftCollapsed ? 0 : Math.max(180, Math.round(rawLeft * scale));
-    let nextRight = rightCollapsed ? 0 : Math.max(250, Math.round(rawRight * scale));
+    let nextRight = rightCollapsed ? 0 : Math.max(260, Math.round(rawRight * scale));
     if (nextLeft + nextRight > budget) {
       const overflow = nextLeft + nextRight - budget;
       if (!leftCollapsed && !rightCollapsed) {
         const leftCut = Math.round(overflow * 0.4);
         nextLeft = Math.max(150, nextLeft - leftCut);
-        nextRight = Math.max(210, nextRight - (overflow - leftCut));
+        nextRight = Math.max(220, nextRight - (overflow - leftCut));
       } else if (!rightCollapsed) {
-        nextRight = Math.max(210, budget);
+        nextRight = Math.max(220, budget);
       } else {
         nextLeft = Math.max(150, budget);
       }
@@ -152,6 +183,100 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     }
   }, [treeQuery.data, tabs.length, availableSources, availableNotes, openDocumentTab]);
 
+  // Tauri 2.0 OS Native File Drag-and-Drop Listener (solves WebView2 HTML5 onDrop interception)
+  const handleNativeDropPaths = useCallback(
+    async (paths: string[]) => {
+      const { supported, unsupported } = partitionSupportedSourcePaths(paths);
+      if (unsupported.length > 0) {
+        const names = unsupported.map((p) => p.split(/[\\/]/).pop() || p);
+        pushToast(
+          `已跳过 ${unsupported.length} 份不支持格式的文件`,
+          'warning',
+          `仅支持 .pdf / .docx / .pptx / .md：${names.join('、')}`
+        );
+      }
+      if (supported.length === 0) return;
+
+      setNativeImporting(true);
+      try {
+        const res = await importSourcesNative(notebookId, {
+          file_paths: supported,
+          target_dir: 'sources',
+          copy_into_notebook: true,
+        });
+        void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+        void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+        if (res.imported.length > 0) {
+          pushToast(`拖拽导入 ${res.imported.length} 份文档并已纳入作用域`, 'success');
+        }
+        if (res.skipped.length > 0) {
+          pushToast(
+            `已跳过 ${res.skipped.length} 份文件`,
+            'warning',
+            res.skipped
+              .map((s) => {
+                const label = s.filename || s.name || s.rel_path || s.file_path || s.path || '文件';
+                return `${label}: ${s.reason === 'duplicate' ? '内容重复已跳过' : s.reason}`;
+              })
+              .join('；')
+          );
+        }
+      } catch (err) {
+        pushToast('原生拖拽导入失败', 'error', (err as Error).message);
+      } finally {
+        setNativeImporting(false);
+      }
+    },
+    [notebookId, queryClient]
+  );
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let active = true;
+
+    const classifyDropZone = (pos: { x: number; y: number }): 'left' | 'workspace' => {
+      const el = leftPaneRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        if (
+          rect.width > 0 &&
+          pos.x >= rect.left &&
+          pos.x <= rect.right + 48 &&
+          pos.y >= rect.top &&
+          pos.y <= rect.bottom
+        ) {
+          return 'left';
+        }
+      }
+      return 'workspace';
+    };
+
+    void listenNativeFileDrop((evt) => {
+      if (!active) return;
+      if (evt.type === 'enter' || evt.type === 'over') {
+        setNativeDragState(classifyDropZone(evt.position));
+      } else if (evt.type === 'leave') {
+        setNativeDragState('idle');
+      } else if (evt.type === 'drop') {
+        setNativeDragState('idle');
+        if (evt.paths.length > 0) {
+          void handleNativeDropPaths(evt.paths);
+        }
+      }
+    }).then((unlisten) => {
+      if (active) {
+        dispose = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [handleNativeDropPaths]);
+
   // Tauri native filesystem watcher (graceful no-op in browser mode)
   useEffect(() => {
     const rawRootPath = notebookQuery.data?.root_path;
@@ -181,7 +306,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     };
   }, [notebookId, notebookQuery.data?.root_path, settingsQuery.data?.workspace_root, queryClient]);
 
-  // Real-time per-notebook SSE events (index_completed / index_failed / vision_needed / fs_external_change)
+  // Real-time per-notebook SSE events (vision_needed nagging intentionally removed)
   useEffect(() => {
     const controller = new AbortController();
     let reconnectTimer: number | undefined;
@@ -207,22 +332,6 @@ export function Workbench({ notebookId }: WorkbenchProps) {
             } else if (evt.event === 'index_failed') {
               void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
               pushToast('文档解析失败', 'error', evt.data.error);
-            } else if (evt.event === 'vision_needed') {
-              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
-              const fileName = evt.data.rel_path.split('/').pop() || evt.data.rel_path;
-              pushToast(
-                `检测到 ${evt.data.scanned_pages.length} 页扫描页`,
-                'warning',
-                `${fileName} 已弹出视觉解析确认窗口，也可随时在左栏橙色徽章触发`
-              );
-              if (evt.data.scanned_pages.length > 0) {
-                openVisionConfirm({
-                  documentId: evt.data.document_id,
-                  documentName: fileName,
-                  scannedPages: evt.data.scanned_pages,
-                  source: 'sse',
-                });
-              }
             } else if (evt.event === 'index_progress') {
               if (evt.data.progress >= 1) {
                 void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
@@ -250,7 +359,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       controller.abort();
     };
-  }, [notebookId, queryClient, openVisionConfirm]);
+  }, [notebookId, queryClient]);
 
   // Keyboard shortcuts: Ctrl+B (left pane), Ctrl+J (right pane)
   useEffect(() => {
@@ -259,9 +368,11 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       const key = e.key.toLowerCase();
       if (key === 'b') {
         e.preventDefault();
+        autoCollapsedRef.current.left = false;
         toggleLeftCollapsed();
       } else if (key === 'j') {
         e.preventDefault();
+        autoCollapsedRef.current.right = false;
         toggleRightCollapsed();
       }
     };
@@ -303,22 +414,28 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   };
 
   return (
-    <div className="flex h-full flex-col bg-canvas overflow-hidden">
+    <div className="relative flex h-full flex-col bg-canvas overflow-hidden">
       <WorkbenchTopBar
         notebook={notebookQuery.data}
         allNotebooks={allNotebooksQuery.data?.items ?? []}
       />
 
-      <div ref={bodyRef} className="flex min-h-0 flex-1 overflow-hidden">
+      <div ref={bodyRef} className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* Left Pane: Project Tree */}
         {!leftCollapsed && (
           <>
-            <div style={{ width: effectiveLeftWidth }} className="h-full shrink-0 overflow-hidden">
+            <div
+              ref={leftPaneRef}
+              style={{ width: effectiveLeftWidth }}
+              className="h-full shrink-0 overflow-hidden"
+            >
               <ProjectTree
                 notebookId={notebookId}
                 tree={treeQuery.data}
                 isLoading={treeQuery.isLoading}
                 onRefresh={() => void treeQuery.refetch()}
+                nativeDragOver={nativeDragState === 'left'}
+                nativeImporting={nativeImporting}
               />
             </div>
             <div
@@ -391,20 +508,25 @@ export function Workbench({ notebookId }: WorkbenchProps) {
             </div>
           </>
         )}
-      </div>
 
-      {/* Coordinated Vision Confirm Dialog (driven by /events SSE vision_needed & ProjectTree badge) */}
-      <VisionConfirmDialog
-        target={visionConfirmTarget}
-        submitting={visionReindexMutation.isPending}
-        onClose={closeVisionConfirm}
-        onConfirm={(target, selectedPages) =>
-          visionReindexMutation.mutate({
-            documentId: target.documentId,
-            visionPages: selectedPages,
-          })
-        }
-      />
+        {/* Workspace-level ink-wash overlay when dragging OS files while left pane is collapsed or hovering workspace */}
+        {nativeDragState === 'workspace' && (
+          <div
+            data-testid="workbench-drop-overlay"
+            className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-elevated/88 text-center shadow-popover backdrop-blur-md animate-in fade-in duration-150"
+          >
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent shadow-subtle">
+              <Upload className="h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
+            </div>
+            <div className="text-[17px] font-semibold text-foreground">
+              释放文件以导入当前笔记本 Sources
+            </div>
+            <p className="mt-1.5 text-[13.5px] text-secondary-foreground">
+              支持 .pdf · .docx · .pptx · .md，非支持格式将自动提示并安全跳过
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

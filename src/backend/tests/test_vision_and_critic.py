@@ -296,7 +296,7 @@ class TestTreeNavigatorAndStrictCritic:
         assert len(cits) == 1
         assert cits[0]["document_id"] == big_id
         assert cits[0]["page_no"] == 9
-        assert len(cits[0]["bbox"]) == 4
+        assert cits[0]["anchor_code"] == "S1-P9"
 
         # Unscoped document never leaked into LLM context
         assert captured_prompt
@@ -351,13 +351,13 @@ class TestTreeNavigatorAndStrictCritic:
             yield StreamDelta(kind="usage", prompt_tokens=300, completion_tokens=40)
 
         async def mock_critic(query: str, canonical_draft: str, exposed: dict[str, ExposedUnit]):
-            assert "[S1-P1-B1]" in canonical_draft
+            assert "[S1-P1]" in canonical_draft
             return {
                 "claims": [
                     {
                         "claim": "核心网关全年 SLA >= 99.95%",
                         "verdict": "SUPPORTED",
-                        "evidence_anchors": ["S1-P1-B1"],
+                        "evidence_anchors": ["S1-P1"],
                         "reason": "原文第 1 页明确声明 SLA >= 99.95%",
                     },
                     {
@@ -367,7 +367,7 @@ class TestTreeNavigatorAndStrictCritic:
                         "reason": "来源文档中未出现 500000 QPS",
                     },
                 ],
-                "revised_answer": "核心网关全年 SLA >= 99.95% [S1-P1-B1]。",
+                "revised_answer": "核心网关全年 SLA >= 99.95% [S1-P1]。",
             }
 
         test_app.state.chat_stream_override = mock_hallucinating_llm

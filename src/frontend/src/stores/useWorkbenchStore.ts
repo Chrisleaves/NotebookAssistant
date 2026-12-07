@@ -41,6 +41,8 @@ interface WorkbenchState {
 
   setLeftWidth: (w: number) => void;
   setRightWidth: (w: number) => void;
+  setLeftCollapsed: (collapsed: boolean) => void;
+  setRightCollapsed: (collapsed: boolean) => void;
   toggleLeftCollapsed: () => void;
   toggleRightCollapsed: () => void;
   setRightTab: (tab: 'ask' | 'studio') => void;
@@ -90,6 +92,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
 
   setLeftWidth: (w) => set({ leftWidth: Math.min(420, Math.max(210, Math.round(w))) }),
   setRightWidth: (w) => set({ rightWidth: Math.min(580, Math.max(320, Math.round(w))) }),
+  setLeftCollapsed: (leftCollapsed) => set({ leftCollapsed }),
+  setRightCollapsed: (rightCollapsed) => set({ rightCollapsed }),
   toggleLeftCollapsed: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
   toggleRightCollapsed: () => set((s) => ({ rightCollapsed: !s.rightCollapsed })),
   setRightTab: (rightTab) => set({ rightTab }),

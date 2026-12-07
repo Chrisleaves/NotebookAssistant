@@ -1,8 +1,10 @@
-import React from 'react';
-import ReactMarkdown from 'react-markdown';
+import React, { useMemo } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { CitationObject } from '@/api/types';
 import { CitationPopover } from '@/views/Workbench/RightAgentPane/CitationPopover';
+
+const REMARK_PLUGINS = [remarkGfm];
 
 interface GroundedMarkdownProps {
   content: string;
@@ -52,27 +54,35 @@ function injectCitations(
   return node;
 }
 
-export function GroundedMarkdown({ content, citations }: GroundedMarkdownProps) {
-  const citationByIndex = new Map<number, CitationObject>();
-  for (const c of citations) {
-    citationByIndex.set(c.index, c);
-  }
+export const GroundedMarkdown = React.memo(function GroundedMarkdown({
+  content,
+  citations,
+}: GroundedMarkdownProps) {
+  const citationByIndex = useMemo(() => {
+    const map = new Map<number, CitationObject>();
+    for (const c of citations) {
+      map.set(c.index, c);
+    }
+    return map;
+  }, [citations]);
+
+  const components = useMemo<Components>(
+    () => ({
+      p: ({ children }) => <p>{injectCitations(children, citationByIndex)}</p>,
+      li: ({ children }) => <li>{injectCitations(children, citationByIndex)}</li>,
+      blockquote: ({ children }) => (
+        <blockquote>{injectCitations(children, citationByIndex)}</blockquote>
+      ),
+      td: ({ children }) => <td>{injectCitations(children, citationByIndex)}</td>,
+    }),
+    [citationByIndex]
+  );
 
   return (
-    <div className="nb-prose text-[12.5px] leading-relaxed">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          p: ({ children }) => <p>{injectCitations(children, citationByIndex)}</p>,
-          li: ({ children }) => <li>{injectCitations(children, citationByIndex)}</li>,
-          blockquote: ({ children }) => (
-            <blockquote>{injectCitations(children, citationByIndex)}</blockquote>
-          ),
-          td: ({ children }) => <td>{injectCitations(children, citationByIndex)}</td>,
-        }}
-      >
+    <div className="nb-prose text-[15px] leading-[1.78]">
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
         {content}
       </ReactMarkdown>
     </div>
   );
-}
+});

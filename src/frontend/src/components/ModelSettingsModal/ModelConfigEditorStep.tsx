@@ -312,14 +312,14 @@ export function ModelConfigEditorStep({
           </span>
         </div>
         <div className="flex items-center gap-1.5">
-          <Badge variant="accent" className="text-[10px]">
+          <Badge variant="accent" className="text-[12px]">
             {getVendorBadgeLabel(vendorKey)}
           </Badge>
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">
             {initialConfig.id}
           </code>
           {initialConfig.has_api_key && (
-            <Badge variant="zeroloss" className="text-[10px]">
+            <Badge variant="zeroloss" className="text-[12px]">
               <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
               已托管 {initialConfig.masked_key}
             </Badge>
@@ -331,7 +331,7 @@ export function ModelConfigEditorStep({
       <div className="space-y-2.5 rounded-lg border border-border bg-canvas/50 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] text-accent">
+            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft font-mono text-[12px] text-accent">
               1
             </span>
             基础信息、端点与密钥
@@ -347,7 +347,7 @@ export function ModelConfigEditorStep({
                 title={MIMO_PAYG_URL}
                 onClick={() => setBaseUrl(MIMO_PAYG_URL)}
                 className={cn(
-                  'rounded border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer',
+                  'rounded border px-2 py-0.5 text-[12px] font-medium transition-colors cursor-pointer',
                   normalizedUrl === MIMO_PAYG_URL
                     ? 'border-accent bg-accent-soft text-accent'
                     : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
@@ -360,7 +360,7 @@ export function ModelConfigEditorStep({
                 title={MIMO_TOKEN_PLAN_URL}
                 onClick={() => setBaseUrl(MIMO_TOKEN_PLAN_URL)}
                 className={cn(
-                  'rounded border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer',
+                  'rounded border px-2 py-0.5 text-[12px] font-medium transition-colors cursor-pointer',
                   normalizedUrl === MIMO_TOKEN_PLAN_URL
                     ? 'border-accent bg-accent-soft text-accent'
                     : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
@@ -376,7 +376,7 @@ export function ModelConfigEditorStep({
           <div>
             <label
               htmlFor="model-config-name"
-              className="mb-1 block text-[11px] font-medium text-secondary-foreground"
+              className="mb-1 block text-[12px] font-medium text-secondary-foreground"
             >
               配置名称
             </label>
@@ -398,7 +398,7 @@ export function ModelConfigEditorStep({
           <div>
             <label
               htmlFor="model-config-base-url"
-              className="mb-1 block text-[11px] font-medium text-secondary-foreground"
+              className="mb-1 block text-[12px] font-medium text-secondary-foreground"
             >
               Base URL
             </label>
@@ -407,14 +407,14 @@ export function ModelConfigEditorStep({
               placeholder="https://api.example.com/v1"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              className="font-mono text-[11.5px]"
+              className="font-mono text-[12.5px]"
             />
           </div>
 
           <div>
             <label
               htmlFor="model-config-api-key"
-              className="mb-1 block text-[11px] font-medium text-secondary-foreground"
+              className="mb-1 block text-[12px] font-medium text-secondary-foreground"
             >
               API Key（保存时安全写入 Windows 凭据管理器，永不明文回显）
             </label>
@@ -430,7 +430,7 @@ export function ModelConfigEditorStep({
                 }
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
-                className="min-w-0 flex-1 font-mono text-[11.5px]"
+                className="min-w-0 flex-1 font-mono text-[12.5px]"
               />
               <Button
                 size="sm"
@@ -455,39 +455,39 @@ export function ModelConfigEditorStep({
       <div className="space-y-2.5 rounded-lg border border-border bg-canvas/50 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] text-accent">
+            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft font-mono text-[12px] text-accent">
               2
             </span>
             可用模型筛选与启用
-            <span className="font-normal text-[11px] text-muted-foreground">
+            <span className="font-normal text-[12px] text-muted-foreground">
               （已启用 {enabledModels.length} 个供任务槽位使用）
             </span>
           </div>
           {fetchedOnce && (
-            <span className="text-[10.5px] text-muted-foreground">
+            <span className="text-[12px] text-muted-foreground">
               上游实时返回 {rawCount} 项
             </span>
           )}
         </div>
 
         {fetchError && (
-          <div className="flex items-start gap-1.5 rounded border border-destructive/30 bg-destructive-bg/60 px-2.5 py-1.5 text-[11px] text-destructive">
+          <div className="flex items-start gap-1.5 rounded border border-destructive/30 bg-destructive-bg/60 px-2.5 py-1.5 text-[12px] text-destructive">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{fetchError}</span>
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">已启用模型：</span>
+          <span className="text-[12px] text-muted-foreground">已启用模型：</span>
           {enabledModels.length === 0 ? (
-            <span className="text-[11px] italic text-muted-foreground">
+            <span className="text-[12px] italic text-muted-foreground">
               暂无，请点击上方「拉取可用模型」或手动添加
             </span>
           ) : (
             enabledModels.map((m) => (
               <span
                 key={m}
-                className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-secondary-foreground"
+                className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-secondary-foreground"
               >
                 {m}
                 <button
@@ -519,10 +519,10 @@ export function ModelConfigEditorStep({
                   placeholder="搜索模型 ID..."
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
-                  className="h-7 pl-6 text-[11px]"
+                  className="h-7 pl-6 text-[12px]"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2.5 text-[12px]">
                 {embeddingCount > 0 && !showAllModels && (
                   <label className="inline-flex items-center gap-1.5 text-secondary-foreground cursor-pointer select-none">
                     <input
@@ -556,7 +556,7 @@ export function ModelConfigEditorStep({
 
             <div className="max-h-40 overflow-y-auto rounded border border-border bg-elevated divide-y divide-border/50">
               {visibleFetched.length === 0 ? (
-                <div className="px-3 py-3 text-center text-[11px] text-muted-foreground">
+                <div className="px-3 py-3 text-center text-[12px] text-muted-foreground">
                   未找到匹配模型，请清空搜索词或勾选「显示全部模型」
                 </div>
               ) : (
@@ -566,7 +566,7 @@ export function ModelConfigEditorStep({
                   return (
                     <label
                       key={item.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] hover:bg-muted/50 cursor-pointer"
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[12px] hover:bg-muted/50 cursor-pointer"
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <input
@@ -578,7 +578,7 @@ export function ModelConfigEditorStep({
                         <span className="truncate font-mono text-foreground">{item.id}</span>
                         <span
                           className={cn(
-                            'shrink-0 rounded px-1.5 py-0.2 text-[10px] font-medium',
+                            'shrink-0 rounded px-1.5 py-0.2 text-[12px] font-medium',
                             cat.className
                           )}
                         >
@@ -586,7 +586,7 @@ export function ModelConfigEditorStep({
                         </span>
                       </span>
                       {item.owned_by && (
-                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                        <span className="shrink-0 text-[12px] text-muted-foreground">
                           {item.owned_by}
                         </span>
                       )}
@@ -611,7 +611,7 @@ export function ModelConfigEditorStep({
                 handleAddManualModel();
               }
             }}
-            className="h-7 flex-1 font-mono text-[11px]"
+            className="h-7 flex-1 font-mono text-[12px]"
           />
           <Button size="xs" variant="outline" onClick={handleAddManualModel}>
             <Plus className="h-3 w-3" aria-hidden="true" />
@@ -625,7 +625,7 @@ export function ModelConfigEditorStep({
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-1 flex-wrap items-center gap-2 min-w-0">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground shrink-0">
-              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] text-accent">
+              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft font-mono text-[12px] text-accent">
                 3
               </span>
               选择测试模型
@@ -635,7 +635,7 @@ export function ModelConfigEditorStep({
               disabled={testCandidates.length === 0}
               value={activeTestModel}
               onChange={(e) => setSelectedTestModel(e.target.value)}
-              className="h-8 min-w-[200px] flex-1 max-w-sm rounded-md border border-border bg-elevated px-2.5 font-mono text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              className="h-8 min-w-[200px] flex-1 max-w-sm rounded-md border border-border bg-elevated px-2.5 font-mono text-[12.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
             >
               {testCandidates.length === 0 ? (
                 <option value="">请先拉取可用模型或手动添加</option>
@@ -669,7 +669,7 @@ export function ModelConfigEditorStep({
           <div
             data-testid="editor-test-result"
             className={cn(
-              'flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[11px] font-medium',
+              'flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[12px] font-medium',
               testState.loading
                 ? 'bg-muted/60 text-secondary-foreground'
                 : testState.ok

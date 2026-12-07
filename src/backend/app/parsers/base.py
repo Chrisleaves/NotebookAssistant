@@ -73,6 +73,22 @@ class WikilinkDto:
 
 
 @dataclass
+class ExtractedMediaDto:
+    page_no: int
+    filename: str
+    width: int
+    height: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "page_no": self.page_no,
+            "filename": self.filename,
+            "width": self.width,
+            "height": self.height,
+        }
+
+
+@dataclass
 class ParsedDocument:
     page_count: int
     token_count: int
@@ -81,6 +97,7 @@ class ParsedDocument:
     tree_nodes: list[TreeNodeDto] = field(default_factory=list)
     wikilinks: list[WikilinkDto] = field(default_factory=list)
     frontmatter: dict[str, Any] = field(default_factory=dict)
+    media_images: list[ExtractedMediaDto] = field(default_factory=list)
 
 
 def format_scoped_anchor(source_ordinal: int, local_anchor: str) -> str:

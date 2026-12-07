@@ -116,14 +116,14 @@ export function ModelSlotsTab({
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-semibold text-foreground">{slotMeta.title}</div>
-                <div className="text-[11px] text-muted-foreground">{slotMeta.desc}</div>
+                <div className="text-[12px] text-muted-foreground">{slotMeta.desc}</div>
               </div>
               {slotMeta.optional && <Badge variant="neutral">可选</Badge>}
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-[11px] text-muted-foreground">
+                <label className="mb-1 block text-[12px] text-muted-foreground">
                   已建大模型配置
                 </label>
                 <select
@@ -160,14 +160,14 @@ export function ModelSlotsTab({
                   ))}
                 </select>
                 {hasMissingProvider && (
-                  <p className="mt-1 text-[10.5px] text-amber-600 dark:text-amber-400">
+                  <p className="mt-1 text-[12px] text-amber-600 dark:text-amber-400">
                     原绑定厂商未配置密钥，请从上方已建模型中重新选择。
                   </p>
                 )}
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] text-muted-foreground">
+                <label className="mb-1 block text-[12px] text-muted-foreground">
                   模型 Model
                 </label>
                 <select
@@ -203,7 +203,7 @@ export function ModelSlotsTab({
             {slotMeta.key === 'embedding' && activeProvider && (
               <div
                 data-testid="embedding-slot-panel"
-                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-elevated/80 px-2.5 py-2 text-[11px]"
+                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-elevated/80 px-2.5 py-2 text-[12px]"
               >
                 <div className="flex flex-wrap items-center gap-1.5 text-secondary-foreground min-w-0">
                   <Sparkles className="h-3.5 w-3.5 shrink-0 text-grounding-zeroloss" aria-hidden="true" />
@@ -260,7 +260,7 @@ export function ModelSlotsTab({
               activeProvider &&
               availableModels.length > 0 &&
               !availableModels.some(isLikelyEmbeddingModel) && (
-                <p className="mt-1.5 text-[10.5px] text-muted-foreground">
+                <p className="mt-1.5 text-[12px] text-muted-foreground">
                   提示：当前配置尚未勾选专门的向量模型，可返回「已建模型」→ 编辑中勾选或手动添加（如{' '}
                   <code>text-embedding-3-small</code> / <code>BAAI/bge-m3</code>）。
                 </p>

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from app.agent.citation_verifier import build_citation_object
+from app.agent.citation_verifier import build_citation_object, resolve_exposed_anchor
 from app.core.envelope import AppError, ErrorCode, generate_id, utc_now_iso
 from app.core.security import resolve_safe_path, sha256_file
 from app.providers.gateway import ResolvedModelTarget
@@ -136,12 +136,15 @@ def hydrate_citations_from_raw(
             candidate_codes.append(match)
 
     hydrated: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen_pages: set[tuple[str, int]] = set()
     for code in candidate_codes:
-        unit = exposed_anchors.get(code)
-        if unit is None or code in seen:
+        unit = resolve_exposed_anchor(code, exposed_anchors)
+        if unit is None:
             continue
-        seen.add(code)
+        page_key = (unit.document_id, int(unit.page_no))
+        if page_key in seen_pages:
+            continue
+        seen_pages.add(page_key)
         hydrated.append(build_citation_object(len(hydrated) + 1, unit))
     return hydrated
 

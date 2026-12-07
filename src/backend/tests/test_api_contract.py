@@ -395,7 +395,7 @@ class TestFullMVPWorkflowE2E:
         assert len(cits) == 1
         assert cits[0]["document_id"] == pdf_doc_id
         assert cits[0]["page_no"] == 1
-        assert len(cits[0]["bbox"]) == 4
+        assert cits[0]["anchor_code"] == "S1-P1"
 
         assistant_msg_id = next(p["message_id"] for e, p in sse_events if e == "done")
 
@@ -576,7 +576,7 @@ class TestAdvancedContractEdgeCases:
             await asyncio.sleep(0.05)
 
         assert pdf_node is not None
-        assert pdf_node["index_status"] == "needs_vision"
+        assert pdf_node["index_status"] == "ready"
         assert pdf_node["scanned_pages"] == [3]
 
         # Set vision_confirm_page_threshold = 0 and verify /reindex triggers 409 VISION_CONFIRMATION_REQUIRED

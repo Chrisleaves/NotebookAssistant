@@ -61,12 +61,12 @@ DECK_SYSTEM_PROMPT = """你是资深演示文稿结构设计师（借鉴 PPTAgen
       "layout": "cover | agenda | bullets | two_column | table | kpi_cards | summary",
       "title": "页面标题",
       "subtitle": "可选副标题",
-      "bullets": ["每页最多 5 条要点，单条建议不超过 30 字，附短锚点 [S1-P1-B1]"],
-      "columns": [{"heading": "左栏标题", "points": ["要点1 [S1-P1-B1]"]}, {"heading": "右栏标题", "points": ["要点2 [S1-P2-B1]"]}],
+      "bullets": ["每页最多 5 条要点，单条建议不超过 30 字，附页级短锚点 [S1-P1]"],
+      "columns": [{"heading": "左栏标题", "points": ["要点1 [S1-P1]"]}, {"heading": "右栏标题", "points": ["要点2 [S1-P2]"]}],
       "table": {"headers": ["指标", "目标值"], "rows": [["SLA", "99.95%"]]},
-      "kpi_cards": [{"label": "全年 SLA", "value": "99.95%", "detail": "核心网关集群目标 [S1-P1-B1]"}],
+      "kpi_cards": [{"label": "全年 SLA", "value": "99.95%", "detail": "核心网关集群目标 [S1-P1]"}],
       "speaker_notes": "本页演讲者备注（必填，说明数据出处与讲解重点）",
-      "citations": ["S1-P1-B1"]
+      "citations": ["S1-P1"]
     }
   ]
 }
@@ -74,7 +74,7 @@ DECK_SYSTEM_PROMPT = """你是资深演示文稿结构设计师（借鉴 PPTAgen
 硬性规范：
 1. 第 1 页必须为 cover，最后 1 页为 summary，中间合理搭配 agenda / bullets / two_column / table / kpi_cards；
 2. 每页要点不超过 5 条，不堆砌大段文字；非对应版式的 columns / table / kpi_cards 设为 null；
-3. 所有数字、结论必须严格来自来源原文，并在文本及 citations 字段标注合法短锚点（如 S1-P1-B1），严禁编造锚点；
+3. 所有数字、结论必须严格来自来源原文，并在文本及 citations 字段标注合法页级锚点（如 S1-P1 / S1-SL5），同一页勿重复刷屏，严禁编造锚点；
 4. 只输出合法 JSON 对象，不附加额外解释。"""
 
 REGENERATE_SLIDE_SYSTEM_PROMPT = """你是严谨的 PPT 单页优化助手。请严格根据用户修改指令与限定来源原文，仅重生成目标单页的 Slide JSON：
@@ -88,7 +88,7 @@ REGENERATE_SLIDE_SYSTEM_PROMPT = """你是严谨的 PPT 单页优化助手。请
   "table": null,
   "kpi_cards": null,
   "speaker_notes": "更新后的演讲者备注",
-  "citations": ["S1-P1-B1"]
+  "citations": ["S1-P1"]
 }
 规则：每页要点不超过 5 条，严禁编造原文中不存在的数据或锚点；只输出合法 JSON 对象。"""
 
@@ -324,7 +324,7 @@ async def generate_deck_stream(
     studio_llm_override: StudioLlmOverrideFn | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """Generate DeckSchema via LLM, stream each validated slide via `slide_ready`, and persist .deck.json."""
-    safe_count = max(3, min(24, int(slide_count)))
+    safe_count = max(3, min(30, int(slide_count)))
     safe_theme: ThemePreset = (
         theme_preset if theme_preset in VALID_THEMES else "clean-editorial"  # type: ignore[assignment]
     )

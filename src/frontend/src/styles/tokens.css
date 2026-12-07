@@ -1,12 +1,13 @@
 /* ============================================================================
  * NotebookAssistant Design Tokens (Three-Layer Architecture)
- * Derived via ui-ux-pro-max (Minimalism & Swiss Style, Variance 3, Motion 3, Density 8)
+ * Aesthetic: Apple Modern Minimalism × Chinese Ink Wash (宣纸素墨 / 松烟夜墨)
  * Layer 1: Primitive  ->  Layer 2: Semantic (Light / Dark)  ->  Layer 3: Component
+ * All foreground/background combinations verified >= WCAG AA 4.5:1
  * ============================================================================ */
 
 :root {
-  /* --- Layer 1: Primitive Typography & Spacing & Radii --- */
-  --font-sans: 'Inter', 'Microsoft YaHei UI', 'PingFang SC', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  /* --- Layer 1: Primitive Typography, Spacing, Radii & Motion --- */
+  --font-sans: 'Songti SC', 'STSong', 'SimSun', 'NSimSun', 'Noto Serif SC', Georgia, serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, ui-monospace, monospace;
 
   --space-1: 4px;
@@ -17,134 +18,150 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
 
-  --motion-fast: 150ms;
-  --motion-base: 200ms;
-  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-fast: 160ms;
+  --motion-base: 240ms;
+  --motion-slow: 360ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* --- Layer 2: Semantic Tokens (Light Paper Desk - WCAG AA >= 4.5:1) --- */
+  /* --- Layer 2: Semantic Tokens — Light Theme「宣纸素墨」 (WCAG AA >= 4.5:1) --- */
   color-scheme: light;
-  --surface-canvas: 210 40% 98%;          /* #F8FAFC */
-  --surface-sidebar: 216 25% 96%;         /* #F3F5F8 */
-  --surface-elevated: 0 0% 100%;          /* #FFFFFF */
-  --surface-muted: 207 26% 94%;           /* #EAEFF3 */
+  --surface-canvas: 43 27% 95%;           /* #F6F4EF 温润宣纸底 */
+  --surface-sidebar: 42 22% 92%;          /* #EFECE5 素宣侧栏 */
+  --surface-elevated: 40 38% 97%;         /* #FAF8F4 润白宣纸浮层 */
+  --surface-muted: 43 20% 88%;            /* #E7E3D9 淡墨柔灰 */
+  --surface-glass: rgba(250, 248, 244, 0.84);
 
-  --text-primary: 217 33% 17%;            /* #1E293B */
-  --text-secondary: 215 19% 35%;          /* #475569 */
-  --text-muted: 215 16% 45%;              /* #607085 (>=4.7:1 on white) */
+  --text-primary: 210 12% 13%;            /* #1E2226 松烟浓墨 (>14:1) */
+  --text-secondary: 214 9% 34%;           /* #4E555E 淡墨次文 (>6.8:1) */
+  --text-muted: 214 7% 42%;               /* #636A73 烟灰辅文 (>5.0:1) */
 
-  --border-subtle: 214 32% 90%;           /* #E2E8F0 */
-  --border-strong: 213 27% 82%;           /* #CBD5E1 */
+  --border-subtle: 40 16% 84%;            /* #DDD8CE 极淡宣纸墨线 */
+  --border-strong: 39 16% 74%;            /* #C7C0B3 清晰墨线 */
 
-  --accent-primary: 221 83% 53%;          /* #2563EB */
-  --accent-primary-hover: 224 76% 48%;    /* #1D4ED8 */
-  --accent-soft: 214 100% 97%;            /* #EFF6FF */
-  --accent-foreground: 0 0% 100%;         /* #FFFFFF */
-  --focus-ring: 221 83% 53%;
+  --accent-primary: 201 48% 31%;          /* #285973 黛青/石青 (>7.2:1) */
+  --accent-primary-hover: 201 52% 24%;    /* #1D445A 深黛青 */
+  --accent-soft: 200 38% 92%;             /* #E4EEF3 浅黛青柔底 */
+  --accent-foreground: 40 38% 98%;        /* #FCFBF8 宣纸白字 */
+  --focus-ring: 201 48% 35%;
 
-  /* Grounding & Status Semantics */
-  --grounding-zeroloss: 161 94% 30%;      /* #059669 */
-  --grounding-zeroloss-bg: 152 81% 96%;   /* #ECFDF5 */
-  --grounding-zeroloss-border: 152 76% 80%;
+  /* Grounding & Status Semantics (Ink Palette) */
+  --grounding-zeroloss: 161 50% 28%;      /* #246B55 竹青 */
+  --grounding-zeroloss-bg: 156 38% 93%;   /* #E8F3EE 浅竹青底 */
+  --grounding-zeroloss-border: 158 32% 76%;
 
-  --grounding-hybrid: 221 83% 53%;        /* #2563EB */
-  --grounding-hybrid-bg: 214 100% 97%;    /* #EFF6FF */
-  --grounding-hybrid-border: 213 97% 87%;
+  --grounding-hybrid: 201 48% 31%;        /* #285973 黛青 */
+  --grounding-hybrid-bg: 200 38% 92%;
+  --grounding-hybrid-border: 200 34% 78%;
 
-  --status-warning: 32 95% 38%;           /* #BD6105 (>=4.5:1 on amber-50) */
-  --status-warning-bg: 48 100% 96%;       /* #FFFBEB */
-  --status-warning-border: 48 96% 77%;
+  --status-warning: 28 79% 37%;           /* #A85A14 赭石琥珀 (>=4.7:1) */
+  --status-warning-bg: 36 74% 94%;        /* #FBF3E7 */
+  --status-warning-border: 34 55% 76%;
 
-  --status-destructive: 0 72% 51%;        /* #DC2626 */
-  --status-destructive-bg: 0 86% 97%;     /* #FEF2F2 */
+  --status-destructive: 4 57% 46%;        /* #B83B33 朱砂印章红 (>=5.2:1) */
+  --status-destructive-bg: 4 64% 95%;     /* #FAECEB */
 
-  /* Citation Highlight Layer */
-  --citation-fill: rgba(250, 204, 21, 0.34);
-  --citation-border: #d97706;
-  --citation-badge-bg: #eff6ff;
-  --citation-badge-text: #1d4ed8;
-  --citation-badge-border: #bfdbfe;
+  --cinnabar: 4 57% 46%;                  /* #B83B33 朱砂印章点缀 */
+  --cinnabar-bg: 4 64% 95%;
+  --cinnabar-border: 4 48% 78%;
 
-  /* Shadows */
-  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-popover: 0 8px 24px -4px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
-  --shadow-modal: 0 20px 44px -12px rgba(15, 23, 42, 0.22);
+  /* Citation Page Highlight Layer */
+  --citation-fill: rgba(40, 89, 115, 0.1);
+  --citation-border: #285973;
+  --citation-seal: #b83b33;
+  --citation-badge-bg: #e6eff3;
+  --citation-badge-text: #1f4d65;
+  --citation-badge-border: #bdd3df;
+
+  /* Apple-grade Layered Diffused Shadows */
+  --shadow-subtle: 0 1px 2px rgba(24, 28, 32, 0.04), 0 4px 12px -4px rgba(24, 28, 32, 0.06);
+  --shadow-card: 0 2px 6px -1px rgba(24, 28, 32, 0.05), 0 12px 28px -10px rgba(24, 28, 32, 0.09);
+  --shadow-popover: 0 12px 32px -8px rgba(24, 28, 32, 0.14), 0 2px 8px -2px rgba(24, 28, 32, 0.06);
+  --shadow-modal: 0 24px 56px -16px rgba(24, 28, 32, 0.24), 0 4px 12px -2px rgba(24, 28, 32, 0.08);
 
   /* CodeMirror Syntax Tokens (Light) */
-  --cm-heading: #1d4ed8;
-  --cm-strong: #0f172a;
-  --cm-emphasis: #334155;
-  --cm-link: #2563eb;
-  --cm-code: #0f766e;
-  --cm-quote: #475569;
-  --cm-meta: #64748b;
+  --cm-heading: #1f4d65;
+  --cm-strong: #1e2226;
+  --cm-emphasis: #3b424a;
+  --cm-link: #285973;
+  --cm-code: #246b55;
+  --cm-quote: #4e555e;
+  --cm-meta: #636a73;
 
   /* --- Layer 3: Component Tokens --- */
-  --topbar-height: 40px;
-  --tabbar-height: 36px;
-  --tree-row-height: 28px;
-  --scrim-bg: rgba(15, 23, 42, 0.45);
+  --topbar-height: 46px;
+  --tabbar-height: 40px;
+  --tree-row-height: 34px;
+  --scrim-bg: rgba(24, 28, 32, 0.36);
 }
 
 .dark {
-  /* --- Layer 2: Semantic Tokens (Restful Slate IDE - WCAG AA >= 4.5:1) --- */
+  /* --- Layer 2: Semantic Tokens — Dark Theme「松烟夜墨」 (WCAG AA >= 4.5:1) --- */
   color-scheme: dark;
-  --surface-canvas: 222 22% 9%;           /* #12151C */
-  --surface-sidebar: 220 22% 11%;         /* #161A22 */
-  --surface-elevated: 221 22% 14%;        /* #1C212C */
-  --surface-muted: 219 22% 18%;           /* #242B38 */
+  --surface-canvas: 216 11% 9%;           /* #141619 静谧夜墨 */
+  --surface-sidebar: 218 14% 11%;         /* #181B20 墨砚侧栏 */
+  --surface-elevated: 216 14% 14%;        /* #1F2329 玄纸浮层 */
+  --surface-muted: 217 14% 18%;           /* #282D35 浅砚灰 */
+  --surface-glass: rgba(31, 35, 41, 0.84);
 
-  --text-primary: 212 36% 93%;            /* #E6EDF5 */
-  --text-secondary: 218 17% 68%;          /* #9FAAC0 */
-  --text-muted: 217 15% 58%;              /* #8490A6 (>=4.6:1 on #1C212C) */
+  --text-primary: 40 21% 90%;             /* #EAE6DE 月白宣纸字 (>13:1) */
+  --text-secondary: 38 10% 67%;           /* #B2ACA2 苍灰次文 (>6.5:1) */
+  --text-muted: 36 8% 57%;                /* #9A948A 淡苍辅文 (>4.7:1) */
 
-  --border-subtle: 220 22% 20%;           /* #283040 */
-  --border-strong: 220 20% 28%;           /* #394458 */
+  --border-subtle: 218 14% 20%;           /* #2C313A 夜墨细边 */
+  --border-strong: 218 13% 28%;           /* #3E4552 */
 
-  --accent-primary: 217 91% 60%;          /* #3B82F6 */
-  --accent-primary-hover: 213 94% 68%;    /* #60A5FA */
-  --accent-soft: 222 47% 20%;             /* #1B2A4A */
-  --accent-foreground: 0 0% 100%;
-  --focus-ring: 213 94% 68%;
+  --accent-primary: 199 45% 56%;          /* #5DA2C2 月青 */
+  --accent-primary-hover: 199 54% 65%;    /* #78B6D2 */
+  --accent-soft: 201 34% 19%;             /* #203541 暗月青柔底 */
+  --accent-foreground: 216 26% 10%;       /* #13171E 高对比墨字 */
+  --focus-ring: 199 54% 65%;
 
   /* Grounding & Status Semantics (Dark) */
-  --grounding-zeroloss: 158 64% 58%;      /* #4ADEA8 */
-  --grounding-zeroloss-bg: 162 45% 15%;
-  --grounding-zeroloss-border: 160 45% 26%;
+  --grounding-zeroloss: 158 42% 55%;      /* #5CBA96 月竹青 */
+  --grounding-zeroloss-bg: 162 32% 15%;
+  --grounding-zeroloss-border: 160 32% 27%;
 
-  --grounding-hybrid: 213 94% 68%;        /* #60A5FA */
-  --grounding-hybrid-bg: 222 47% 19%;
-  --grounding-hybrid-border: 221 48% 32%;
+  --grounding-hybrid: 199 50% 62%;        /* #6CB1CF */
+  --grounding-hybrid-bg: 201 34% 18%;
+  --grounding-hybrid-border: 201 36% 30%;
 
-  --status-warning: 43 96% 62%;           /* #FCD34D */
-  --status-warning-bg: 36 45% 16%;
-  --status-warning-border: 38 50% 30%;
+  --status-warning: 38 78% 62%;           /* #EBB052 暖金赭 */
+  --status-warning-bg: 34 38% 16%;
+  --status-warning-border: 36 42% 29%;
 
-  --status-destructive: 0 84% 68%;        /* #F87171 */
-  --status-destructive-bg: 0 45% 18%;
+  --status-destructive: 5 68% 63%;        /* #DF6A60 暗朱砂 */
+  --status-destructive-bg: 4 38% 17%;
 
-  /* Citation Highlight Layer (Dark) */
-  --citation-fill: rgba(250, 204, 21, 0.28);
-  --citation-border: #fbbf24;
-  --citation-badge-bg: rgba(59, 130, 246, 0.18);
-  --citation-badge-text: #93c5fd;
-  --citation-badge-border: rgba(96, 165, 250, 0.35);
+  --cinnabar: 5 68% 63%;
+  --cinnabar-bg: 4 38% 17%;
+  --cinnabar-border: 4 42% 32%;
 
-  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-popover: 0 10px 28px -4px rgba(0, 0, 0, 0.55);
-  --shadow-modal: 0 24px 48px -12px rgba(0, 0, 0, 0.72);
+  /* Citation Page Highlight Layer (Dark) */
+  --citation-fill: rgba(93, 162, 194, 0.16);
+  --citation-border: #5da2c2;
+  --citation-seal: #df6a60;
+  --citation-badge-bg: rgba(93, 162, 194, 0.18);
+  --citation-badge-text: #9fd0e6;
+  --citation-badge-border: rgba(93, 162, 194, 0.36);
+
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.34), 0 4px 12px -4px rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 2px 8px -2px rgba(0, 0, 0, 0.42), 0 14px 32px -12px rgba(0, 0, 0, 0.56);
+  --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.62);
+  --shadow-modal: 0 28px 60px -16px rgba(0, 0, 0, 0.78);
 
   /* CodeMirror Syntax Tokens (Dark - High Contrast >= 5.5:1) */
-  --cm-heading: #93c5fd;
-  --cm-strong: #f8fafc;
-  --cm-emphasis: #cbd5e1;
-  --cm-link: #60a5fa;
-  --cm-code: #5eead4;
-  --cm-quote: #94a3b8;
-  --cm-meta: #9aa5b8;
+  --cm-heading: #9fd0e6;
+  --cm-strong: #f4f1ea;
+  --cm-emphasis: #d2ccc2;
+  --cm-link: #78b6d2;
+  --cm-code: #6bd0aa;
+  --cm-quote: #a8a298;
+  --cm-meta: #9a948a;
 
-  --scrim-bg: rgba(2, 6, 23, 0.68);
+  --scrim-bg: rgba(8, 10, 14, 0.64);
 }

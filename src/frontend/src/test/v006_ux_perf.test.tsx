@@ -1,0 +1,522 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  listenNativeFileDrop,
+  partitionSupportedSourcePaths,
+  resetBackendConfigCache,
+} from '@/api/tauriBridge';
+import { mockAdapter } from '@/api/mockAdapter';
+import type { CitationObject, NotebookSummary, SettingsData, TreeFileNode } from '@/api/types';
+import { useAppStore } from '@/stores/useAppStore';
+import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
+import { useStudioStore } from '@/stores/useStudioStore';
+import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
+import { NotebookTransitionOverlay } from '@/components/NotebookTransitionOverlay';
+import { NotebookCard } from '@/views/HomeHub/NotebookCard';
+import { TreeNodeRow } from '@/views/Workbench/LeftTreePane/TreeNodeRow';
+import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
+import { AskTab, dedupeCitationsByPage } from '@/views/Workbench/RightAgentPane/AskTab';
+import { StudioTab } from '@/views/Workbench/RightAgentPane/StudioTab';
+import { OfficePreviewer } from '@/views/Workbench/CenterCanvasPane/OfficePreviewer';
+import { PdfCitationViewer } from '@/views/Workbench/CenterCanvasPane/PdfCitationViewer';
+
+// Mock pdfjs-dist so we can test 50-page PDF virtualization deterministically in jsdom
+const mockDestroyPdf = vi.fn().mockResolvedValue(undefined);
+const mockPageCleanup = vi.fn();
+vi.mock('pdfjs-dist', () => ({
+  GlobalWorkerOptions: { workerSrc: '' },
+  getDocument: vi.fn(() => ({
+    promise: Promise.resolve({
+      numPages: 50,
+      getPage: vi.fn(async () => ({
+        getViewport: ({ scale }: { scale: number }) => ({
+          width: 600 * scale,
+          height: 800 * scale,
+        }),
+        render: () => ({
+          cancel: vi.fn(),
+          promise: Promise.resolve(),
+        }),
+        cleanup: mockPageCleanup,
+      })),
+      destroy: mockDestroyPdf,
+    }),
+  })),
+}));
+
+function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function makeUnconfiguredSettings(): SettingsData {
+  return {
+    workspace_root: './local_workspace',
+    theme: 'light',
+    grounding_defaults: {
+      zero_loss_token_limit: 48000,
+      strict_verify_default: false,
+      vision_confirm_page_threshold: 5,
+      vision_render_dpi: 150,
+    },
+    model_slots: {
+      chat: { provider_id: '', model: '' },
+      reasoning: { provider_id: '', model: '' },
+      vision: { provider_id: '', model: '' },
+      embedding: { provider_id: '', model: '' },
+    },
+    providers: [
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        protocol: 'openai_compatible',
+        base_url: 'https://api.deepseek.com/v1',
+        models: ['deepseek-chat'],
+        has_api_key: false,
+        masked_key: null,
+        builtin: true,
+      },
+    ],
+  };
+}
+
+describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_USE_MOCK', '1');
+    resetBackendConfigCache();
+    mockAdapter.resetSettings();
+    mockDestroyPdf.mockClear();
+    mockPageCleanup.mockClear();
+    act(() => {
+      useAppStore.getState().closeApiKeyAlert();
+      useAppStore.getState().finishNotebookTransition();
+      useAppStore.getState().setModelSettingsOpen(false);
+      useWorkbenchStore.getState().resetForNotebook();
+      useChatStore.getState().resetForNotebook();
+      useStudioStore.getState().resetForNotebook();
+      useScopeStore.getState().setScope(['doc_arch_pdf'], 9600, 'zero_loss');
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    resetBackendConfigCache();
+  });
+
+  it('partitions OS dropped file paths by supported extension and degrades listenNativeFileDrop safely in browser mode', async () => {
+    const res = partitionSupportedSourcePaths([
+      'C:\\docs\\Lecture1.PDF',
+      'C:\\docs\\Slides.pptx',
+      'C:\\docs\\Report.docx',
+      'C:\\docs\\Notes.md',
+      'C:\\docs\\setup.exe',
+      'C:\\docs\\photo.png',
+    ]);
+    expect(res.supported).toEqual([
+      'C:\\docs\\Lecture1.PDF',
+      'C:\\docs\\Slides.pptx',
+      'C:\\docs\\Report.docx',
+      'C:\\docs\\Notes.md',
+    ]);
+    expect(res.unsupported).toEqual(['C:\\docs\\setup.exe', 'C:\\docs\\photo.png']);
+
+    const unlisten = await listenNativeFileDrop(() => {});
+    expect(typeof unlisten).toBe('function');
+    unlisten();
+  });
+
+  it('blocks AskTab send with prominent ApiKeyMissingDialog when unconfigured, keeping draft and avoiding fake user bubble', async () => {
+    const qc = makeQueryClient();
+    qc.setQueryData(['settings'], makeUnconfiguredSettings());
+
+    render(
+      <QueryClientProvider client={qc}>
+        <AskTab notebookId="nb_01JF0A11" />
+        <ApiKeyMissingDialog />
+      </QueryClientProvider>
+    );
+
+    const textarea = screen.getByTestId('ask-composer-textarea') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '请总结高可用架构 SLA' } });
+    fireEvent.click(screen.getByTestId('ask-send-btn'));
+
+    const dialog = await screen.findByTestId('api-key-missing-dialog');
+    expect(within(dialog).getByText('尚未配置大模型 API Key')).toBeInTheDocument();
+    // User draft must be preserved so they don't lose their typed question
+    expect(textarea.value).toBe('请总结高可用架构 SLA');
+    // Only the textarea holds the draft text; no fake optimistic user bubble was appended
+    expect(screen.getAllByText('请总结高可用架构 SLA')).toHaveLength(1);
+
+    // Primary CTA jumps directly to ModelSettingsModal
+    fireEvent.click(within(dialog).getByTestId('api-key-missing-go-settings'));
+    expect(useAppStore.getState().modelSettingsOpen).toBe(true);
+    expect(useAppStore.getState().apiKeyAlert).toBeNull();
+  });
+
+  it('keeps Studio modals empty by default, supports free backspace numeric typing, and blocks unconfigured generation before opening draft tabs', async () => {
+    const qc = makeQueryClient();
+    qc.setQueryData(['settings'], makeUnconfiguredSettings());
+
+    render(
+      <QueryClientProvider client={qc}>
+        <StudioTab notebookId="nb_01JF0A11" />
+        <ApiKeyMissingDialog />
+      </QueryClientProvider>
+    );
+
+    // 1. Report modal defaults empty
+    fireEvent.click(screen.getByTestId('studio-launch-report'));
+    const reportTitleInput = (await screen.findByLabelText('报告标题')) as HTMLInputElement;
+    const reportInstInput = screen.getByLabelText('分析侧重与写作指令（可选）') as HTMLTextAreaElement;
+    expect(reportTitleInput.value).toBe('');
+    expect(reportInstInput.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    // 2. PPT modal defaults empty + free numeric backspace/typing (3-30 range validated on blur)
+    fireEvent.click(screen.getByTestId('studio-launch-deck'));
+    const deckTitleInput = (await screen.findByLabelText('演示文稿主题')) as HTMLInputElement;
+    const deckAudienceInput = screen.getByLabelText('目标受众（可选）') as HTMLInputElement;
+    const slideCountInput = screen.getByLabelText('目标页数') as HTMLInputElement;
+    expect(deckTitleInput.value).toBe('');
+    expect(deckAudienceInput.value).toBe('');
+
+    // Free backspace to empty without forced reset to 7/4
+    fireEvent.change(slideCountInput, { target: { value: '' } });
+    expect(slideCountInput.value).toBe('');
+    fireEvent.change(slideCountInput, { target: { value: '1' } });
+    expect(slideCountInput.value).toBe('1');
+    fireEvent.change(slideCountInput, { target: { value: '15' } });
+    expect(slideCountInput.value).toBe('15');
+
+    // Out-of-range check on blur
+    fireEvent.change(slideCountInput, { target: { value: '99' } });
+    fireEvent.blur(slideCountInput);
+    expect(screen.getByRole('alert')).toHaveTextContent('3–30');
+
+    // Fix to 12 and submit -> preflight catches missing API key BEFORE opening any draft tab
+    fireEvent.change(slideCountInput, { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始流式生成 PPT' }));
+
+    await screen.findByTestId('api-key-missing-dialog');
+    expect(useWorkbenchStore.getState().tabs).toHaveLength(0);
+  });
+
+  it('guards Chinese IME Enter inside ChatComposer and keeps typing isolated from parent re-renders', async () => {
+    const onSend = vi.fn().mockResolvedValue(true);
+    render(
+      <ChatComposer
+        selectedCount={1}
+        totalTokens={1200}
+        recommendedMode="zero_loss"
+        syncingEmbeddings={false}
+        strictVerify={false}
+        isStreaming={false}
+        onStrictVerifyChange={() => {}}
+        onSyncEmbeddings={() => {}}
+        onSend={onSend}
+        onAbort={() => {}}
+      />
+    );
+
+    const textarea = screen.getByTestId('ask-composer-textarea') as HTMLTextAreaElement;
+    fireEvent.compositionStart(textarea);
+    fireEvent.change(textarea, { target: { value: '物联网架构' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.compositionEnd(textarea);
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
+    await waitFor(() => {
+      expect(onSend).toHaveBeenCalledWith('物联网架构');
+    });
+    expect(textarea.value).toBe('');
+  });
+
+  it('removes scanned-page nag badges from TreeNodeRow and deduplicates page citations cleanly', () => {
+    const scannedFile: TreeFileNode = {
+      id: 'doc_scanned_pdf',
+      name: '扫描课件.pdf',
+      rel_path: 'sources/扫描课件.pdf',
+      node_type: 'file',
+      zone: 'sources',
+      file_ext: '.pdf',
+      size_bytes: 1024,
+      page_count: 10,
+      token_count: 500,
+      index_status: 'needs_vision',
+      scanned_pages: [3, 4, 5, 6, 7, 8, 9],
+      error_message: null,
+      selected_in_scope: true,
+      updated_at: '2026-12-07T00:00:00Z',
+    };
+
+    render(
+      <TreeNodeRow
+        node={scannedFile}
+        depth={0}
+        expanded={false}
+        activeDocumentId={null}
+        onToggleExpand={() => {}}
+        onOpenFile={() => {}}
+        onToggleScope={() => {}}
+        onReindex={() => {}}
+        onCreateNoteInDir={() => {}}
+        onCreateFolderInDir={() => {}}
+        onRename={() => {}}
+        onDelete={() => {}}
+      />
+    );
+
+    expect(screen.queryByText('7页')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/启用视觉识别/)).not.toBeInTheDocument();
+
+    const rawCitations: CitationObject[] = [
+      {
+        index: 1,
+        anchor_code: 'S1-P45',
+        unit_id: 'u1',
+        document_id: 'doc_1',
+        document_name: '1-Introduction.pdf',
+        file_ext: '.pdf',
+        page_no: 45,
+        heading_path: 'Ch 1',
+        bbox: null,
+        excerpt: 'excerpt A',
+      },
+      {
+        index: 2,
+        anchor_code: 'S1-P45-B2',
+        unit_id: 'u2',
+        document_id: 'doc_1',
+        document_name: '1-Introduction.pdf',
+        file_ext: '.pdf',
+        page_no: 45,
+        heading_path: 'Ch 1',
+        bbox: null,
+        excerpt: 'excerpt B',
+      },
+      {
+        index: 3,
+        anchor_code: 'S1-P48',
+        unit_id: 'u3',
+        document_id: 'doc_1',
+        document_name: '1-Introduction.pdf',
+        file_ext: '.pdf',
+        page_no: 48,
+        heading_path: 'Ch 1',
+        bbox: null,
+        excerpt: 'excerpt C',
+      },
+    ];
+    const deduped = dedupeCitationsByPage(rawCitations);
+    expect(deduped).toHaveLength(2);
+    expect(deduped.map((c) => c.page_no)).toEqual([45, 48]);
+  });
+
+  it('virtualizes 50-page PdfCitationViewer canvases, defaults to Fit-Width, omits scanned banner, and highlights whole page without bbox', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      setTransform: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const qc = makeQueryClient();
+    qc.setQueryData(['preview', 'nb_01JF0A11', 'doc_scanned_pdf'], {
+      document_id: 'doc_scanned_pdf',
+      name: '竞品白皮书_扫描版.pdf',
+      file_ext: '.pdf',
+      raw_url: 'blob:mock-50-page-pdf',
+      page_count: 50,
+      scanned_pages: [3, 4, 5, 6, 7, 8],
+      toc_nodes: [
+        { id: 't1', parent_id: null, title: '第一章 概述', level: 1, page_start: 1, page_end: 15, summary: '' },
+        { id: 't2', parent_id: null, title: '第二章 架构', level: 1, page_start: 16, page_end: 50, summary: '' },
+      ],
+      media_images: [],
+      units: [
+        {
+          unit_id: 'u_12',
+          anchor_code: 'S1-P12',
+          unit_type: 'paragraph',
+          page_no: 12,
+          heading_path: '第一章 概述',
+          bbox: null,
+          content: '测试正文内容',
+        },
+      ],
+    });
+    const { container, unmount } = render(
+      <QueryClientProvider client={qc}>
+        <PdfCitationViewer notebookId="nb_01JF0A11" documentId="doc_scanned_pdf" />
+      </QueryClientProvider>
+    );
+
+    await screen.findByTestId('pdf-pages-list');
+
+    // No scanned-page yellow warning banner even on doc_scanned_pdf
+    expect(screen.queryByText(/扫描图像页/)).not.toBeInTheDocument();
+    // Default Fit-Width is active
+    expect(screen.getByTestId('pdf-fit-width-btn')).toHaveAttribute('aria-pressed', 'true');
+    // Concise outline button replaces noisy "锚点目录"
+    expect(screen.getByTestId('pdf-outline-toggle')).toHaveTextContent('页码/章节目录');
+    expect(screen.queryByText(/锚点目录/)).not.toBeInTheDocument();
+
+    // Virtualization: 50 page slots mounted, but only initial window canvases (<= 6) exist!
+    const allSlots = container.querySelectorAll('[data-pdf-page]');
+    const activeCanvases = container.querySelectorAll('canvas');
+    expect(allSlots.length).toBe(50);
+    expect(activeCanvases.length).toBeLessThanOrEqual(6);
+    expect(activeCanvases.length).toBeGreaterThanOrEqual(1);
+
+    // Trigger page-level citation jump -> shows whole-page highlight badge, NO bbox overlay
+    act(() => {
+      useWorkbenchStore.getState().jumpToCitation({
+        index: 2,
+        anchor_code: 'S1-P12',
+        unit_id: 'u_12',
+        document_id: 'doc_scanned_pdf',
+        document_name: '竞品白皮书_扫描版.pdf',
+        file_ext: '.pdf',
+        page_no: 12,
+        heading_path: '第 12 页',
+        bbox: null,
+        excerpt: 'summary',
+      });
+    });
+
+    const badge = await screen.findByTestId('pdf-page-highlight-badge');
+    expect(badge).toHaveTextContent('引用 [2] · 第 12 页');
+    expect(screen.queryByTestId('pdf-bbox-highlight')).not.toBeInTheDocument();
+
+    unmount();
+    expect(mockDestroyPdf).toHaveBeenCalled();
+  });
+
+  it('renders PPTX extracted slide images in OfficePreviewer, opens lightbox, and revokes object URLs on unmount', async () => {
+    const qc = makeQueryClient();
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const createUrlSpy = vi.fn(() => 'blob:mock-slide-img-1');
+    const revokeUrlSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createUrlSpy });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeUrlSpy });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Blob(['fake-png'], { type: 'image/png' }), { status: 200 })
+    );
+
+    // Seed preview cache with an authenticated backend media_url so AuthorizedSlideImage uses fetch + ObjectURL
+    qc.setQueryData(['preview', 'nb_01JF0A11', 'doc_pptx_media'], {
+      document_id: 'doc_pptx_media',
+      name: '工业互联网导论.pptx',
+      file_ext: '.pptx',
+      raw_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_media/raw',
+      page_count: 2,
+      scanned_pages: [],
+      toc_nodes: [],
+      units: [
+        {
+          unit_id: 'u_sl1',
+          anchor_code: 'S1-SL1',
+          unit_type: 'slide',
+          page_no: 1,
+          heading_path: 'Slide 1 · 物联网概述',
+          bbox: null,
+          content: '感知层、网络层与应用层三层架构。',
+        },
+      ],
+      media_images: [
+        {
+          page_no: 2,
+          filename: 'slide_2_img_1.png',
+          media_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_media/media/slide_2_img_1.png',
+          width: 800,
+          height: 450,
+        },
+      ],
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <OfficePreviewer notebookId="nb_01JF0A11" documentId="doc_pptx_media" fileExt=".pptx" />
+      </QueryClientProvider>
+    );
+
+    const imgEl = await screen.findByAltText(/Slide 2 配图 1/);
+    expect(imgEl).toHaveAttribute('src', 'blob:mock-slide-img-1');
+    expect(createUrlSpy).toHaveBeenCalled();
+
+    // Clicking image opens lightbox modal
+    fireEvent.click(imgEl.closest('button')!);
+    expect(await screen.findByTestId('pptx-lightbox-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('关闭图片预览'));
+    expect(screen.queryByTestId('pptx-lightbox-modal')).not.toBeInTheDocument();
+
+    // Unmount strictly revokes ObjectURL to prevent memory leaks
+    unmount();
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-slide-img-1');
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: origCreate });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: origRevoke });
+  });
+
+  it('captures originRect on NotebookCard click and renders NotebookTransitionOverlay loading veil', () => {
+    const nb: NotebookSummary = {
+      id: 'nb_01JF0A11',
+      title: 'AI 架构调研',
+      description: '宣纸素墨书案测试',
+      icon: 'book-open',
+      accent_color: '#285973',
+      tags: ['架构'],
+      pinned: true,
+      archived: false,
+      storage_mode: 'managed',
+      root_path: 'notebooks/nb_01JF0A11',
+      stats: { source_count: 2, note_count: 1, studio_count: 1 },
+      created_at: '2026-12-06T00:00:00Z',
+      updated_at: '2026-12-07T00:00:00Z',
+    };
+
+    const onOpen = vi.fn((id, meta) => {
+      useAppStore.getState().openNotebook(id, meta);
+    });
+
+    const qc = makeQueryClient();
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <NotebookCard
+          notebook={nb}
+          onOpen={onOpen}
+          onTogglePin={() => {}}
+          onEdit={() => {}}
+          onToggleArchive={() => {}}
+          onDelete={() => {}}
+        />
+        <NotebookTransitionOverlay />
+      </QueryClientProvider>
+    );
+
+    const card = container.querySelector('[data-testid="notebook-card-nb_01JF0A11"]')!;
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({
+      top: 120,
+      left: 80,
+      width: 320,
+      height: 210,
+      right: 400,
+      bottom: 330,
+      x: 80,
+      y: 120,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    fireEvent.click(card);
+    const transition = useAppStore.getState().notebookTransition;
+    expect(transition).not.toBeNull();
+    expect(transition?.originRect).toEqual({ top: 120, left: 80, width: 320, height: 210 });
+    expect(screen.getByTestId('notebook-transition-overlay')).toBeInTheDocument();
+    expect(screen.getByText('正在铺展书案…')).toBeInTheDocument();
+  });
+});

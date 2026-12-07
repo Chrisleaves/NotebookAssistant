@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,11 @@ from app.core.security import (
 from app.parsers.base import format_scoped_anchor
 from app.parsers.indexer import index_single_document, run_batch_index_job
 from app.parsers.md_parser import extract_frontmatter_and_body
+from app.parsers.pptx_parser import (
+    cleanup_pptx_media_cache,
+    get_pptx_media_dir,
+    load_pptx_media_manifest,
+)
 from app.parsers.vision_fallback import run_vision_fallback
 from app.retrieval.hybrid_search import build_embedding_status, sync_notebook_embeddings
 from app.storage.atomic_io import atomic_write_bytes, atomic_write_text, safe_delete_path
@@ -88,6 +94,9 @@ class SyncEmbeddingsRequest(BaseModel):
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
+_SAFE_MEDIA_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(png|jpg|jpeg|webp|gif)$", re.IGNORECASE)
+
+
 def _media_type_for_ext(ext: str) -> str:
     ext = ext.lower()
     mapping = {
@@ -96,6 +105,11 @@ def _media_type_for_ext(ext: str) -> str:
         ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ".md": "text/markdown; charset=utf-8",
         ".json": "application/json; charset=utf-8",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
     }
     if ext in mapping:
         return mapping[ext]
@@ -686,7 +700,7 @@ async def preview_source(
     request: Request,
     container: AppContainer = Depends(get_container),
 ):
-    _, _, db = container.workspace.get_notebook_db(notebook_id)
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
     doc = db.get_document(document_id)
     if doc is None:
         raise AppError(
@@ -710,6 +724,45 @@ async def preview_source(
         for u in units
     ]
 
+    tree_nodes = db.list_tree_nodes(document_id)
+    toc_nodes = [
+        {
+            "id": n["id"],
+            "parent_id": n["parent_id"],
+            "title": n["title"],
+            "level": n["level"],
+            "page_start": n["page_start"],
+            "page_end": n["page_end"],
+            "summary": n["summary"],
+        }
+        for n in tree_nodes
+    ]
+
+    media_images: list[dict[str, Any]] = []
+    if str(doc.get("file_ext") or "").lower() == ".pptx":
+        abs_pptx: Path | None = None
+        try:
+            abs_pptx = resolve_safe_path(nb_root, doc["rel_path"])
+        except AppError:
+            abs_pptx = None
+        raw_media = await asyncio.to_thread(
+            load_pptx_media_manifest,
+            nb_root,
+            document_id,
+            pptx_path=abs_pptx,
+        )
+        for item in raw_media:
+            fname = item["filename"]
+            media_images.append(
+                {
+                    "page_no": item["page_no"],
+                    "filename": fname,
+                    "media_url": f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/media/{fname}",
+                    "width": item["width"],
+                    "height": item["height"],
+                }
+            )
+
     return ok(
         {
             "document_id": doc["id"],
@@ -719,8 +772,69 @@ async def preview_source(
             "page_count": doc["page_count"],
             "scanned_pages": doc["scanned_pages"],
             "units": formatted_units,
+            "toc_nodes": toc_nodes,
+            "media_images": media_images,
         },
         request_id=get_request_id(request),
+    )
+
+
+@router.get("/sources/{document_id}/media/{filename:path}")
+async def get_source_media(
+    notebook_id: str,
+    document_id: str,
+    filename: str,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到文档: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    if (
+        "/" in filename
+        or "\\" in filename
+        or ".." in filename
+        or Path(filename).name != filename
+        or not _SAFE_MEDIA_FILENAME_RE.match(filename)
+    ):
+        raise AppError(
+            ErrorCode.PATH_TRAVERSAL_DENIED,
+            f"非法的媒体文件名路径: {filename}",
+            status_code=400,
+            details={"filename": filename, "document_id": document_id},
+        )
+
+    media_dir = get_pptx_media_dir(nb_root, document_id).resolve()
+    abs_media = (media_dir / filename).resolve()
+    try:
+        abs_media.relative_to(media_dir)
+        abs_media.relative_to(nb_root.resolve())
+    except ValueError as exc:
+        raise AppError(
+            ErrorCode.PATH_TRAVERSAL_DENIED,
+            f"媒体路径越界访问被拒绝: {filename}",
+            status_code=400,
+            details={"filename": filename},
+        ) from exc
+
+    if not abs_media.exists() or not abs_media.is_file():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"媒体图片不存在: {filename}",
+            status_code=404,
+            details={"document_id": document_id, "filename": filename},
+        )
+
+    return FileResponse(
+        path=abs_media,
+        media_type=_media_type_for_ext(abs_media.suffix),
+        filename=filename,
     )
 
 
@@ -976,6 +1090,8 @@ async def delete_node(
 
     safe_delete_path(abs_target, permanent=payload.permanent)
     removed_ids = db.delete_documents_by_prefix(rel_norm)
+    for did in removed_ids:
+        cleanup_pptx_media_cache(nb_root, did)
     container.workspace.touch_notebook(notebook_id)
 
     return ok(

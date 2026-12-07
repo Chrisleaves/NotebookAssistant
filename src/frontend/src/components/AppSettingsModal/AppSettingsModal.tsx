@@ -75,7 +75,6 @@ export function AppSettingsModal() {
         theme: updated.theme,
         grounding_defaults: structuredClone(updated.grounding_defaults),
       });
-      // Refresh project tree & notebook scope summary immediately when zero_loss_token_limit / workspace_root changes
       void queryClient.invalidateQueries({ queryKey: ['tree'] });
       void queryClient.invalidateQueries({ queryKey: ['notebook'] });
       void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
@@ -120,14 +119,14 @@ export function AppSettingsModal() {
         className="max-w-2xl p-0 overflow-hidden"
         data-testid="app-settings-modal"
       >
-        <div className="border-b border-border px-5 pt-4 pb-3">
+        <div className="border-b border-border px-6 pt-5 pb-3.5">
           <DialogHeader className="mb-0">
-            <DialogTitle className="flex items-center gap-2 text-sm">
-              <Settings className="h-4 w-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
+            <DialogTitle className="flex items-center gap-2 text-[16px]">
+              <Settings className="h-4.5 w-4.5 text-accent" strokeWidth={1.65} aria-hidden="true" />
               应用设置
             </DialogTitle>
             <DialogDescription>
-              管理外观主题、本地工作区根目录以及默认低幻觉与扫描页视觉策略。
+              管理宣纸水墨主题、本地工作区根目录以及默认低幻觉研读策略。
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -137,35 +136,35 @@ export function AppSettingsModal() {
           onValueChange={(v) => setActiveTab(v as AppSettingsTabKey)}
           className="flex flex-col"
         >
-          <div className="border-b border-border bg-sidebar/60 px-5 py-2">
+          <div className="border-b border-border bg-sidebar/60 px-6 py-2.5">
             <TabsList>
               <TabsTrigger value="general">
-                <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                <SlidersHorizontal className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
                 通用与外观
               </TabsTrigger>
               <TabsTrigger value="grounding">
-                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                <ShieldCheck className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
                 研读与低幻觉
               </TabsTrigger>
             </TabsList>
           </div>
 
-          <div className="max-h-[60vh] overflow-y-auto px-5 py-4">
+          <div className="max-h-[60vh] overflow-y-auto px-6 py-5">
             {!draft ? (
-              <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
+              <div className="flex items-center justify-center gap-2 py-10 text-[13.5px] text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 正在加载应用偏好...
               </div>
             ) : (
               <>
                 <TabsContent value="general" className="space-y-4">
-                  <div className="rounded-lg border border-border bg-canvas/50 p-3.5 space-y-2.5">
-                    <div className="text-xs font-semibold text-foreground">界面主题</div>
-                    <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-border bg-canvas/60 p-4 space-y-3">
+                    <div className="text-[14px] font-semibold text-foreground">界面主题</div>
+                    <div className="grid grid-cols-3 gap-2.5">
                       {(
                         [
-                          { id: 'light', label: '浅色纸张', icon: Sun },
-                          { id: 'dark', label: '深色护眼', icon: Moon },
+                          { id: 'light', label: '宣纸素墨', icon: Sun },
+                          { id: 'dark', label: '松烟夜墨', icon: Moon },
                           { id: 'system', label: '跟随系统', icon: Monitor },
                         ] as const
                       ).map((opt) => {
@@ -177,13 +176,13 @@ export function AppSettingsModal() {
                             type="button"
                             onClick={() => handleThemeChange(opt.id)}
                             className={cn(
-                              'flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors cursor-pointer',
+                              'flex items-center justify-center gap-2 rounded-lg border px-3.5 py-2.5 text-[13.5px] font-medium transition-all cursor-pointer',
                               active
-                                ? 'border-accent bg-accent-soft text-accent'
+                                ? 'border-accent bg-accent-soft text-accent shadow-subtle'
                                 : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
                             )}
                           >
-                            <Icon className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                            <Icon className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
                             {opt.label}
                           </button>
                         );
@@ -191,10 +190,10 @@ export function AppSettingsModal() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-border bg-canvas/50 p-3.5 space-y-2">
+                  <div className="rounded-xl border border-border bg-canvas/60 p-4 space-y-2.5">
                     <label
                       htmlFor="app-workspace-root-input"
-                      className="block text-xs font-semibold text-foreground"
+                      className="block text-[14px] font-semibold text-foreground"
                     >
                       全局本地工作区目录（WorkspaceRoot）
                     </label>
@@ -203,27 +202,27 @@ export function AppSettingsModal() {
                         id="app-workspace-root-input"
                         value={draft.workspace_root}
                         onChange={(e) => setDraft({ ...draft, workspace_root: e.target.value })}
-                        className="font-mono text-xs"
+                        className="font-mono text-[13px]"
                       />
                       <Button variant="outline" size="md" onClick={() => void handlePickWorkspaceDir()}>
-                        <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        <FolderOpen className="h-4 w-4" aria-hidden="true" />
                         浏览目录
                       </Button>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[12.5px] leading-relaxed text-muted-foreground">
                       开发期默认使用相对路径 <code>./local_workspace</code>，所有原始文件、笔记与 SQLite 索引均本地透明可读。
                     </p>
                   </div>
                 </TabsContent>
 
-                <TabsContent value="grounding" className="space-y-3.5">
-                  <div className="rounded-lg border border-border bg-canvas/50 p-3.5 space-y-3">
+                <TabsContent value="grounding" className="space-y-4">
+                  <div className="rounded-xl border border-border bg-canvas/60 p-4 space-y-4">
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-xs font-semibold text-foreground">
+                        <div className="text-[14px] font-semibold text-foreground">
                           默认开启严苛核查模式（Critic Audit）
                         </div>
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
                           开启后每次回答自动追加断言蕴含校验，剔除无原文依据结论并展示核验得分
                         </div>
                       </div>
@@ -242,93 +241,34 @@ export function AppSettingsModal() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-2.5 border-t border-border">
-                      <div>
-                        <label
-                          htmlFor="app-zero-loss-limit"
-                          className="mb-1 block text-[11px] font-medium text-secondary-foreground"
-                        >
-                          全量直注 Token 上限
-                        </label>
-                        <Input
-                          id="app-zero-loss-limit"
-                          type="number"
-                          min={4000}
-                          max={200000}
-                          step={2000}
-                          className="font-mono tabular-nums"
-                          value={draft.grounding_defaults.zero_loss_token_limit}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              grounding_defaults: {
-                                ...draft.grounding_defaults,
-                                zero_loss_token_limit: Number(e.target.value) || 48000,
-                              },
-                            })
-                          }
-                        />
-                        <p className="mt-1 text-[10.5px] text-muted-foreground">
-                          超出后自动切为目录树 + FTS5 检索
-                        </p>
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="app-vision-threshold"
-                          className="mb-1 block text-[11px] font-medium text-secondary-foreground"
-                        >
-                          扫描页视觉确认阈值（页）
-                        </label>
-                        <Input
-                          id="app-vision-threshold"
-                          type="number"
-                          min={1}
-                          max={50}
-                          className="font-mono tabular-nums"
-                          value={draft.grounding_defaults.vision_confirm_page_threshold}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              grounding_defaults: {
-                                ...draft.grounding_defaults,
-                                vision_confirm_page_threshold: Number(e.target.value) || 5,
-                              },
-                            })
-                          }
-                        />
-                        <p className="mt-1 text-[10.5px] text-muted-foreground">
-                          超过该页数先弹窗确认视觉费用
-                        </p>
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="app-vision-dpi"
-                          className="mb-1 block text-[11px] font-medium text-secondary-foreground"
-                        >
-                          视觉渲染 DPI
-                        </label>
-                        <Input
-                          id="app-vision-dpi"
-                          type="number"
-                          min={72}
-                          max={300}
-                          step={10}
-                          className="font-mono tabular-nums"
-                          value={draft.grounding_defaults.vision_render_dpi}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              grounding_defaults: {
-                                ...draft.grounding_defaults,
-                                vision_render_dpi: Number(e.target.value) || 150,
-                              },
-                            })
-                          }
-                        />
-                        <p className="mt-1 text-[10.5px] text-muted-foreground">
-                          默认 150 DPI 兼顾清晰度与成本
-                        </p>
-                      </div>
+                    <div className="pt-3.5 border-t border-border max-w-sm">
+                      <label
+                        htmlFor="app-zero-loss-limit"
+                        className="mb-1.5 block text-[13.5px] font-medium text-foreground"
+                      >
+                        全量直注 Token 上限
+                      </label>
+                      <Input
+                        id="app-zero-loss-limit"
+                        type="number"
+                        min={4000}
+                        max={200000}
+                        step={2000}
+                        className="font-mono tabular-nums"
+                        value={draft.grounding_defaults.zero_loss_token_limit}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            grounding_defaults: {
+                              ...draft.grounding_defaults,
+                              zero_loss_token_limit: Number(e.target.value) || 48000,
+                            },
+                          })
+                        }
+                      />
+                      <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">
+                        选中来源总 Token 不超过此上限时直接全量注入原文，超出后自动切换为目录树与 FTS5 混合检索。
+                      </p>
                     </div>
                   </div>
                 </TabsContent>
@@ -337,8 +277,8 @@ export function AppSettingsModal() {
           </div>
         </Tabs>
 
-        <div className="flex items-center justify-between border-t border-border bg-sidebar/40 px-5 py-3">
-          <span className="text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border bg-sidebar/50 px-6 py-3.5">
+          <span className="text-[12.5px] text-muted-foreground">
             大模型 API Key 与槽位路由请在顶栏「大模型设置」中管理
           </span>
           <div className="flex items-center gap-2">
@@ -347,7 +287,7 @@ export function AppSettingsModal() {
             </Button>
             <Button disabled={!draft || saveMutation.isPending} onClick={handleSave}>
               {saveMutation.isPending && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               )}
               保存应用设置
             </Button>

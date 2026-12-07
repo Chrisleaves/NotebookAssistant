@@ -85,7 +85,7 @@ export function Toaster() {
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-foreground">{item.title}</p>
             {item.description && (
-              <p className="mt-0.5 text-[11px] text-secondary-foreground break-words">
+              <p className="mt-0.5 text-[12px] text-secondary-foreground break-words">
                 {item.description}
               </p>
             )}

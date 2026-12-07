@@ -9,6 +9,8 @@ import { useChatStore } from '@/stores/useChatStore';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { AppSettingsModal } from '@/components/AppSettingsModal/AppSettingsModal';
 import { ModelSettingsModal } from '@/components/ModelSettingsModal/ModelSettingsModal';
+import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
+import { NotebookTransitionOverlay } from '@/components/NotebookTransitionOverlay';
 import { GlobalSearchPalette } from '@/components/GlobalSearchPalette';
 import { TooltipProvider } from '@/components/ui/controls';
 import { Toaster } from '@/components/ui/toast';
@@ -96,14 +98,20 @@ function AppShell() {
   }, [setBackendMeta, setStrictVerify, setTheme]);
 
   return (
-    <div className="h-full w-full overflow-hidden">
+    <div className="relative h-full w-full overflow-hidden bg-canvas">
       {activeNotebookId ? (
-        <Suspense fallback={<div className="h-full bg-canvas" />}>
-          <Workbench notebookId={activeNotebookId} />
-        </Suspense>
+        <div key={`wb-${activeNotebookId}`} className="h-full w-full">
+          <Suspense fallback={<div className="h-full bg-canvas" />}>
+            <Workbench notebookId={activeNotebookId} />
+          </Suspense>
+        </div>
       ) : (
-        <HomeHub />
+        <div key="home-hub" className="h-full w-full animate-in fade-in duration-200">
+          <HomeHub />
+        </div>
       )}
+      <NotebookTransitionOverlay />
+      <ApiKeyMissingDialog />
       <AppSettingsModal />
       <ModelSettingsModal />
       <GlobalSearchPalette />

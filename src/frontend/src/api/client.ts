@@ -77,7 +77,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
 export async function buildAuthorizedUrl(rawPath: string): Promise<{ url: string; token: string }> {
   const config = await getBackendConfig();
-  if (rawPath.startsWith('blob:') || rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
+  if (
+    rawPath.startsWith('blob:') ||
+    rawPath.startsWith('data:') ||
+    rawPath.startsWith('http://') ||
+    rawPath.startsWith('https://')
+  ) {
     return { url: rawPath, token: config.token };
   }
   const base = config.base_url.replace(/\/$/, '');

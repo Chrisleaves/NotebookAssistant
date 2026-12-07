@@ -78,7 +78,7 @@ export function GlobalSearchPalette() {
             placeholder="跨 Notebook 检索来源、笔记标题与全文片段..."
             className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
           />
-          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">
             ESC
           </kbd>
         </div>
@@ -117,17 +117,17 @@ export function GlobalSearchPalette() {
                           <span className="truncate text-xs font-medium text-foreground">
                             {item.title}
                           </span>
-                          <Badge variant="neutral" className="text-[10px]">
+                          <Badge variant="neutral" className="text-[12px]">
                             <BookOpen className="h-2.5 w-2.5" aria-hidden="true" />
                             <span className="max-w-[120px] truncate">{item.notebook_title}</span>
                           </Badge>
                           {item.page_no ? (
-                            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                            <span className="font-mono text-[12px] text-muted-foreground tabular-nums">
                               P.{item.page_no}
                             </span>
                           ) : null}
                         </div>
-                        <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                        <p className="mt-0.5 line-clamp-1 text-[12px] text-muted-foreground">
                           {item.snippet}
                         </p>
                       </div>
@@ -139,7 +139,7 @@ export function GlobalSearchPalette() {
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border bg-sidebar/50 px-3.5 py-1.5 text-[10.5px] text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border bg-sidebar/50 px-3.5 py-1.5 text-[12px] text-muted-foreground">
           <span>↑↓ 选择 · Enter 跳转打开</span>
           <span>共 {items.length} 条结果</span>
         </div>

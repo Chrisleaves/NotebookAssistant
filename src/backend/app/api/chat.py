@@ -121,7 +121,7 @@ async def chat_stream(
     request: Request,
     container: AppContainer = Depends(get_container),
 ):
-    _, _, db = container.workspace.get_notebook_db(notebook_id)
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
     if db.get_session(session_id) is None:
         raise AppError(
             ErrorCode.SOURCE_NOT_FOUND,
@@ -169,6 +169,7 @@ async def chat_stream(
             message_id=assistant_msg_id,
             query=query,
             scoped_source_ids=scoped_ids,
+            notebook_root=nb_root,
             strict_verify=payload.strict_verify,
             model_override=payload.model_override,
             zero_loss_token_limit=zero_loss_limit,

@@ -229,7 +229,7 @@ export function CreateNotebookModal({
                 </button>
               </div>
               {storageMode === 'managed' ? (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[12px] text-muted-foreground">
                   将在全局工作区 <code>notebooks/&lt;id&gt;/</code> 下自动初始化标准工程结构，兼容 Obsidian 直接打开。
                 </p>
               ) : (
@@ -246,7 +246,7 @@ export function CreateNotebookModal({
                       选择
                     </Button>
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-[12px] text-muted-foreground">
                     仅在所选目录创建 <code>.notebook/</code> 隐藏元数据区，不移动您原有的文件。
                   </p>
                 </div>

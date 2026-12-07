@@ -15,7 +15,7 @@ export const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      'fixed inset-0 z-50 bg-[var(--scrim-bg)] backdrop-blur-[1px] transition-opacity',
+      'fixed inset-0 z-50 bg-[var(--scrim-bg)] backdrop-blur-[4px] transition-opacity',
       className
     )}
     {...props}
@@ -32,7 +32,7 @@ export const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-elevated p-5 text-foreground shadow-modal focus:outline-none',
+        'fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-strong/70 bg-elevated p-6 text-foreground shadow-modal focus:outline-none',
         className
       )}
       {...props}
@@ -41,9 +41,9 @@ export const DialogContent = React.forwardRef<
       {!hideClose && (
         <DialogPrimitive.Close
           aria-label="关闭对话框"
-          className="absolute right-3.5 top-3.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
         >
-          <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+          <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
         </DialogPrimitive.Close>
       )}
     </DialogPrimitive.Content>
@@ -52,7 +52,7 @@ export const DialogContent = React.forwardRef<
 DialogContent.displayName = 'DialogContent';
 
 export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('mb-4 space-y-1 pr-6', className)} {...props} />;
+  return <div className={cn('mb-4 space-y-1.5 pr-7', className)} {...props} />;
 }
 
 export const DialogTitle = React.forwardRef<
@@ -61,7 +61,7 @@ export const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn('text-sm font-semibold text-foreground tracking-tight', className)}
+    className={cn('text-base font-semibold text-foreground tracking-tight', className)}
     {...props}
   />
 ));
@@ -73,12 +73,12 @@ export const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn('text-xs text-muted-foreground', className)}
+    className={cn('text-[13.5px] leading-relaxed text-muted-foreground', className)}
     {...props}
   />
 ));
 DialogDescription.displayName = 'DialogDescription';
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('mt-5 flex items-center justify-end gap-2', className)} {...props} />;
+  return <div className={cn('mt-5 flex items-center justify-end gap-2.5', className)} {...props} />;
 }

@@ -397,6 +397,24 @@ export interface SourceUnit {
   content: string;
 }
 
+export interface SourceMediaImage {
+  page_no: number;
+  filename: string;
+  media_url: string;
+  width: number;
+  height: number;
+}
+
+export interface SourceTocNode {
+  id: string;
+  parent_id: string | null;
+  title: string;
+  level: number;
+  page_start: number;
+  page_end: number;
+  summary: string;
+}
+
 export interface SourcePreviewResponse {
   document_id: string;
   name: string;
@@ -405,6 +423,8 @@ export interface SourcePreviewResponse {
   page_count: number;
   scanned_pages: number[];
   units: SourceUnit[];
+  toc_nodes?: SourceTocNode[];
+  media_images?: SourceMediaImage[];
 }
 
 export interface NoteOutgoingLink {

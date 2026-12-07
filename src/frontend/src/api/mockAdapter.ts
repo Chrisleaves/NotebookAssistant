@@ -572,6 +572,12 @@ const previewsMap = new Map<string, Omit<SourcePreviewResponse, 'raw_url'> & { p
       pdfType: 'architecture',
       page_count: 4,
       scanned_pages: [],
+      toc_nodes: [
+        { id: 'toc_1', parent_id: null, title: '1 Executive Overview', level: 1, page_start: 1, page_end: 2, summary: '' },
+        { id: 'toc_2', parent_id: 'toc_1', title: '2.3 High-Availability Metrics & Failover', level: 2, page_start: 3, page_end: 3, summary: '' },
+        { id: 'toc_3', parent_id: null, title: '3.1 Credential Vault & Local Isolation', level: 1, page_start: 4, page_end: 4, summary: '' },
+      ],
+      media_images: [],
       units: [
         {
           unit_id: 'u_arch_01',
@@ -666,6 +672,20 @@ const previewsMap = new Map<string, Omit<SourcePreviewResponse, 'raw_url'> & { p
       file_ext: '.pptx',
       page_count: 4,
       scanned_pages: [],
+      toc_nodes: [],
+      media_images: [
+        {
+          page_no: 2,
+          filename: 'slide_2_img_1.svg',
+          media_url:
+            'data:image/svg+xml;utf8,' +
+            encodeURIComponent(
+              '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320"><rect width="640" height="320" rx="16" fill="#F6F4EF"/><rect x="36" y="42" width="160" height="92" rx="12" fill="#285973" fill-opacity="0.14" stroke="#285973" stroke-width="2"/><text x="116" y="94" font-family="serif" font-size="18" fill="#1C1D20" text-anchor="middle">网关集群 AZ-A</text><rect x="240" y="42" width="160" height="92" rx="12" fill="#285973" fill-opacity="0.14" stroke="#285973" stroke-width="2"/><text x="320" y="94" font-family="serif" font-size="18" fill="#1C1D20" text-anchor="middle">网关集群 AZ-B</text><rect x="444" y="42" width="160" height="92" rx="12" fill="#B83B33" fill-opacity="0.12" stroke="#B83B33" stroke-width="2"/><text x="524" y="94" font-family="serif" font-size="18" fill="#B83B33" text-anchor="middle">RTO ≤ 30s</text><path d="M196 88 H240 M400 88 H444" stroke="#285973" stroke-width="2.5" stroke-dasharray="6 4"/><text x="320" y="220" font-family="serif" font-size="22" fill="#285973" text-anchor="middle">同城双活架构拓扑示意图</text></svg>'
+            ),
+          width: 640,
+          height: 320,
+        },
+      ],
       units: [
         {
           unit_id: 'u_ppt_01',

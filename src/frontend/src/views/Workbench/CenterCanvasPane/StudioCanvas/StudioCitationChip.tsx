@@ -1,4 +1,4 @@
-import { Crosshair, FileText, Presentation } from 'lucide-react';
+import { BookOpen, FileText, Presentation } from 'lucide-react';
 import type { StudioArtifactSummary, StudioArtifactType, StudioCitation } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { cn, getExtension } from '@/lib/utils';
@@ -58,35 +58,35 @@ export function StudioCitationChip({
         e.stopPropagation();
         jumpToCitation(citation);
       }}
-      title={`${citation.document_name} · 第 ${citation.page_no} 页 (${citation.anchor_code})${
+      title={`${citation.document_name} · 第 ${citation.page_no} 页${
         citation.excerpt ? `\n${citation.excerpt}` : ''
       }`}
       aria-label={`跳转至出处 ${citation.document_name} 第 ${citation.page_no} 页`}
       className={cn(
-        'inline-flex max-w-full items-center gap-1 rounded border border-border bg-canvas/90 px-1.5 py-0.5 text-[10.5px] text-secondary-foreground hover:border-accent/60 hover:bg-accent-soft hover:text-accent transition-colors cursor-pointer',
+        'inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-canvas/90 px-2 py-0.5 text-[12px] text-secondary-foreground hover:border-accent/60 hover:bg-accent-soft hover:text-accent transition-colors cursor-pointer',
         className
       )}
     >
       <span className="font-mono font-semibold text-accent tabular-nums">[{citation.index}]</span>
       {!compact &&
         (ext === '.pptx' ? (
-          <Presentation className="h-2.5 w-2.5 shrink-0 text-amber-500" aria-hidden="true" />
+          <Presentation className="h-3 w-3 shrink-0 text-warning" aria-hidden="true" />
         ) : (
           <FileText
             className={cn(
-              'h-2.5 w-2.5 shrink-0',
-              ext === '.pdf' ? 'text-rose-500' : 'text-blue-500'
+              'h-3 w-3 shrink-0',
+              ext === '.pdf' ? 'text-cinnabar' : 'text-accent'
             )}
             aria-hidden="true"
           />
         ))}
-      <span className={cn('truncate', compact ? 'max-w-[96px]' : 'max-w-[140px]')}>
+      <span className={cn('truncate', compact ? 'max-w-[100px]' : 'max-w-[150px]')}>
         {citation.document_name}
       </span>
-      <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
-        P.{citation.page_no}
+      <span className="shrink-0 font-mono text-[12px] text-muted-foreground tabular-nums">
+        第 {citation.page_no} 页
       </span>
-      <Crosshair className="h-2.5 w-2.5 shrink-0 opacity-65" aria-hidden="true" />
+      <BookOpen className="h-3 w-3 shrink-0 opacity-65" aria-hidden="true" />
     </button>
   );
 }

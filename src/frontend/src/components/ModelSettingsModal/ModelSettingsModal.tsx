@@ -272,7 +272,7 @@ export function ModelSettingsModal() {
                 <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
                 已建模型
                 {configuredProviders.length > 0 && (
-                  <span className="ml-0.5 rounded bg-muted px-1 font-mono text-[10px] text-secondary-foreground">
+                  <span className="ml-0.5 rounded bg-muted px-1 font-mono text-[12px] text-secondary-foreground">
                     {configuredProviders.length}
                   </span>
                 )}
@@ -368,7 +368,7 @@ export function ModelSettingsModal() {
         </Tabs>
 
         <div className="flex items-center justify-between border-t border-border bg-sidebar/40 px-5 py-2.5">
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-[12px] text-muted-foreground">
             契约对齐：<code>/providers/&#123;id&#125;/secret</code> · <code>/models/fetch</code> · <code>/test</code>
           </span>
           <Button variant="ghost" size="sm" onClick={() => setModelSettingsOpen(false)}>

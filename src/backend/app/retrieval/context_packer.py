@@ -1,11 +1,11 @@
-"""High-density anchor-tagged context packer building the strict citation whitelist."""
+"""High-density page-level anchor-tagged context packer building the strict citation whitelist."""
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.parsers.base import format_scoped_anchor
 from app.retrieval.fts_search import search_scoped_units
 from app.retrieval.router import choose_grounding_mode
 from app.storage.sqlite_db import NotebookDB
@@ -34,13 +34,23 @@ class PackedContext:
     context_text: str = ""
 
 
+def format_page_anchor(source_ordinal: int, page_no: int, file_ext: str) -> str:
+    """Build a concise, page-level scoped anchor: S1-P45 (PDF/DOCX/MD) or S1-SL5 (PPTX)."""
+    ext = (file_ext or "").lower()
+    safe_page = max(1, int(page_no or 1))
+    if ext == ".pptx":
+        return f"S{source_ordinal}-SL{safe_page}"
+    return f"S{source_ordinal}-P{safe_page}"
+
+
 def build_packed_context_from_units(
     *,
     docs: list[dict[str, Any]],
     selected_units: list[dict[str, Any]],
     grounding_mode: str,
+    include_scanned_page_placeholders: bool = False,
 ) -> PackedContext:
-    """Assemble anchor-annotated prompt context and strict exposed_anchors whitelist from selected units."""
+    """Assemble page-aggregated prompt context and strict page-level exposed_anchors whitelist."""
     if not docs:
         return PackedContext(
             grounding_mode="zero_loss",
@@ -72,37 +82,90 @@ def build_packed_context_from_units(
             }
         )
 
+    # Group all units on the same (document_id, page_no) into ONE clean page-level anchor
+    grouped_pages: OrderedDict[tuple[str, int], list[dict[str, Any]]] = OrderedDict()
+    ordered_units = sorted(
+        (u for u in selected_units if u.get("document_id") in doc_ordinal),
+        key=lambda u: (doc_ordinal[u["document_id"]], int(u.get("page_no") or 1), int(u.get("unit_index") or 0)),
+    )
+    for u in ordered_units:
+        key = (u["document_id"], max(1, int(u.get("page_no") or 1)))
+        grouped_pages.setdefault(key, []).append(u)
+
     exposed_anchors: dict[str, ExposedUnit] = {}
     blocks_by_doc: dict[str, list[str]] = {d["id"]: [] for d in docs}
 
-    for u in selected_units:
-        doc_id = u["document_id"]
-        if doc_id not in doc_ordinal:
-            continue
+    for (doc_id, page_no), page_units in grouped_pages.items():
         doc = doc_by_id[doc_id]
         ord_num = doc_ordinal[doc_id]
-        scoped_anchor = format_scoped_anchor(ord_num, u["anchor_code"])
+        file_ext = str(doc.get("file_ext") or "")
+        scoped_anchor = format_page_anchor(ord_num, page_no, file_ext)
 
-        # Ensure absolute uniqueness even if duplicate local anchors ever occurred
-        if scoped_anchor in exposed_anchors:
-            scoped_anchor = f"{scoped_anchor}-{u['unit_index']}"
+        heading_parts: list[str] = []
+        seen_headings: set[str] = set()
+        content_parts: list[str] = []
+        first_unit_id = str(page_units[0]["id"])
+
+        for u in page_units:
+            raw_heading = str(u.get("heading_path") or "").strip()
+            if raw_heading and raw_heading not in seen_headings and not raw_heading.endswith("(演讲者备注)"):
+                seen_headings.add(raw_heading)
+                heading_parts.append(raw_heading)
+            text = str(u.get("content") or "").strip()
+            if not text:
+                continue
+            if u.get("unit_type") == "slide_notes":
+                content_parts.append(f"[演讲者备注] {text}")
+            else:
+                content_parts.append(text)
+
+        merged_content = "\n\n".join(content_parts).strip()
+        if not merged_content:
+            continue
+
+        heading_label = heading_parts[0] if heading_parts else str(page_units[0].get("heading_path") or "")
 
         exposed_anchors[scoped_anchor] = ExposedUnit(
             scoped_anchor=scoped_anchor,
-            unit_id=u["id"],
+            unit_id=first_unit_id,
             document_id=doc_id,
             document_name=doc["name"],
-            file_ext=doc["file_ext"],
-            page_no=int(u["page_no"]),
-            heading_path=u["heading_path"],
-            bbox=u["bbox"],
-            content=u["content"],
+            file_ext=file_ext,
+            page_no=page_no,
+            heading_path=heading_label,
+            bbox=None,
+            content=merged_content,
         )
 
-        meta_label = f"Page {u['page_no']}"
-        if u["heading_path"]:
-            meta_label = f"{meta_label} | {u['heading_path']}"
-        blocks_by_doc[doc_id].append(f"[{scoped_anchor}] ({meta_label})\n{u['content']}")
+        page_tag = f"Slide {page_no}" if file_ext.lower() == ".pptx" else f"第 {page_no} 页"
+        meta_label = f"{page_tag} | {heading_label}" if heading_label else page_tag
+        blocks_by_doc[doc_id].append(f"[{scoped_anchor}] ({meta_label})\n{merged_content}")
+
+    # Optional placeholders for image-only/scanned pages when multimodal main model attaches page images
+    if include_scanned_page_placeholders:
+        for doc in docs:
+            doc_id = doc["id"]
+            ord_num = doc_ordinal[doc_id]
+            file_ext = str(doc.get("file_ext") or "")
+            for raw_p in doc.get("scanned_pages") or []:
+                page_no = max(1, int(raw_p))
+                scoped_anchor = format_page_anchor(ord_num, page_no, file_ext)
+                if scoped_anchor in exposed_anchors:
+                    continue
+                placeholder_text = f"（该页为图像型页面，已随附第 {page_no} 页原图供直接阅读理解）"
+                exposed_anchors[scoped_anchor] = ExposedUnit(
+                    scoped_anchor=scoped_anchor,
+                    unit_id=f"u_{doc_id}_img_p{page_no}",
+                    document_id=doc_id,
+                    document_name=doc["name"],
+                    file_ext=file_ext,
+                    page_no=page_no,
+                    heading_path=f"第 {page_no} 页（图像页）",
+                    bbox=None,
+                    content=placeholder_text,
+                )
+                page_tag = f"Slide {page_no}" if file_ext.lower() == ".pptx" else f"第 {page_no} 页"
+                blocks_by_doc[doc_id].append(f"[{scoped_anchor}] ({page_tag} | 图像页)\n{placeholder_text}")
 
     sections: list[str] = ["=== 已勾选来源文档清单 ==="]
     for item in source_manifest:
@@ -110,7 +173,7 @@ def build_packed_context_from_units(
             f"- {item['source_code']}: 《{item['document_name']}》 (页数: {item['page_count']}, 路径: {item['rel_path']})"
         )
 
-    sections.append("\n=== 严格限定来源原文（每段开头方括号内为唯一溯源锚点） ===")
+    sections.append("\n=== 严格限定来源原文（每页开头方括号内为唯一页级溯源锚点，同页切勿重复刷屏标注） ===")
     for item in source_manifest:
         doc_id = item["document_id"]
         doc_blocks = blocks_by_doc.get(doc_id) or []
@@ -137,8 +200,9 @@ def pack_scoped_context(
     query: str,
     zero_loss_token_limit: int = 48000,
     pre_ranked_hits: list[dict[str, Any]] | None = None,
+    include_scanned_page_placeholders: bool = False,
 ) -> PackedContext:
-    """Pack only units belonging to scoped_source_ids into an anchor-annotated prompt context."""
+    """Pack only units belonging to scoped_source_ids into a page-aggregated prompt context."""
     docs: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for doc_id in scoped_source_ids:
@@ -199,4 +263,5 @@ def pack_scoped_context(
         docs=docs,
         selected_units=selected_units,
         grounding_mode=mode,
+        include_scanned_page_placeholders=include_scanned_page_placeholders,
     )

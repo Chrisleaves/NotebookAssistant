@@ -327,7 +327,8 @@ class TestStudioDeckAndCardsAPI:
         assert len(slide_events) == 3
         assert "[S99-P99]" not in json.dumps(slide_events, ensure_ascii=False)
         assert slide_events[1]["citations"][0]["document_id"] == pdf_id
-        assert len(slide_events[1]["citations"][0]["bbox"]) == 4
+        assert slide_events[1]["citations"][0]["anchor_code"] == "S1-P1"
+        assert slide_events[1]["citations"][0]["page_no"] == 1
 
         done_data = next(p for e, p in evs if e == "done")
         deck_id = done_data["artifact_id"]
@@ -470,7 +471,7 @@ class TestStudioDeckAndCardsAPI:
             items = [p for e, p in evs if e == "item_ready"]
             assert len(items) == 2
             assert len(items[0]["citations"]) == 1
-            assert items[0]["citations"][0]["anchor_code"] == "S1-P1-B1"
+            assert items[0]["citations"][0]["anchor_code"] == "S1-P1"
             done = next(p for e, p in evs if e == "done")
             assert done["rel_path"].endswith(".cards.json")
 
@@ -485,7 +486,7 @@ class TestStudioDeckAndCardsAPI:
         mm_branches = [p for e, p in mm_evs if e == "item_ready"]
         assert len(mm_branches) == 2
         assert len(mm_branches[0]["citations"]) == 1
-        assert mm_branches[0]["citations"][0]["anchor_code"] == "S1-P1-B1"
+        assert mm_branches[0]["citations"][0]["anchor_code"] == "S1-P1"
         mm_done = next(p for e, p in mm_evs if e == "done")
         assert mm_done["rel_path"].endswith(".mindmap.json")
 

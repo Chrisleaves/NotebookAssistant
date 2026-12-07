@@ -52,6 +52,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { pushToast } from '@/components/ui/toast';
+import { ensureModelConfigured, triggerApiKeyAlertIfMatched } from '@/lib/modelGuard';
 import { cn } from '@/lib/utils';
 
 interface DeckSlideEditorProps {
@@ -278,8 +279,21 @@ export function DeckSlideEditor({
       void queryClient.invalidateQueries({ queryKey: ['studio-artifact', notebookId, activeArtifactId] });
       pushToast(`第 ${updatedSlide.slide_index} 页已完成 AI 重写`, 'success');
     },
-    onError: (err: Error) => pushToast('AI 重写本页失败', 'error', err.message),
+    onError: (err: Error) => {
+      if (!triggerApiKeyAlertIfMatched(err)) {
+        pushToast('AI 重写本页失败', 'error', err.message);
+      }
+    },
   });
+
+  const handleConfirmRegen = async () => {
+    const ok = await ensureModelConfigured(queryClient, 'chat');
+    if (!ok) {
+      setRegenOpen(false);
+      return;
+    }
+    regenMutation.mutate();
+  };
 
   const exportMutation = useMutation({
     mutationFn: async () => {
@@ -405,7 +419,7 @@ export function DeckSlideEditor({
                 disabled={isStreaming}
                 onClick={() => markDeckChanged((prev) => ({ ...prev, theme_preset: t.id }))}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] whitespace-nowrap transition-colors cursor-pointer',
+                  'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] whitespace-nowrap transition-colors cursor-pointer',
                   themeKey === t.id
                     ? 'bg-accent-soft font-semibold text-accent'
                     : 'text-secondary-foreground hover:bg-muted'
@@ -493,7 +507,7 @@ export function DeckSlideEditor({
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate font-medium">{streamState.stageDetail}</span>
           </div>
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
+          <span className="shrink-0 font-mono text-[12px] tabular-nums">
             {streamState.deck.slides.length} / {streamState.expectedSlides} 页
           </span>
         </div>
@@ -512,7 +526,7 @@ export function DeckSlideEditor({
 
       {/* Export Success Strip */}
       {exportedInfo && (
-        <div className="flex items-center justify-between gap-2 border-b border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-4 py-1.5 text-[11.5px] text-grounding-zeroloss">
+        <div className="flex items-center justify-between gap-2 border-b border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-4 py-1.5 text-[12.5px] text-grounding-zeroloss">
           <span className="truncate">
             原生 PPTX 已就绪：<code className="font-mono">{exportedInfo.rel}</code>
             {exportedInfo.templateName && (
@@ -574,7 +588,7 @@ export function DeckSlideEditor({
                     <span className="font-mono tabular-nums">#{slide.slide_index}</span>
                   </div>
                 </div>
-                <div className="flex items-center justify-between px-0.5 text-[10px]">
+                <div className="flex items-center justify-between px-0.5 text-[12px]">
                   <span className="font-mono font-semibold text-muted-foreground tabular-nums">
                     P.{slide.slide_index}
                   </span>
@@ -587,7 +601,7 @@ export function DeckSlideEditor({
           })}
 
           {isStreaming && (
-            <div className="flex aspect-[16/9] w-full items-center justify-center rounded-md border border-dashed border-accent/50 bg-accent-soft/30 text-[10.5px] text-accent">
+            <div className="flex aspect-[16/9] w-full items-center justify-center rounded-md border border-dashed border-accent/50 bg-accent-soft/30 text-[12px] text-accent">
               <Loader2 className="mr-1.5 h-3 w-3 animate-spin" aria-hidden="true" />
               等待下一页...
             </div>
@@ -604,7 +618,7 @@ export function DeckSlideEditor({
           ) : (
             <div className="mx-auto w-full max-w-4xl space-y-4">
               {/* Slide Metadata Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
                 <div className="flex items-center gap-2">
                   <Badge variant="accent" className="font-mono tabular-nums">
                     Slide {activeSlide.slide_index} / {deck?.slides.length ?? 0}
@@ -612,7 +626,7 @@ export function DeckSlideEditor({
                   <Badge variant="neutral">{LAYOUT_LABELS[activeSlide.layout]}</Badge>
                   <span>点击画面内文字即可直接编辑微调（Ctrl+S 保存）</span>
                 </div>
-                <span className="font-mono text-[10.5px]">主题：{theme.label}</span>
+                <span className="font-mono text-[12px]">主题：{theme.label}</span>
               </div>
 
               {/* 16:9 Slide Card */}
@@ -809,7 +823,7 @@ export function DeckSlideEditor({
                                       }}
                                       aria-label={`第 ${colIdx + 1} 栏要点 ${pIdx + 1}`}
                                       className={cn(
-                                        'w-full resize-none bg-transparent text-[11.5px] leading-snug outline-none',
+                                        'w-full resize-none bg-transparent text-[12.5px] leading-snug outline-none',
                                         theme.bodyColor
                                       )}
                                     />
@@ -892,13 +906,13 @@ export function DeckSlideEditor({
                               )}
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className={cn('text-[11px] font-medium', theme.subtitleColor)}>
+                                <span className={cn('text-[12px] font-medium', theme.subtitleColor)}>
                                   {kpi.label}
                                 </span>
                                 {kpi.trend && (
                                   <span
                                     className={cn(
-                                      'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                                      'rounded px-1.5 py-0.5 font-mono text-[12px] font-semibold',
                                       theme.tableHeaderBg
                                     )}
                                   >
@@ -915,7 +929,7 @@ export function DeckSlideEditor({
                                 {kpi.value}
                               </div>
                               {(kpi.detail || kpi.note) && (
-                                <div className={cn('text-[11px]', theme.bodyColor)}>
+                                <div className={cn('text-[12px]', theme.bodyColor)}>
                                   {kpi.detail || kpi.note}
                                 </div>
                               )}
@@ -930,7 +944,7 @@ export function DeckSlideEditor({
                 {/* Slide Footer: Citations + Page Number */}
                 <div
                   className={cn(
-                    'flex shrink-0 items-center justify-between gap-2 border-t px-8 py-2 text-[10px]',
+                    'flex shrink-0 items-center justify-between gap-2 border-t px-8 py-2 text-[12px]',
                     theme.cardBorder,
                     theme.isDarkSlide ? 'bg-black/20' : 'bg-black/[0.02]'
                   )}
@@ -962,11 +976,11 @@ export function DeckSlideEditor({
               {/* Speaker Notes Editor */}
               <div className="rounded-lg border border-border bg-elevated p-3.5 space-y-1.5 shadow-subtle">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-secondary-foreground">
+                  <span className="flex items-center gap-1.5 text-[12px] font-semibold text-secondary-foreground">
                     <StickyNote className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
                     第 {activeSlide.slide_index} 页演讲者备注（导出 .pptx 时自动写入备注栏）
                   </span>
-                  <span className="text-[10.5px] text-muted-foreground tabular-nums">
+                  <span className="text-[12px] text-muted-foreground tabular-nums">
                     {activeSlide.speaker_notes.length} 字
                   </span>
                 </div>
@@ -1011,7 +1025,7 @@ export function DeckSlideEditor({
             <Button variant="ghost" onClick={() => setRegenOpen(false)}>
               取消
             </Button>
-            <Button disabled={regenMutation.isPending} onClick={() => regenMutation.mutate()}>
+            <Button disabled={regenMutation.isPending} onClick={() => void handleConfirmRegen()}>
               {regenMutation.isPending && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               )}

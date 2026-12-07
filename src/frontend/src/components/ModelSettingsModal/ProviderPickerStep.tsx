@@ -41,7 +41,7 @@ export function ProviderPickerStep({
             新建大模型设置 · 步骤 1 / 2：选择大模型厂商
           </span>
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-[12px] text-muted-foreground">
           支持同一厂商新建多份配置（如 MiMo 按量与 Token Plan 并存）
         </span>
       </div>
@@ -70,7 +70,7 @@ export function ProviderPickerStep({
                     </span>
                     <div>
                       <div className="text-xs font-semibold text-foreground">{tpl.title}</div>
-                      <div className="text-[10.5px] text-muted-foreground">{tpl.badge}</div>
+                      <div className="text-[12px] text-muted-foreground">{tpl.badge}</div>
                     </div>
                   </div>
                   <ChevronRight
@@ -79,17 +79,17 @@ export function ProviderPickerStep({
                   />
                 </div>
 
-                <p className="text-[11.5px] leading-relaxed text-secondary-foreground">
+                <p className="text-[12.5px] leading-relaxed text-secondary-foreground">
                   {tpl.subtitle}
                 </p>
               </div>
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-                <span className="truncate font-mono text-[10px] text-muted-foreground">
+                <span className="truncate font-mono text-[12px] text-muted-foreground">
                   {tpl.endpointNote}
                 </span>
                 {existingCount > 0 && (
-                  <Badge variant="neutral" className="shrink-0 text-[10px]">
+                  <Badge variant="neutral" className="shrink-0 text-[12px]">
                     已有 {existingCount} 份配置
                   </Badge>
                 )}

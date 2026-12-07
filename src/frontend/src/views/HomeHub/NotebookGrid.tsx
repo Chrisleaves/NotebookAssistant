@@ -1,12 +1,13 @@
 import { BookOpen, Plus } from 'lucide-react';
 import type { NotebookSummary } from '@/api/types';
+import type { OpenNotebookTransitionMeta } from '@/stores/useAppStore';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
 import { Button } from '@/components/ui/button';
 
 interface NotebookGridProps {
   notebooks: NotebookSummary[];
   loading: boolean;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, meta?: OpenNotebookTransitionMeta) => void;
   onCreate: () => void;
   onTogglePin: (nb: NotebookSummary) => void;
   onEdit: (nb: NotebookSummary) => void;
@@ -26,11 +27,11 @@ export function NotebookGrid({
 }: NotebookGridProps) {
   if (loading) {
     return (
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
           <div
             key={i}
-            className="h-44 animate-pulse rounded-lg border border-border bg-elevated/60"
+            className="h-48 animate-pulse rounded-2xl border border-border bg-elevated/60"
           />
         ))}
       </div>
@@ -39,16 +40,16 @@ export function NotebookGrid({
 
   if (notebooks.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-elevated/50 py-16 text-center">
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-muted text-secondary-foreground">
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-elevated/60 py-16 text-center">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-secondary-foreground">
           <BookOpen className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
         </div>
-        <h3 className="text-sm font-semibold text-foreground">暂无符合条件的笔记本</h3>
-        <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+        <h3 className="text-[16px] font-semibold text-foreground">暂无符合条件的笔记本</h3>
+        <p className="mt-1.5 max-w-sm text-[13.5px] text-muted-foreground">
           新建一个本地优先的 Notebook，或挂载您已有的文档与 Obsidian 笔记文件夹。
         </p>
-        <Button className="mt-4" size="sm" onClick={onCreate}>
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+        <Button className="mt-5" size="md" onClick={onCreate}>
+          <Plus className="h-4 w-4" aria-hidden="true" />
           新建 Notebook
         </Button>
       </div>
@@ -59,16 +60,16 @@ export function NotebookGrid({
   const regular = notebooks.filter((nb) => !nb.pinned);
 
   const renderSection = (label: string, list: NotebookSummary[]) => (
-    <section className="space-y-3">
+    <section className="space-y-3.5">
       <div className="flex items-center gap-2">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <h2 className="text-[13px] font-semibold tracking-wider text-secondary-foreground">
           {label}
         </h2>
-        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-secondary-foreground tabular-nums">
+        <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[12px] text-secondary-foreground tabular-nums">
           {list.length}
         </span>
       </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {list.map((nb) => (
           <NotebookCard
             key={nb.id}
@@ -85,7 +86,7 @@ export function NotebookGrid({
   );
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-8">
       {pinned.length > 0 && renderSection('置顶笔记本 · Pinned', pinned)}
       {regular.length > 0 &&
         renderSection(pinned.length > 0 ? '全部笔记本 · Notebooks' : '笔记本列表', regular)}

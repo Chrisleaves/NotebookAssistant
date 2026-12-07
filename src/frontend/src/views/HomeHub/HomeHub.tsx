@@ -8,12 +8,14 @@ import {
   updateNotebook,
 } from '@/api/endpoints/notebooks';
 import type { NotebookSummary } from '@/api/types';
-import { useAppStore } from '@/stores/useAppStore';
+import { useAppStore, type OpenNotebookTransitionMeta } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useChatStore } from '@/stores/useChatStore';
+import { useStudioStore } from '@/stores/useStudioStore';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { NotebookGrid } from '@/views/HomeHub/NotebookGrid';
 import { CreateNotebookModal } from '@/views/HomeHub/CreateNotebookModal';
+import { CinnabarSeal, InkMountainBackdrop } from '@/components/InkMotifs';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/controls';
@@ -33,6 +35,7 @@ export function HomeHub() {
   const { openNotebook } = useAppStore();
   const { resetForNotebook: resetWorkbench } = useWorkbenchStore();
   const { resetForNotebook: resetChat } = useChatStore();
+  const { resetForNotebook: resetStudio } = useStudioStore();
 
   const [filterText, setFilterText] = useState('');
   const [activeTag, setActiveTag] = useState<string>('');
@@ -73,10 +76,11 @@ export function HomeHub() {
     });
   }, [allItems, activeTag, filterText]);
 
-  const handleOpenNotebook = (notebookId: string) => {
+  const handleOpenNotebook = (notebookId: string, meta?: OpenNotebookTransitionMeta) => {
     resetWorkbench();
     resetChat();
-    openNotebook(notebookId);
+    resetStudio();
+    openNotebook(notebookId, meta);
   };
 
   const createMutation = useMutation({
@@ -85,7 +89,12 @@ export function HomeHub() {
       void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
       setModalOpen(false);
       pushToast(`已创建笔记本「${created.title}」`, 'success');
-      handleOpenNotebook(created.id);
+      handleOpenNotebook(created.id, {
+        title: created.title,
+        description: created.description,
+        accentColor: created.accent_color,
+        icon: created.icon,
+      });
     },
     onError: (err: Error) => pushToast('创建笔记本失败', 'error', err.message),
   });
@@ -117,7 +126,7 @@ export function HomeHub() {
   });
 
   return (
-    <div className="flex h-full flex-col bg-canvas">
+    <div className="flex h-full flex-col bg-canvas ink-paper-backdrop">
       <HomeHeader
         onCreateClick={() => {
           setEditingNotebook(null);
@@ -126,64 +135,70 @@ export function HomeHub() {
       />
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1360px] px-6 py-6 space-y-6">
-          {/* Calm Editorial Hero Strip */}
-          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-[11px] font-medium text-accent">
-                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
-                <span>Local-First · 原文坐标溯源 · 数据物理隔离</span>
-              </div>
-              <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                知识工程笔记本大厅
-              </h1>
-              <p className="text-xs text-secondary-foreground">
-                选择任意 Notebook 进入三栏研读工作台，所有原始资料与 Markdown 笔记均真实落盘于本地目录。
-              </p>
-            </div>
-
-            {/* Filter & View Controls */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-56">
-                <Search
-                  className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-                  strokeWidth={1.6}
-                  aria-hidden="true"
-                />
-                <Input
-                  value={filterText}
-                  onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="筛选当前列表..."
-                  className="pl-8"
-                />
+        <div className="mx-auto max-w-[1380px] px-6 py-7 space-y-7">
+          {/* Apple × Chinese Ink Editorial Hero Strip */}
+          <div className="relative overflow-hidden rounded-2xl border border-border bg-elevated/85 px-6 py-6 shadow-card">
+            <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-32 w-full opacity-55" />
+            <div className="relative z-10 flex flex-wrap items-end justify-between gap-5">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-[12.5px] font-medium text-accent">
+                  <ShieldCheck className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+                  <span>Local-First · 页级出处溯源 · 宣纸素墨书案</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <h1 className="text-[24px] font-semibold tracking-wide text-foreground">
+                    知识工程笔记本大厅
+                  </h1>
+                  <CinnabarSeal char="卷" size="sm" />
+                </div>
+                <p className="text-[14px] leading-relaxed text-secondary-foreground">
+                  择一笔记本展开三栏研读工作台，所有原始资料与双链笔记均透明落盘于本地目录。
+                </p>
               </div>
 
-              <Button
-                variant={showArchived ? 'secondary' : 'outline'}
-                size="md"
-                onClick={() => {
-                  setShowArchived((v) => !v);
-                  setActiveTag('');
-                }}
-              >
-                <Archive className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                {showArchived ? '查看活跃本' : '查看已归档'}
-              </Button>
+              {/* Filter & View Controls */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative w-60">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    strokeWidth={1.65}
+                    aria-hidden="true"
+                  />
+                  <Input
+                    value={filterText}
+                    onChange={(e) => setFilterText(e.target.value)}
+                    placeholder="筛选当前列表..."
+                    className="pl-9"
+                  />
+                </div>
+
+                <Button
+                  variant={showArchived ? 'secondary' : 'outline'}
+                  size="md"
+                  onClick={() => {
+                    setShowArchived((v) => !v);
+                    setActiveTag('');
+                  }}
+                >
+                  <Archive className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+                  {showArchived ? '查看活跃本' : '查看已归档'}
+                </Button>
+              </div>
             </div>
           </div>
 
           {/* Tag Filter Bar */}
           {allTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 pr-1 text-[11px] text-muted-foreground">
-                <Filter className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 pr-1 text-[13px] text-muted-foreground">
+                <Filter className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
                 标签：
               </span>
               <button
                 type="button"
                 onClick={() => setActiveTag('')}
                 className={cn(
-                  'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                  'rounded-lg border px-2.5 py-1 text-[12.5px] font-medium transition-colors cursor-pointer',
                   !activeTag
                     ? 'border-accent bg-accent-soft text-accent'
                     : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
@@ -197,13 +212,13 @@ export function HomeHub() {
                   type="button"
                   onClick={() => setActiveTag((prev) => (prev === tag ? '' : tag))}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] font-medium transition-colors cursor-pointer',
                     activeTag === tag
                       ? 'border-accent bg-accent-soft text-accent'
                       : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
                   )}
                 >
-                  <Tag className="h-2.5 w-2.5" strokeWidth={1.6} aria-hidden="true" />
+                  <Tag className="h-3 w-3" strokeWidth={1.65} aria-hidden="true" />
                   {tag}
                 </button>
               ))}
@@ -265,7 +280,7 @@ export function HomeHub() {
           </DialogHeader>
 
           {deletingNotebook?.storage_mode === 'managed' && (
-            <label className="flex items-start gap-2.5 rounded-md border border-border bg-canvas/70 p-3 text-xs cursor-pointer">
+            <label className="flex items-start gap-2.5 rounded-xl border border-border bg-canvas/70 p-3.5 text-[13.5px] cursor-pointer">
               <Checkbox
                 checked={deleteFiles}
                 onCheckedChange={(v) => setDeleteFiles(Boolean(v))}
@@ -275,7 +290,7 @@ export function HomeHub() {
                 <div className="font-medium text-foreground">
                   同时将托管目录移入 Windows 回收站
                 </div>
-                <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                <div className="mt-1 font-mono text-[12px] text-muted-foreground">
                   {deletingNotebook.root_path}
                 </div>
               </div>

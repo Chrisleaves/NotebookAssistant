@@ -13,7 +13,7 @@ from app.parsers.base import ParsedDocument
 from app.parsers.docx_parser import parse_docx
 from app.parsers.md_parser import parse_markdown
 from app.parsers.pdf_parser import parse_pdf
-from app.parsers.pptx_parser import parse_pptx
+from app.parsers.pptx_parser import get_pptx_media_dir, parse_pptx
 from app.providers.gateway import ProviderGateway
 from app.retrieval.hybrid_search import EmbedOverrideFn, sync_notebook_embeddings
 from app.storage.job_bus import JobEventBus
@@ -22,14 +22,20 @@ from app.storage.sqlite_db import NotebookDB
 logger = logging.getLogger(__name__)
 
 
-def parse_document_file(path: Path, *, document_id: str) -> ParsedDocument:
+def parse_document_file(
+    path: Path,
+    *,
+    document_id: str,
+    notebook_root: Path | None = None,
+) -> ParsedDocument:
     ext = path.suffix.lower()
     if ext == ".pdf":
         return parse_pdf(path, document_id=document_id)
     if ext == ".docx":
         return parse_docx(path, document_id=document_id)
     if ext == ".pptx":
-        return parse_pptx(path, document_id=document_id)
+        media_dir = get_pptx_media_dir(notebook_root, document_id) if notebook_root else None
+        return parse_pptx(path, document_id=document_id, media_output_dir=media_dir)
     if ext == ".md":
         return parse_markdown(path, document_id=document_id)
     raise AppError(
@@ -63,10 +69,16 @@ def index_single_document(
         raise AppError(ErrorCode.SOURCE_NOT_FOUND, msg, status_code=404)
 
     try:
-        parsed = parse_document_file(abs_path, document_id=document_id)
+        parsed = parse_document_file(
+            abs_path,
+            document_id=document_id,
+            notebook_root=notebook_root,
+        )
         stat = abs_path.stat()
         digest = sha256_file(abs_path)
-        status = "needs_vision" if parsed.scanned_pages else "ready"
+        # Keep status cleanly `ready` without nagging users for mandatory vision fallback;
+        # scanned_pages metadata is still silently preserved for on-demand multimodal main models.
+        status = "ready"
 
         db.save_parsed_index(
             document_id=document_id,
@@ -96,16 +108,6 @@ def index_single_document(
                     "scanned_pages": parsed.scanned_pages,
                 },
             )
-            if parsed.scanned_pages:
-                job_bus.publish(
-                    notebook_id,
-                    "vision_needed",
-                    {
-                        "document_id": document_id,
-                        "rel_path": rel_path,
-                        "scanned_pages": parsed.scanned_pages,
-                    },
-                )
 
         return db.get_document(document_id) or {"id": document_id, "index_status": status}
     except AppError as exc:

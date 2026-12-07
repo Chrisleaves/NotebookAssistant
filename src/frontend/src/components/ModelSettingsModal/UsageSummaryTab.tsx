@@ -51,7 +51,7 @@ export function UsageSummaryTab({
           <div
             role="group"
             aria-label="统计时间范围"
-            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[11px]"
+            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[12px]"
           >
             {([7, 30, 90] as const).map((d) => (
               <button
@@ -73,7 +73,7 @@ export function UsageSummaryTab({
           <div
             role="group"
             aria-label="统计范围"
-            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[11px]"
+            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[12px]"
           >
             <button
               type="button"
@@ -126,25 +126,25 @@ export function UsageSummaryTab({
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-lg border border-border bg-canvas/60 px-3 py-2.5">
-              <div className="text-[11px] text-muted-foreground">Prompt Tokens</div>
+              <div className="text-[12px] text-muted-foreground">Prompt Tokens</div>
               <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
                 {formatTokenCount(summary.total_prompt_tokens)}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-canvas/60 px-3 py-2.5">
-              <div className="text-[11px] text-muted-foreground">Completion Tokens</div>
+              <div className="text-[12px] text-muted-foreground">Completion Tokens</div>
               <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
                 {formatTokenCount(summary.total_completion_tokens)}
               </div>
             </div>
             <div className="rounded-lg border border-border bg-canvas/60 px-3 py-2.5">
-              <div className="text-[11px] text-muted-foreground">总计 Tokens</div>
+              <div className="text-[12px] text-muted-foreground">总计 Tokens</div>
               <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
                 {formatTokenCount(grandTotal)}
               </div>
             </div>
             <div className="rounded-lg border border-accent/30 bg-accent-soft/50 px-3 py-2.5">
-              <div className="text-[11px] text-accent">预估总费用</div>
+              <div className="text-[12px] text-accent">预估总费用</div>
               <div className="mt-1 font-mono text-base font-bold text-accent tabular-nums">
                 ${summary.estimated_cost_usd.toFixed(4)}
               </div>
@@ -156,7 +156,7 @@ export function UsageSummaryTab({
               <span className="text-xs font-semibold text-foreground">
                 按模型厂商消耗分布（降序）
               </span>
-              <div className="flex items-center gap-3 text-[10.5px] text-muted-foreground">
+              <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-sm bg-accent" aria-hidden="true" />
                   Prompt 输入
@@ -190,14 +190,14 @@ export function UsageSummaryTab({
 
                     return (
                       <div key={row.provider_id} className="space-y-1">
-                        <div className="flex items-center justify-between text-[11.5px]">
+                        <div className="flex items-center justify-between text-[12.5px]">
                           <div className="flex items-center gap-1.5">
                             <span className="font-semibold text-foreground">{providerLabel}</span>
-                            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[12px] text-muted-foreground">
                               {row.provider_id}
                             </code>
                           </div>
-                          <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                          <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
                             <span className="text-secondary-foreground">
                               {formatTokenCount(rowTotal)} tok ({sharePct}%)
                             </span>
@@ -229,7 +229,7 @@ export function UsageSummaryTab({
                 </div>
 
                 <div className="overflow-x-auto rounded-md border border-border bg-elevated">
-                  <table className="w-full border-collapse text-[11.5px]">
+                  <table className="w-full border-collapse text-[12.5px]">
                     <thead>
                       <tr className="border-b border-border bg-sidebar/70 text-left text-muted-foreground">
                         <th className="px-2.5 py-1.5 font-medium">厂商</th>
@@ -265,7 +265,7 @@ export function UsageSummaryTab({
               </>
             )}
 
-            <p className="text-[10.5px] text-muted-foreground">
+            <p className="text-[12px] text-muted-foreground">
               数据实时统计自本地 SQLite <code>token_usage_logs</code>（覆盖 Ask、Critic、Vision、报告、PPT 与卡片全部任务），费用按 <code>.app/pricing.json</code> 单价估算。
             </p>
           </div>

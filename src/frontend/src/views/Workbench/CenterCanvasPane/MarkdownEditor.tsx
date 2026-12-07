@@ -26,6 +26,7 @@ import {
 import { fetchNoteDetail, saveNoteContent } from '@/api/endpoints/tree';
 import { ApiError, type TreeFileNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { pushToast } from '@/components/ui/toast';
@@ -49,6 +50,8 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
   const [mtimeNs, setMtimeNs] = useState<number | undefined>(undefined);
   const [conflictDetected, setConflictDetected] = useState(false);
   const [showLinksPanel, setShowLinksPanel] = useState(true);
+  const { ref: containerRef, width: containerWidth } = useContainerWidth(760);
+  const stackSplit = mode === 'split' && containerWidth < 580;
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
@@ -161,14 +164,14 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
     const cmTheme = EditorView.theme({
       '&': {
         height: '100%',
-        fontSize: '13.5px',
+        fontSize: '14.5px',
         backgroundColor: 'hsl(var(--surface-elevated))',
         color: 'hsl(var(--text-primary))',
       },
       '.cm-scroller': {
         fontFamily: 'var(--font-mono)',
-        lineHeight: '1.7',
-        padding: '16px 8px',
+        lineHeight: '1.75',
+        padding: '18px 10px',
       },
       '.cm-gutters': {
         backgroundColor: 'hsl(var(--surface-elevated))',
@@ -294,11 +297,11 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
   );
 
   return (
-    <div className="flex h-full flex-col bg-elevated">
+    <div ref={containerRef} className="flex h-full min-w-0 flex-col bg-elevated">
       {/* Toolbar */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-canvas/70 px-3">
+      <div className="flex min-h-[40px] flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-canvas/75 px-3.5 py-1">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="truncate font-mono text-[11px] text-muted-foreground">
+          <span className="truncate font-mono text-[12px] text-muted-foreground">
             {noteQuery.data?.rel_path}
           </span>
           {isDirty ? (
@@ -324,7 +327,7 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
                   type="button"
                   onClick={() => setMode(opt.id)}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer',
+                    'inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12.5px] font-medium transition-colors cursor-pointer',
                     mode === opt.id
                       ? 'bg-elevated text-foreground shadow-subtle'
                       : 'text-muted-foreground hover:text-foreground'
@@ -386,13 +389,17 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
       )}
 
       {/* Main Editor + Preview Area */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className={cn('flex min-h-0 flex-1 overflow-hidden', stackSplit && 'flex-col')}>
         {mode !== 'preview' && (
           <div
             ref={editorHostRef}
             className={cn(
-              'h-full overflow-hidden',
-              mode === 'split' ? 'w-1/2 border-r border-border' : 'w-full'
+              'min-w-0 overflow-hidden',
+              mode === 'split'
+                ? stackSplit
+                  ? 'h-1/2 w-full border-b border-border'
+                  : 'h-full w-1/2 border-r border-border'
+                : 'h-full w-full'
             )}
           />
         )}
@@ -400,8 +407,8 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
         {mode !== 'edit' && (
           <div
             className={cn(
-              'h-full overflow-y-auto px-7 py-6 bg-elevated',
-              mode === 'split' ? 'w-1/2' : 'w-full'
+              'min-w-0 overflow-y-auto px-7 py-6 bg-elevated',
+              mode === 'split' ? (stackSplit ? 'h-1/2 w-full' : 'h-full w-1/2') : 'h-full w-full'
             )}
           >
             <article className="nb-prose mx-auto max-w-[72ch]">
@@ -413,15 +420,15 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
 
       {/* Collapsible Wikilinks & Backlinks Drawer */}
       {showLinksPanel && (
-        <div className="max-h-40 shrink-0 overflow-y-auto border-t border-border bg-sidebar/70 px-3.5 py-2.5 pb-3.5 text-xs">
+        <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border bg-sidebar/75 px-4 py-3 pb-4 text-[13px]">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-secondary-foreground">
-                <ArrowUpRight className="h-3 w-3 text-accent" aria-hidden="true" />
+              <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-semibold text-secondary-foreground">
+                <ArrowUpRight className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
                 出链 Outgoing Links ({outgoing.length})
               </div>
               {outgoing.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[12.5px] text-muted-foreground">
                   在正文中输入 <code>[[笔记名]]</code> 建立知识双链
                 </p>
               ) : (
@@ -432,7 +439,7 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
                       type="button"
                       onClick={() => handleOpenLinkedNote(link.target_doc_id, link.target_raw)}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] transition-colors cursor-pointer',
                         link.target_doc_id
                           ? 'border-accent/30 bg-accent-soft text-accent hover:bg-accent hover:text-accent-foreground'
                           : 'border-dashed border-border-strong bg-elevated text-muted-foreground'
@@ -446,23 +453,23 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
             </div>
 
             <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-secondary-foreground">
-                <Link2 className="h-3 w-3 text-grounding-zeroloss" aria-hidden="true" />
+              <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-semibold text-secondary-foreground">
+                <Link2 className="h-3.5 w-3.5 text-grounding-zeroloss" aria-hidden="true" />
                 反向链接 Backlinks ({backlinks.length})
               </div>
               {backlinks.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">暂无其他笔记引用当前文档</p>
+                <p className="text-[12.5px] text-muted-foreground">暂无其他笔记引用当前文档</p>
               ) : (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   {backlinks.map((bl, idx) => (
                     <button
                       key={`${bl.source_doc_id}-${idx}`}
                       type="button"
                       onClick={() => handleOpenLinkedNote(bl.source_doc_id, bl.source_title)}
-                      className="block w-full rounded border border-border bg-elevated px-2 py-1 text-left hover:border-accent/40 transition-colors cursor-pointer"
+                      className="block w-full rounded-lg border border-border bg-elevated px-2.5 py-1.5 text-left hover:border-accent/40 transition-colors cursor-pointer"
                     >
-                      <div className="font-medium text-[11px] text-accent">{bl.source_title}</div>
-                      <div className="truncate text-[10.5px] text-muted-foreground">
+                      <div className="font-medium text-[12.5px] text-accent">{bl.source_title}</div>
+                      <div className="truncate text-[12px] text-muted-foreground">
                         {bl.snippet}
                       </div>
                     </button>

@@ -1,6 +1,7 @@
 import { BookOpen, FileCode2, FileText, Network, Sparkles } from 'lucide-react';
 import type { TreeFileNode } from '@/api/types';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
+import { CinnabarSeal, InkMountainBackdrop } from '@/components/InkMotifs';
 import { TabBar } from '@/views/Workbench/CenterCanvasPane/TabBar';
 import { GraphView } from '@/views/Workbench/CenterCanvasPane/GraphView';
 import { MarkdownEditor } from '@/views/Workbench/CenterCanvasPane/MarkdownEditor';
@@ -104,10 +105,10 @@ function renderTabBody(
     );
   }
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 bg-canvas p-8 text-center">
-      <Sparkles className="h-6 w-6 text-warning" strokeWidth={1.5} aria-hidden="true" />
-      <h3 className="text-sm font-semibold text-foreground">{tab.title}</h3>
-      <p className="max-w-sm text-xs text-muted-foreground">
+    <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-canvas p-8 text-center">
+      <Sparkles className="h-7 w-7 text-warning" strokeWidth={1.5} aria-hidden="true" />
+      <h3 className="text-[16px] font-semibold text-foreground">{tab.title}</h3>
+      <p className="max-w-sm text-[13.5px] text-muted-foreground">
         暂不支持直接预览该文件类型（<code>{tab.relPath}</code>）。
       </p>
     </div>
@@ -134,43 +135,49 @@ export function CenterCanvasPane({
       <TabBar />
 
       {!primaryTab ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-elevated text-accent shadow-subtle">
-            <BookOpen className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <h2 className="text-sm font-semibold text-foreground">中栏文档画布已就绪</h2>
-          <p className="mt-1.5 max-w-md text-xs leading-relaxed text-secondary-foreground">
-            从左栏点击任意 PDF / Word / PPT 来源即可预览原文档，或打开 Notes 撰写 Obsidian 风格双链笔记；点击右栏 AI 回答或 Studio 产物中的引用编号 <code className="font-mono text-accent">[1]</code> 将自动在此跳页并脉冲高亮原文定位框。
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            {onQuickOpenFirstSource && (
+        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden p-8 text-center">
+          <InkMountainBackdrop className="h-44 opacity-50" />
+          <div className="relative z-10 flex flex-col items-center">
+            <div className="mb-4 flex items-center gap-2.5">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-elevated text-accent shadow-card">
+                <BookOpen className="h-5 w-5" strokeWidth={1.55} aria-hidden="true" />
+              </div>
+              <CinnabarSeal char="研" />
+            </div>
+            <h2 className="text-[18px] font-semibold tracking-wide text-foreground">书案画布已就绪</h2>
+            <p className="mt-2 max-w-md text-[14px] leading-relaxed text-secondary-foreground">
+              从左栏点击任意 PDF / Word / PPT 来源即可预览原文档，或打开 Notes 撰写双链笔记；点击右栏 AI 回答中的页码出处 <code className="font-mono text-accent">[1]</code> 将平滑翻阅至对应页面。
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              {onQuickOpenFirstSource && (
+                <button
+                  type="button"
+                  onClick={onQuickOpenFirstSource}
+                  className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-[13.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <FileText className="h-4 w-4 text-cinnabar" aria-hidden="true" />
+                  预览原始来源
+                </button>
+              )}
+              {onQuickOpenFirstNote && (
+                <button
+                  type="button"
+                  onClick={onQuickOpenFirstNote}
+                  className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-[13.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <FileCode2 className="h-4 w-4 text-accent" aria-hidden="true" />
+                  打开 Markdown 笔记
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onQuickOpenFirstSource}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors cursor-pointer"
+                onClick={openGraphTab}
+                className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-[13.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer"
               >
-                <FileText className="h-3.5 w-3.5 text-rose-500" aria-hidden="true" />
-                预览示例 PDF 来源
+                <Network className="h-4 w-4 text-accent" aria-hidden="true" />
+                打开关系图谱
               </button>
-            )}
-            {onQuickOpenFirstNote && (
-              <button
-                type="button"
-                onClick={onQuickOpenFirstNote}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors cursor-pointer"
-              >
-                <FileCode2 className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                打开 Markdown 笔记
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={openGraphTab}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors cursor-pointer"
-            >
-              <Network className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-              打开关系图谱
-            </button>
+            </div>
           </div>
         </div>
       ) : secondaryTab ? (

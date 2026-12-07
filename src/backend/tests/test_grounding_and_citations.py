@@ -243,7 +243,8 @@ class TestScopeIsolationAndGroundedAgent:
         cit_payload = next(p for e, p in events_a if e == "citations")
         assert len(cit_payload["items"]) == 1
         assert cit_payload["items"][0]["document_id"] == doc["id"]
-        assert cit_payload["items"][0]["bbox"] is not None
+        assert cit_payload["items"][0]["page_no"] == 1
+        assert cit_payload["items"][0]["anchor_code"] == "S1-P1"
 
         # Scenario B: Empty scope triggers deterministic refusal without calling LLM
         events_b: list[tuple[str, dict[str, Any]]] = []

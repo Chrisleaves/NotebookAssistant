@@ -421,24 +421,50 @@ class ProviderGateway:
         finally:
             await client.close()
 
+    @staticmethod
+    def _has_multimodal_images(messages: list[dict[str, Any]]) -> bool:
+        for msg in messages:
+            content = msg.get("content")
+            if isinstance(content, list) and any(
+                isinstance(part, dict) and part.get("type") == "image_url" for part in content
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _flatten_multimodal_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        flattened: list[dict[str, Any]] = []
+        for msg in messages:
+            content = msg.get("content")
+            if isinstance(content, list):
+                text_parts = [
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                ]
+                flattened.append({**msg, "content": "\n".join(p for p in text_parts if p)})
+            else:
+                flattened.append(msg)
+        return flattened
+
     async def stream_chat(
         self,
         *,
         target: ResolvedModelTarget,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         temperature: float = 0.1,
     ) -> AsyncIterator[StreamDelta]:
-        """Stream OpenAI-compatible chat completion with exponential retry and DeepSeek reasoning support."""
+        """Stream OpenAI-compatible chat completion with exponential retry, multimodal fallback, and reasoning support."""
         client = self.create_async_client(
             base_url=target.base_url,
             api_key=target.api_key,
             provider_id=target.provider_id,
         )
 
-        async def _open_stream(include_usage: bool):
+        async def _open_stream(include_usage: bool, payload_messages: list[dict[str, Any]]):
             kwargs: dict[str, Any] = {
                 "model": target.model,
-                "messages": messages,
+                "messages": payload_messages,
                 "stream": True,
                 "temperature": temperature,
             }
@@ -455,13 +481,29 @@ class ProviderGateway:
                     return await client.chat.completions.create(**kwargs)
 
         try:
-            try:
-                stream = await _open_stream(include_usage=True)
-            except openai.BadRequestError as exc:
-                # Some OpenAI-compatible vendors reject stream_options
-                if "stream_options" in str(exc).lower():
-                    stream = await _open_stream(include_usage=False)
-                else:
+            active_messages = messages
+            include_usage = True
+            has_images = self._has_multimodal_images(active_messages)
+            while True:
+                try:
+                    stream = await _open_stream(
+                        include_usage=include_usage,
+                        payload_messages=active_messages,
+                    )
+                    break
+                except openai.BadRequestError as exc:
+                    err_lower = str(exc).lower()
+                    if include_usage and "stream_options" in err_lower:
+                        include_usage = False
+                        continue
+                    if has_images and any(
+                        kw in err_lower
+                        for kw in ("image", "vision", "multimodal", "content", "type", "invalid")
+                    ):
+                        # Smoothly fall back to text-only prompt if the selected chat model does not accept image_url
+                        active_messages = self._flatten_multimodal_messages(active_messages)
+                        has_images = False
+                        continue
                     raise
 
             prompt_tokens = 0

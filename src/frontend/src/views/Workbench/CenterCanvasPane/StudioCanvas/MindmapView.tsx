@@ -305,7 +305,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
         type="button"
         onClick={() => setSelectedNodeId(node.id)}
         className={cn(
-          'flex w-full items-center justify-between gap-1.5 rounded px-2 py-1 text-left text-[11.5px] transition-colors cursor-pointer',
+          'flex w-full items-center justify-between gap-1.5 rounded px-2 py-1 text-left text-[12.5px] transition-colors cursor-pointer',
           selectedNode?.id === node.id
             ? 'bg-accent-soft text-accent font-medium'
             : 'text-secondary-foreground hover:bg-muted hover:text-foreground'
@@ -313,7 +313,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       >
         <span className="truncate">{node.label}</span>
         {node.citations.length > 0 && (
-          <span className="shrink-0 font-mono text-[10px] text-accent">
+          <span className="shrink-0 font-mono text-[12px] text-accent">
             [{node.citations.length}]
           </span>
         )}
@@ -354,7 +354,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="检索节点..."
-              className="h-7 pl-6 text-[11px]"
+              className="h-7 pl-6 text-[12px]"
               aria-label="检索导图节点"
             />
           </div>
@@ -368,7 +368,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           >
             <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
-          <span className="w-10 text-center font-mono text-[11px] text-secondary-foreground tabular-nums">
+          <span className="w-10 text-center font-mono text-[12px] text-secondary-foreground tabular-nums">
             {Math.round(zoom * 100)}%
           </span>
           <Button
@@ -451,7 +451,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate font-medium">{streamState.stageDetail}</span>
           </div>
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
+          <span className="shrink-0 font-mono text-[12px] tabular-nums">
             已生成 {streamState.receivedBranches} 个分支
           </span>
         </div>
@@ -472,7 +472,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showOutline && mindmap?.root && (
           <aside className="w-60 shrink-0 overflow-y-auto border-r border-border bg-sidebar/75 p-2.5">
-            <div className="mb-2 px-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-2 px-1 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
               层级大纲导航 ({collectBranchIds(mindmap.root).length} 分支)
             </div>
             {renderOutlineNode(mindmap.root)}
@@ -589,7 +589,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                           ? 'text-xs font-bold'
                           : depth === 1
                             ? 'text-xs font-semibold'
-                            : 'text-[11.5px] font-medium'
+                            : 'text-[12.5px] font-medium'
                       )}
                     >
                       {node.label}
@@ -622,7 +622,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                         }}
                         aria-label={collapsed ? `展开 ${node.label}` : `折叠 ${node.label}`}
                         data-testid={`mindmap-toggle-${node.id}`}
-                        className="absolute -right-3 top-1/2 flex h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-elevated px-1 font-mono text-[10px] font-semibold text-secondary-foreground shadow-subtle hover:border-accent hover:text-accent cursor-pointer"
+                        className="absolute -right-3 top-1/2 flex h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-elevated px-1 font-mono text-[12px] font-semibold text-secondary-foreground shadow-subtle hover:border-accent hover:text-accent cursor-pointer"
                       >
                         {collapsed ? (
                           <span className="inline-flex items-center gap-0.5">
@@ -655,7 +655,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                 <StudioCitationChip key={`sel-c-${idx}`} citation={c} />
               ))
             ) : (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-[12px] text-muted-foreground">
                 根节点 / 分组标题（点击子节点出处徽标可精准定位原文档）
               </span>
             )}

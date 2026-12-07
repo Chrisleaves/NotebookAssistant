@@ -225,7 +225,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
           <div
             role="tablist"
             aria-label="卡片视图切换"
-            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[11px]"
+            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[12px]"
           >
             {(
               [
@@ -287,7 +287,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             <span className="truncate font-medium">{streamState.stageDetail}</span>
           </div>
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
+          <span className="shrink-0 font-mono text-[12px] tabular-nums">
             {streamState.cards.items.length} / {streamState.expectedCount} 张
           </span>
         </div>
@@ -313,7 +313,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="筛选卡片或标签..."
-              className="h-7 pl-7 text-[11.5px]"
+              className="h-7 pl-7 text-[12.5px]"
               aria-label="筛选知识卡片"
             />
           </div>
@@ -323,7 +323,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                 type="button"
                 onClick={() => setActiveTag(null)}
                 className={cn(
-                  'rounded-full border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                  'rounded-full border px-2 py-0.5 text-[12px] transition-colors cursor-pointer',
                   activeTag === null
                     ? 'border-accent bg-accent-soft text-accent font-medium'
                     : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
@@ -337,7 +337,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                   type="button"
                   onClick={() => setActiveTag((prev) => (prev === tag ? null : tag))}
                   className={cn(
-                    'rounded-full border px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                    'rounded-full border px-2 py-0.5 text-[12px] transition-colors cursor-pointer',
                     activeTag === tag
                       ? 'border-accent bg-accent-soft text-accent font-medium'
                       : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
@@ -351,7 +351,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
         </div>
 
         {viewMode === 'flashcard' && allItems.length > 0 && (
-          <div className="flex items-center gap-2.5 text-[11px]">
+          <div className="flex items-center gap-2.5 text-[12px]">
             <span className="text-secondary-foreground tabular-nums">
               已掌握 <strong className="text-grounding-zeroloss">{masteredCount}</strong> / {allItems.length}
             </span>
@@ -397,7 +397,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-soft font-mono text-[10.5px] font-bold text-accent tabular-nums">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-soft font-mono text-[12px] font-bold text-accent tabular-nums">
                         {idx + 1}
                       </span>
                       <h3 className="text-[13px] font-semibold leading-snug text-foreground">
@@ -406,7 +406,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     </div>
                   </div>
                   {card.front && card.front !== card.title && (
-                    <p className="rounded-md bg-canvas px-2.5 py-1.5 text-[11.5px] font-medium text-secondary-foreground">
+                    <p className="rounded-md bg-canvas px-2.5 py-1.5 text-[12.5px] font-medium text-secondary-foreground">
                       {card.front}
                     </p>
                   )}
@@ -417,7 +417,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                   {card.tags.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {card.tags.map((t) => (
-                        <Badge key={t} variant="neutral" className="text-[10px]">
+                        <Badge key={t} variant="neutral" className="text-[12px]">
                           #{t}
                         </Badge>
                       ))}
@@ -478,10 +478,10 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       {focusCard.front}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <div className="flex items-center justify-between text-[12px] text-muted-foreground">
                     <div className="flex gap-1">
                       {focusCard.tags.map((t) => (
-                        <Badge key={t} variant="neutral" className="text-[10px]">
+                        <Badge key={t} variant="neutral" className="text-[12px]">
                           #{t}
                         </Badge>
                       ))}
@@ -497,7 +497,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                 <div className="flashcard-face flashcard-back flex flex-col justify-between rounded-xl border border-accent/40 bg-elevated p-6 shadow-popover">
                   <div className="flex items-center justify-between">
                     <Badge variant="zeroloss">背面 · 溯源解析</Badge>
-                    <span className="text-[11px] text-muted-foreground">{focusCard.title}</span>
+                    <span className="text-[12px] text-muted-foreground">{focusCard.title}</span>
                   </div>
                   <div className="my-auto py-4 text-sm leading-relaxed text-foreground">
                     {focusCard.back}
@@ -508,7 +508,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                         <StudioCitationChip key={`f-c-${ci}`} citation={c} />
                       ))}
                     </div>
-                    <span className="text-[11px] text-muted-foreground">点击翻回正面</span>
+                    <span className="text-[12px] text-muted-foreground">点击翻回正面</span>
                   </div>
                 </div>
               </div>
@@ -589,7 +589,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     {/* Front Face */}
                     <div className="flashcard-face flex flex-col justify-between rounded-xl border border-border bg-elevated p-4 shadow-subtle hover:border-accent/45 transition-colors">
                       <div className="flex items-center justify-between gap-2">
-                        <Badge variant="accent" className="text-[10px]">
+                        <Badge variant="accent" className="text-[12px]">
                           问 · 点击翻转
                         </Badge>
                         <button
@@ -599,7 +599,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                             toggleMastered(card.id);
                           }}
                           className={cn(
-                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer',
+                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] transition-colors cursor-pointer',
                             mastered
                               ? 'bg-grounding-zeroloss-bg text-grounding-zeroloss font-medium'
                               : 'text-muted-foreground hover:bg-muted'
@@ -611,7 +611,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       </div>
 
                       <div className="my-2 space-y-1.5">
-                        <div className="text-[11px] font-medium text-muted-foreground">
+                        <div className="text-[12px] font-medium text-muted-foreground">
                           {card.title}
                         </div>
                         <p className="text-[13px] font-semibold leading-snug text-foreground">
@@ -622,7 +622,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
                         <div className="flex flex-wrap gap-1">
                           {card.tags.map((t) => (
-                            <Badge key={t} variant="neutral" className="text-[10px]">
+                            <Badge key={t} variant="neutral" className="text-[12px]">
                               #{t}
                             </Badge>
                           ))}
@@ -634,10 +634,10 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     {/* Back Face */}
                     <div className="flashcard-face flashcard-back flex flex-col justify-between rounded-xl border border-accent/45 bg-elevated p-4 shadow-subtle">
                       <div className="flex items-center justify-between gap-2">
-                        <Badge variant="zeroloss" className="text-[10px]">
+                        <Badge variant="zeroloss" className="text-[12px]">
                           答 · 溯源解析
                         </Badge>
-                        <span className="truncate text-[10.5px] text-muted-foreground">
+                        <span className="truncate text-[12px] text-muted-foreground">
                           {card.title}
                         </span>
                       </div>
@@ -652,7 +652,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                             <StudioCitationChip key={`${card.id}-bc-${ci}`} citation={c} compact />
                           ))}
                         </div>
-                        <span className="text-[10px] text-muted-foreground">点击翻回</span>
+                        <span className="text-[12px] text-muted-foreground">点击翻回</span>
                       </div>
                     </div>
                   </div>
@@ -702,7 +702,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                             {item.tags.map((t) => (
                               <span
                                 key={t}
-                                className="rounded bg-muted px-1.5 py-0.5 text-[9.5px] font-normal text-muted-foreground"
+                                className="rounded bg-muted px-1.5 py-0.5 text-[12px] font-normal text-muted-foreground"
                               >
                                 #{t}
                               </span>
@@ -742,7 +742,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                               />
                             ))
                           ) : (
-                            <span className="text-[11px] text-muted-foreground">—</span>
+                            <span className="text-[12px] text-muted-foreground">—</span>
                           )}
                         </div>
                       </td>

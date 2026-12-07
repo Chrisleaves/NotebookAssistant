@@ -2,20 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
+import pymupdf
 from pydantic_ai import Agent, RunContext
 
 from app.agent.citation_verifier import StreamingCitationRewriter
 from app.agent.critic_node import CriticOverrideFn, run_critic_verification
 from app.core.envelope import AppError
+from app.core.security import resolve_safe_path
 from app.core.token_counter import count_tokens, estimate_cost_usd
+from app.parsers.pptx_parser import get_pptx_media_dir, load_pptx_media_manifest
 from app.providers.gateway import ProviderGateway, ResolvedModelTarget, StreamDelta
 from app.retrieval.context_packer import (
     PackedContext,
     build_packed_context_from_units,
+    format_page_anchor,
     pack_scoped_context,
 )
 from app.retrieval.fts_search import search_scoped_units
@@ -33,9 +40,107 @@ logger = logging.getLogger(__name__)
 
 GROUNDED_SYSTEM_PROMPT = """你是 NotebookAssistant 的严谨知识研读助手，必须严格遵守以下零幻觉护栏：
 1. 【严格限定来源】你只能基于下文“严格限定来源原文”中提供的内容作答，严禁调用预训练记忆补充文档中未出现的数字、结论、专有名词或外部事实。
-2. 【逐句强制引用】每一个事实性陈述、数据指标或要点末尾，必须原样附上对应原文的短锚点标签（例如 [S1-P4-B2]、[S2-SL5]、[S3-H1-P2]）。绝对不可编造上下文中不存在的锚点编号。
+2. 【页级精简引用】每条核心结论、关键数据或要点末尾仅标注 1–2 个最关键的页码锚点（例如 [S1-P4]、[S2-SL5]），同一页切勿重复刷屏标注，绝对不可编造上下文中不存在的锚点编号。
 3. 【无依据强制拒答】如果当前勾选的来源原文中缺乏回答问题所需的直接依据，必须明确回复：“当前勾选的来源文件中未提及相关内容”，并列出你已查阅的来源文件名以及缺失的关键信息点，严禁猜测或编造答案。
 4. 【忠实表达】回答应条理清晰、客观准确，使用与用户提问一致的语言。"""
+
+_MULTIMODAL_MODEL_HINTS = (
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-5",
+    "o1",
+    "o3",
+    "o4",
+    "claude-3",
+    "claude-4",
+    "gemini",
+    "mimo-v2",
+    "qwen-vl",
+    "qwen2.5-vl",
+    "glm-4v",
+    "vision",
+    "-vl",
+)
+
+
+def is_likely_multimodal_model(model_name: str) -> bool:
+    lower = (model_name or "").strip().lower()
+    if not lower:
+        return False
+    if "deepseek-chat" in lower or "deepseek-reasoner" in lower:
+        return False
+    return any(hint in lower for hint in _MULTIMODAL_MODEL_HINTS)
+
+
+def _render_scanned_page_images_sync(
+    notebook_root: Path,
+    scoped_docs: list[dict[str, Any]],
+    *,
+    max_pages: int = 4,
+    dpi: int = 110,
+) -> list[tuple[str, str]]:
+    """Lightweight on-demand rasterization of image-heavy/scanned pages for multimodal main models.
+
+    Returns list of (page_anchor_label, data_uri). Strictly closes all PyMuPDF handles in finally blocks.
+    """
+    attached: list[tuple[str, str]] = []
+    for doc_idx, doc in enumerate(scoped_docs, start=1):
+        if len(attached) >= max_pages:
+            break
+        scanned = [int(p) for p in (doc.get("scanned_pages") or []) if int(p) >= 1]
+        if not scanned:
+            continue
+        file_ext = str(doc.get("file_ext") or "").lower()
+        try:
+            abs_path = resolve_safe_path(notebook_root, doc["rel_path"])
+        except AppError:
+            continue
+        if not abs_path.exists() or not abs_path.is_file():
+            continue
+
+        if file_ext == ".pdf":
+            pdf_doc = None
+            try:
+                pdf_doc = pymupdf.open(str(abs_path))
+                for page_no in scanned:
+                    if len(attached) >= max_pages:
+                        break
+                    if page_no < 1 or page_no > pdf_doc.page_count:
+                        continue
+                    page = pdf_doc.load_page(page_no - 1)
+                    pix = page.get_pixmap(dpi=dpi, alpha=False)
+                    jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
+                    b64 = base64.b64encode(jpg_bytes).decode("ascii")
+                    anchor = format_page_anchor(doc_idx, page_no, file_ext)
+                    attached.append((f"[{anchor}] 《{doc['name']}》第 {page_no} 页", f"data:image/jpeg;base64,{b64}"))
+            except Exception as exc:
+                logger.debug("Skipping multimodal PDF page render for %s: %s", doc["name"], exc)
+            finally:
+                if pdf_doc is not None:
+                    pdf_doc.close()
+        elif file_ext == ".pptx":
+            media_dir = get_pptx_media_dir(notebook_root, doc["id"])
+            manifest = load_pptx_media_manifest(notebook_root, doc["id"], pptx_path=abs_path)
+            by_page: dict[int, list[dict[str, Any]]] = {}
+            for item in manifest:
+                by_page.setdefault(int(item["page_no"]), []).append(item)
+            for page_no in scanned:
+                if len(attached) >= max_pages:
+                    break
+                imgs = by_page.get(page_no) or []
+                if not imgs:
+                    continue
+                img_path = media_dir / imgs[0]["filename"]
+                if not img_path.is_file():
+                    continue
+                try:
+                    raw = img_path.read_bytes()
+                    b64 = base64.b64encode(raw).decode("ascii")
+                    anchor = format_page_anchor(doc_idx, page_no, file_ext)
+                    attached.append((f"[{anchor}] 《{doc['name']}》第 {page_no} 页", f"data:image/png;base64,{b64}"))
+                except Exception:
+                    continue
+    return attached
 
 EMPTY_SCOPE_REFUSAL = (
     "当前未勾选任何有效来源文件，无法基于资料作答。"
@@ -168,9 +273,10 @@ def build_chat_messages(
     packed: PackedContext,
     history: list[dict[str, Any]],
     query: str,
-) -> list[dict[str, str]]:
-    """Construct OpenAI-compatible message list injecting scoped evidence and concise history."""
-    messages: list[dict[str, str]] = [
+    attached_page_images: list[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Construct OpenAI-compatible message list injecting scoped page evidence, concise history, and optional page images."""
+    messages: list[dict[str, Any]] = [
         {"role": "system", "content": GROUNDED_SYSTEM_PROMPT},
     ]
 
@@ -184,10 +290,17 @@ def build_chat_messages(
     user_prompt = (
         f"{packed.context_text}\n\n"
         f"=== 用户问题 ===\n{query.strip()}\n\n"
-        "请严格仅基于上述已勾选来源原文回答，并为每条关键事实标注对应原文锚点（如 [S1-P1-B1]）。"
+        "请严格仅基于上述已勾选来源原文回答，每条核心结论仅标注 1–2 个最关键的页码锚点（如 [S1-P1] 或 [S1-SL5]），同一页切勿重复刷屏标注。"
         "若来源中无相关依据，请直接声明“当前勾选的来源文件中未提及相关内容”并列出已查阅文档名。"
     )
-    messages.append({"role": "user", "content": user_prompt})
+    if attached_page_images:
+        content_parts: list[dict[str, Any]] = [{"type": "text", "text": user_prompt}]
+        for label, data_uri in attached_page_images:
+            content_parts.append({"type": "text", "text": f"附图（可直接结合图中内容并引用对应页码锚点）：{label}"})
+            content_parts.append({"type": "image_url", "image_url": {"url": data_uri}})
+        messages.append({"role": "user", "content": content_parts})
+    else:
+        messages.append({"role": "user", "content": user_prompt})
     return messages
 
 
@@ -203,7 +316,7 @@ def build_no_evidence_refusal(packed: PackedContext) -> str:
 
 
 StreamOverrideFn = Callable[
-    [ResolvedModelTarget, list[dict[str, str]]],
+    [ResolvedModelTarget, list[dict[str, Any]]],
     AsyncIterator[StreamDelta],
 ]
 
@@ -217,6 +330,7 @@ async def run_grounded_chat_stream(
     message_id: str,
     query: str,
     scoped_source_ids: list[str],
+    notebook_root: Path | None = None,
     strict_verify: bool = False,
     model_override: dict[str, Any] | str | None = None,
     zero_loss_token_limit: int = 48000,
@@ -304,8 +418,11 @@ async def run_grounded_chat_stream(
         )
         return
 
-    # Quick check whether scoped docs contain any extracted units at all
-    if not db.list_units_for_documents(valid_ids):
+    # Quick check whether scoped docs contain any extracted text units (or image pages for multimodal models)
+    has_text_units = bool(db.list_units_for_documents(valid_ids))
+    has_scanned_pages = any(bool(d.get("scanned_pages")) for d in scoped_docs)
+
+    if not has_text_units and not (has_scanned_pages and notebook_root is not None):
         packed = build_packed_context_from_units(
             docs=scoped_docs,
             selected_units=[],
@@ -375,6 +492,61 @@ async def run_grounded_chat_stream(
         )
         return
 
+    attach_images: list[tuple[str, str]] = []
+    if (
+        stream_override is None
+        and notebook_root is not None
+        and has_scanned_pages
+        and is_likely_multimodal_model(target.model)
+    ):
+        attach_images = await asyncio.to_thread(
+            _render_scanned_page_images_sync,
+            notebook_root,
+            scoped_docs,
+            max_pages=4,
+            dpi=110,
+        )
+
+    if not has_text_units and not attach_images:
+        packed = build_packed_context_from_units(
+            docs=scoped_docs,
+            selected_units=[],
+            grounding_mode=grounding_mode,
+        )
+        refusal_text = build_no_evidence_refusal(packed)
+        yield (
+            "meta",
+            {
+                "message_id": message_id,
+                "grounding_mode": packed.grounding_mode,
+                "scoped_count": len(packed.scoped_source_ids),
+                "provider_id": "local_guardrail",
+                "model": "strict_refusal",
+            },
+        )
+        yield ("status", {"stage": "retrieving", "detail": "检查已勾选来源文档..."})
+        yield ("token", {"delta": refusal_text})
+        yield ("citations", {"items": []})
+        db.add_message(
+            message_id=message_id,
+            session_id=session_id,
+            role="assistant",
+            content=refusal_text,
+            scoped_source_ids=packed.scoped_source_ids,
+            grounding_mode=packed.grounding_mode,
+            citations=[],
+            provider_id="local_guardrail",
+            model_id="strict_refusal",
+        )
+        yield (
+            "done",
+            {
+                "message_id": message_id,
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "estimated_cost_usd": 0.0},
+            },
+        )
+        return
+
     has_embedding_slot = gateway.try_resolve_embedding_target() is not None
     retrieval_strategy = (
         "zero_loss"
@@ -403,6 +575,7 @@ async def run_grounded_chat_stream(
             scoped_source_ids=valid_ids,
             query=query,
             zero_loss_token_limit=zero_loss_token_limit,
+            include_scanned_page_placeholders=bool(attach_images),
         )
         doc_names = "、".join(f"《{m['document_name']}》" for m in packed.source_manifest[:3])
         if len(packed.source_manifest) > 3:
@@ -445,6 +618,7 @@ async def run_grounded_chat_stream(
             docs=scoped_docs,
             selected_units=nav_result.units,
             grounding_mode="tree_hybrid",
+            include_scanned_page_placeholders=bool(attach_images),
         )
 
     # Fetch previous messages (excluding the just-inserted current user query if already saved)
@@ -452,7 +626,12 @@ async def run_grounded_chat_stream(
     if prior_messages and prior_messages[-1]["role"] == "user" and prior_messages[-1]["content"] == query:
         prior_messages = prior_messages[:-1]
 
-    messages = build_chat_messages(packed=packed, history=prior_messages, query=query)
+    messages = build_chat_messages(
+        packed=packed,
+        history=prior_messages,
+        query=query,
+        attached_page_images=attach_images or None,
+    )
 
     yield (
         "status",
@@ -578,7 +757,16 @@ async def run_grounded_chat_stream(
 
     # Estimate tokens locally if upstream provider omitted usage in stream
     if prompt_tokens <= 0:
-        prompt_tokens = sum(count_tokens(m["content"]) for m in messages)
+        for m in messages:
+            c = m.get("content")
+            if isinstance(c, str):
+                prompt_tokens += count_tokens(c)
+            elif isinstance(c, list):
+                for part in c:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        prompt_tokens += count_tokens(str(part.get("text", "")))
+                    elif isinstance(part, dict) and part.get("type") == "image_url":
+                        prompt_tokens += 600
     if completion_tokens <= 0:
         completion_tokens = count_tokens(final_content) + count_tokens(final_reasoning or "")
 

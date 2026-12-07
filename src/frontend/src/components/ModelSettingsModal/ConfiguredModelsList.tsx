@@ -98,32 +98,32 @@ export function ConfiguredModelsList({
                       <span className="text-xs font-semibold text-foreground">
                         {provider.name}
                       </span>
-                      <Badge variant="accent" className="text-[10px]">
+                      <Badge variant="accent" className="text-[12px]">
                         {vendorLabel}
                       </Badge>
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">
                         {provider.id}
                       </code>
                       {provider.has_api_key ? (
-                        <Badge variant="zeroloss" className="text-[10px]">
+                        <Badge variant="zeroloss" className="text-[12px]">
                           <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                           已托管 {provider.masked_key}
                         </Badge>
                       ) : (
-                        <Badge variant="neutral" className="text-[10px]">
+                        <Badge variant="neutral" className="text-[12px]">
                           <KeyRound className="h-3 w-3" aria-hidden="true" />
                           无密钥模式
                         </Badge>
                       )}
                     </div>
-                    <div className="font-mono text-[11px] text-muted-foreground break-all">
+                    <div className="font-mono text-[12px] text-muted-foreground break-all">
                       {provider.base_url}
                     </div>
                   </div>
 
                   {/* Quick Actions or Inline Delete Confirm */}
                   {isConfirming ? (
-                    <div className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive-bg/70 px-2.5 py-1 text-[11px]">
+                    <div className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive-bg/70 px-2.5 py-1 text-[12px]">
                       <span className="text-destructive font-medium">
                         确认删除并清除凭据？
                       </span>
@@ -174,7 +174,7 @@ export function ConfiguredModelsList({
                 </div>
 
                 {/* Bound Task Slots + Enabled Models */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[12px]">
                   <div className="flex flex-wrap items-center gap-1">
                     <span className="text-muted-foreground">已启用模型：</span>
                     {provider.models.length === 0 ? (
@@ -183,7 +183,7 @@ export function ConfiguredModelsList({
                       provider.models.map((m) => (
                         <code
                           key={m}
-                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-secondary-foreground"
+                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-secondary-foreground"
                         >
                           {m}
                         </code>
@@ -195,7 +195,7 @@ export function ConfiguredModelsList({
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="text-muted-foreground">绑定槽位：</span>
                       {boundSlots.map((label) => (
-                        <Badge key={label} variant="hybrid" className="text-[10px]">
+                        <Badge key={label} variant="hybrid" className="text-[12px]">
                           {label}
                         </Badge>
                       ))}

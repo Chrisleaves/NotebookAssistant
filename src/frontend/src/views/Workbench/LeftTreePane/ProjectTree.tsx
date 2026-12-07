@@ -20,8 +20,12 @@ import {
   updateSourceScope,
   uploadSourcesBrowser,
 } from '@/api/endpoints/tree';
-import { pickFiles } from '@/api/tauriBridge';
-import { ApiError, type NotebookTreeResponse, type TreeFileNode, type TreeNode } from '@/api/types';
+import {
+  isTauriRuntime,
+  partitionSupportedSourcePaths,
+  pickFiles,
+} from '@/api/tauriBridge';
+import type { NotebookTreeResponse, TreeFileNode, TreeNode } from '@/api/types';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { TreeNodeRow } from '@/views/Workbench/LeftTreePane/TreeNodeRow';
@@ -44,6 +48,8 @@ interface ProjectTreeProps {
   tree: NotebookTreeResponse | undefined;
   isLoading: boolean;
   onRefresh: () => void;
+  nativeDragOver?: boolean;
+  nativeImporting?: boolean;
 }
 
 function collectSourceFiles(nodes: TreeNode[]): TreeFileNode[] {
@@ -55,11 +61,17 @@ function collectSourceFiles(nodes: TreeNode[]): TreeFileNode[] {
   return out;
 }
 
-export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectTreeProps) {
+export function ProjectTree({
+  notebookId,
+  tree,
+  isLoading,
+  onRefresh,
+  nativeDragOver = false,
+  nativeImporting = false,
+}: ProjectTreeProps) {
   const queryClient = useQueryClient();
   const { syncFromTree, setScope, selectedSourceIds, totalTokens } = useScopeStore();
-  const { activeTabId, openDocumentTab, openGraphTab, closeTab, openVisionConfirm } =
-    useWorkbenchStore();
+  const { activeTabId, openDocumentTab, openGraphTab, closeTab } = useWorkbenchStore();
 
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
     'sources/specs': true,
@@ -157,13 +169,30 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
     }
   };
 
+  // Pure browser HTML5 drag-drop fallback (in Tauri runtime, Workbench handles OS native onDragDropEvent)
   const handleDropFiles = async (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
+    if (isTauriRuntime()) {
+      return;
+    }
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length === 0) return;
+
+    const { supported, unsupported } = partitionSupportedSourcePaths(files.map((f) => f.name));
+    if (unsupported.length > 0) {
+      pushToast(
+        `已跳过 ${unsupported.length} 份不支持格式的文件`,
+        'warning',
+        `仅支持 .pdf / .docx / .pptx / .md：${unsupported.join('、')}`
+      );
+    }
+    const supportedSet = new Set(supported);
+    const validFiles = files.filter((f) => supportedSet.has(f.name.trim()));
+    if (validFiles.length === 0) return;
+
     try {
-      const res = await uploadSourcesBrowser(notebookId, files, 'sources');
+      const res = await uploadSourcesBrowser(notebookId, validFiles, 'sources');
       invalidateTree();
       if (res.imported.length > 0) {
         pushToast(`拖拽导入 ${res.imported.length} 份文档并已纳入作用域`, 'success');
@@ -186,38 +215,15 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
   };
 
   const reindexMutation = useMutation({
-    mutationFn: ({
-      documentId,
-      enableVision,
-      visionPages,
-    }: {
-      documentId: string;
-      enableVision: boolean;
-      visionPages?: number[];
-    }) => reindexSource(notebookId, documentId, { enable_vision: enableVision, vision_pages: visionPages }),
+    mutationFn: ({ documentId }: { documentId: string }) =>
+      reindexSource(notebookId, documentId, { enable_vision: false }),
     onSuccess: (_data, vars) => {
       invalidateTree();
       void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, vars.documentId] });
-      pushToast(
-        vars.enableVision ? '视觉兜底识别完成并已缓存' : '文档已重新解析索引',
-        'success'
-      );
+      pushToast('文档已重新解析索引', 'success');
     },
-    onError: (err, vars) => {
-      if (err instanceof ApiError && err.code === 'VISION_CONFIRMATION_REQUIRED') {
-        const pages = Array.isArray(err.details?.scanned_pages)
-          ? (err.details?.scanned_pages as number[])
-          : [];
-        const file = allSourceFiles.find((f) => f.id === vars.documentId);
-        openVisionConfirm({
-          documentId: vars.documentId,
-          documentName: file?.name || vars.documentId,
-          scannedPages: pages.length > 0 ? pages : file?.scanned_pages || [],
-          source: 'manual',
-        });
-        return;
-      }
-      pushToast('重新解析失败', 'error', (err as Error).message);
+    onError: (err: Error) => {
+      pushToast('重新解析失败', 'error', err.message);
     },
   });
 
@@ -309,17 +315,7 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
             }
             onOpenFile={handleOpenFile}
             onToggleScope={handleToggleScope}
-            onRequestVision={(file) =>
-              openVisionConfirm({
-                documentId: file.id,
-                documentName: file.name,
-                scannedPages: file.scanned_pages,
-                source: 'manual',
-              })
-            }
-            onReindex={(file) =>
-              reindexMutation.mutate({ documentId: file.id, enableVision: false })
-            }
+            onReindex={(file) => reindexMutation.mutate({ documentId: file.id })}
             onCreateNoteInDir={(dir) => {
               setPromptValue('');
               setPromptModal({ kind: 'note', parentDir: dir });
@@ -343,39 +339,47 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
 
   const allSourcesChecked =
     allSourceFiles.length > 0 && allSourceFiles.every((f) => selectedSourceIds.includes(f.id));
+  const showDropOverlay = dragOver || nativeDragOver;
 
   return (
     <aside
       aria-label="工程项目树与来源作用域"
       onDragOver={(e) => {
+        if (isTauriRuntime()) return;
         e.preventDefault();
         setDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (isTauriRuntime()) return;
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDragOver(false);
+      }}
       onDrop={(e) => void handleDropFiles(e)}
       className={cn(
-        'flex h-full flex-col bg-sidebar select-none transition-colors',
-        dragOver && 'ring-2 ring-inset ring-accent bg-accent-soft/30'
+        'relative flex h-full flex-col bg-sidebar select-none transition-colors',
+        showDropOverlay && 'bg-accent-soft/25'
       )}
     >
       {/* Top Action Bar */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-2.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="flex h-[40px] shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
+        <span className="min-w-0 truncate whitespace-nowrap text-[12.5px] font-semibold tracking-wide text-secondary-foreground">
           工程目录树
         </span>
-        <div className="flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0">
           <Button
             variant="ghost"
             size="icon-sm"
+            className="h-6 w-6"
             onClick={() => void handleImportClick('sources')}
             aria-label="导入原始来源文件"
             title="导入 PDF / Word / PPT / MD 来源"
           >
-            <Upload className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+            <Upload className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
+            className="h-6 w-6"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'note', parentDir: 'notes' });
@@ -383,11 +387,12 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
             aria-label="新建 Markdown 笔记"
             title="新建 Markdown 笔记"
           >
-            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
+            className="h-6 w-6"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'folder', parentDir: 'sources' });
@@ -395,7 +400,7 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
             aria-label="新建目录"
             title="在 sources/ 下新建文件夹"
           >
-            <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+            <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
@@ -404,47 +409,48 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
             data-testid="tree-graph-btn"
             aria-label="打开关系图谱"
             title="打开双链关系图谱 (Graph View)"
-            className={cn(activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
+            className={cn('h-6 w-6', activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
           >
-            <Network className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+            <Network className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
+            className="h-6 w-6"
             onClick={onRefresh}
             aria-label="刷新目录树"
             title="刷新目录树"
           >
-            <RefreshCw className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
           </Button>
         </div>
       </div>
 
       {/* Tree Scroll Area */}
-      <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-3" role="tree">
+      <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4" role="tree">
         {isLoading && !tree ? (
-          <div className="space-y-1.5 px-2">
+          <div className="space-y-2 px-2">
             {Array.from({ length: 6 }).map((_, idx) => (
-              <div key={idx} className="h-6 animate-pulse rounded bg-muted" />
+              <div key={idx} className="h-7 animate-pulse rounded-lg bg-muted" />
             ))}
           </div>
         ) : (
           <>
             {/* Zone 1: Sources */}
             <section>
-              <div className="flex items-center justify-between px-1.5 py-1">
+              <div className="flex items-center justify-between gap-1 px-1.5 py-1">
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, sources: !z.sources }))}
-                  className="flex items-center gap-1 text-[11px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex min-w-0 items-center gap-1 text-[12.5px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.sources ? (
-                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   )}
-                  <span>Sources 原始来源</span>
-                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <span className="truncate whitespace-nowrap">Sources 来源</span>
+                  <span className="shrink-0 font-mono text-[12px] text-muted-foreground tabular-nums">
                     ({selectedSourceIds.length}/{allSourceFiles.length})
                   </span>
                 </button>
@@ -452,24 +458,24 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
                   <button
                     type="button"
                     onClick={handleToggleAllSources}
-                    className="text-[10.5px] font-medium text-accent hover:underline cursor-pointer"
+                    className="shrink-0 whitespace-nowrap text-[12px] font-medium text-accent hover:underline cursor-pointer"
                   >
                     {allSourcesChecked ? '全不选' : '全选'}
                   </button>
                 )}
               </div>
               {zoneOpen.sources && (
-                <div className="mt-0.5 space-y-0.5">
+                <div className="mt-1 space-y-0.5">
                   {tree && tree.zones.sources.length > 0 ? (
                     renderNodes(tree.zones.sources)
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleImportClick('sources')}
-                      className="mx-1.5 mt-1 flex w-[calc(100%-12px)] flex-col items-center justify-center rounded-md border border-dashed border-border-strong px-3 py-4 text-center text-[11px] text-muted-foreground hover:border-accent hover:text-foreground transition-colors cursor-pointer"
+                      className="mx-1 mt-1 flex w-[calc(100%-8px)] flex-col items-center justify-center rounded-xl border border-dashed border-border-strong bg-elevated/50 px-3 py-5 text-center text-[13px] text-secondary-foreground hover:border-accent hover:text-foreground transition-colors cursor-pointer"
                     >
-                      <Upload className="mb-1 h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                      点击或拖拽导入 PDF / DOCX / PPTX
+                      <Upload className="mb-1.5 h-4 w-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
+                      点击或拖入 PDF / DOCX / PPTX / MD
                     </button>
                   )}
                 </div>
@@ -482,12 +488,12 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, notes: !z.notes }))}
-                  className="flex items-center gap-1 text-[11px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex items-center gap-1.5 text-[12.5px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.notes ? (
-                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   <span>Notes 双链笔记</span>
                 </button>
@@ -497,17 +503,17 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
                     setPromptValue('');
                     setPromptModal({ kind: 'note', parentDir: 'notes' });
                   }}
-                  className="text-[10.5px] font-medium text-accent hover:underline cursor-pointer"
+                  className="text-[12px] font-medium text-accent hover:underline cursor-pointer"
                 >
                   + 新建
                 </button>
               </div>
               {zoneOpen.notes && (
-                <div className="mt-0.5 space-y-0.5">
+                <div className="mt-1 space-y-0.5">
                   {tree && tree.zones.notes.length > 0 ? (
                     renderNodes(tree.zones.notes)
                   ) : (
-                    <p className="px-4 py-2 text-[11px] text-muted-foreground">暂无 Markdown 笔记</p>
+                    <p className="px-4 py-2 text-[12.5px] text-muted-foreground">暂无 Markdown 笔记</p>
                   )}
                 </div>
               )}
@@ -519,23 +525,23 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, studio: !z.studio }))}
-                  className="flex items-center gap-1 text-[11px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex items-center gap-1.5 text-[12.5px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.studio ? (
-                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  <Sparkles className="h-3 w-3 text-warning" aria-hidden="true" />
+                  <Sparkles className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
                   <span>Studio 产物</span>
                 </button>
               </div>
               {zoneOpen.studio && (
-                <div className="mt-0.5 space-y-0.5">
+                <div className="mt-1 space-y-0.5">
                   {tree && tree.zones.studio.length > 0 ? (
                     renderNodes(tree.zones.studio)
                   ) : (
-                    <p className="px-4 py-2 text-[11px] text-muted-foreground">暂无 Studio 产物</p>
+                    <p className="px-4 py-2 text-[12.5px] text-muted-foreground">暂无 Studio 产物</p>
                   )}
                 </div>
               )}
@@ -545,20 +551,41 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
       </div>
 
       {/* Bottom Drag Hint & Scope Summary Strip */}
-      <div className="shrink-0 border-t border-border bg-elevated/60 px-3 py-2 text-[11px] text-secondary-foreground">
-        <div className="flex items-center justify-between tabular-nums">
-          <span>已勾选作用域：{selectedSourceIds.length} 份</span>
-          <span className="font-mono text-muted-foreground">{formatTokenCount(totalTokens)} tok</span>
+      <div className="shrink-0 border-t border-border bg-elevated/70 px-3 py-2.5 text-[12.5px] text-secondary-foreground">
+        <div className="flex items-center justify-between gap-2 whitespace-nowrap tabular-nums">
+          <span className="truncate">已选作用域：{selectedSourceIds.length} 份</span>
+          <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+            {formatTokenCount(totalTokens)} tok
+          </span>
         </div>
         <button
           type="button"
           onClick={() => void handleImportClick('sources')}
-          className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded border border-border bg-elevated py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors cursor-pointer"
+          disabled={nativeImporting}
+          className="mt-2 flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-elevated px-2 py-1.5 text-[12.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer disabled:opacity-60"
         >
-          <Upload className="h-3 w-3" strokeWidth={1.6} aria-hidden="true" />
-          导入 / 拖拽文档到 Sources
+          <Upload className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.7} aria-hidden="true" />
+          <span className="truncate">
+            {nativeImporting ? '正在导入并解析...' : '导入 / 拖入文档'}
+          </span>
         </button>
       </div>
+
+      {/* Ink-Wash Drag & Drop Overlay */}
+      {showDropOverlay && (
+        <div
+          data-testid="tree-drop-overlay"
+          className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-accent bg-elevated/92 px-4 text-center shadow-popover backdrop-blur-md animate-in fade-in duration-150"
+        >
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+            <Upload className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
+          </div>
+          <div className="text-[15px] font-semibold text-foreground">松手即刻导入 Sources</div>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-secondary-foreground">
+            支持 .pdf · .docx · .pptx · .md 文档，自动归入目录树并纳入作用域
+          </p>
+        </div>
+      )}
 
       {/* Create Note / Folder / Rename Modal */}
       <Dialog open={Boolean(promptModal)} onOpenChange={(v) => !v && setPromptModal(null)}>

@@ -607,7 +607,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   focusOnNode(first);
                 }
               }}
-              className="h-7 pl-6 pr-6 text-[11.5px]"
+              className="h-7 pl-6 pr-6 text-[12.5px]"
             />
             {searchQuery && (
               <button
@@ -660,7 +660,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   aria-pressed={item.checked}
                   onClick={item.toggle}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap',
                     item.checked
                       ? meta.badgeClass
                       : 'border-border bg-canvas text-muted-foreground opacity-60 hover:opacity-90'
@@ -668,7 +668,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 >
                   <span className={cn('h-2 w-2 rounded-full shrink-0', meta.dotClass)} />
                   <span>{meta.shortLabel}</span>
-                  <span className="font-mono text-[10px] opacity-80 tabular-nums">{item.count}</span>
+                  <span className="font-mono text-[12px] opacity-80 tabular-nums">{item.count}</span>
                 </button>
               );
             })}
@@ -686,7 +686,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 : '当前：单击节点驻留详情卡检视邻居（点击切换为单击直达）'
             }
             className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+              'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap',
               clickMode === 'inspect'
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-border bg-canvas text-secondary-foreground hover:bg-muted'
@@ -706,7 +706,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
             >
               <ZoomOut className="h-3 w-3" aria-hidden="true" />
             </Button>
-            <span className="min-w-[38px] text-center font-mono text-[10.5px] text-secondary-foreground tabular-nums">
+            <span className="min-w-[38px] text-center font-mono text-[12px] text-secondary-foreground tabular-nums">
               {Math.round(zoom * 100)}%
             </span>
             <Button
@@ -995,7 +995,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
         )}
 
         {/* Bottom-Left Compact Legend & Telemetry Pill */}
-        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-elevated/90 px-2.5 py-1.5 text-[10.5px] text-secondary-foreground shadow-subtle backdrop-blur-sm">
+        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-elevated/90 px-2.5 py-1.5 text-[12px] text-secondary-foreground shadow-subtle backdrop-blur-sm">
           <span className="font-mono tabular-nums">
             {visibleNodes.length} 节点 · {visibleEdges.length} 连线
           </span>
@@ -1026,17 +1026,17 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 <div className="flex items-center gap-1.5">
                   <Badge
                     variant="neutral"
-                    className={cn('text-[10px] py-0', KIND_META[activeNode.kind].badgeClass)}
+                    className={cn('text-[12px] py-0', KIND_META[activeNode.kind].badgeClass)}
                   >
                     {KIND_META[activeNode.kind].shortLabel}
                   </Badge>
                   {activeNode.artifact_type && (
-                    <Badge variant="neutral" className="font-mono text-[9.5px] py-0">
+                    <Badge variant="neutral" className="font-mono text-[12px] py-0">
                       {activeNode.artifact_type}
                     </Badge>
                   )}
                   {!activeNode.exists && (
-                    <Badge variant="warning" className="text-[9.5px] py-0">
+                    <Badge variant="warning" className="text-[12px] py-0">
                       未创建
                     </Badge>
                   )}
@@ -1045,7 +1045,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   {activeNode.label}
                 </h4>
                 {activeNode.rel_path && (
-                  <p className="truncate font-mono text-[10px] text-muted-foreground" title={activeNode.rel_path}>
+                  <p className="truncate font-mono text-[12px] text-muted-foreground" title={activeNode.rel_path}>
                     {activeNode.rel_path}
                   </p>
                 )}
@@ -1082,26 +1082,26 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 <div className="font-mono text-xs font-semibold text-foreground tabular-nums">
                   {activeNode.degree}
                 </div>
-                <div className="text-[9.5px] text-muted-foreground">总连接</div>
+                <div className="text-[12px] text-muted-foreground">总连接</div>
               </div>
               <div>
                 <div className="font-mono text-xs font-semibold text-foreground tabular-nums">
                   {activeNode.in_degree}
                 </div>
-                <div className="text-[9.5px] text-muted-foreground">入度 (反链)</div>
+                <div className="text-[12px] text-muted-foreground">入度 (反链)</div>
               </div>
               <div>
                 <div className="font-mono text-xs font-semibold text-foreground tabular-nums">
                   {activeNode.out_degree}
                 </div>
-                <div className="text-[9.5px] text-muted-foreground">出度 (外链)</div>
+                <div className="text-[12px] text-muted-foreground">出度 (外链)</div>
               </div>
             </div>
 
             {/* Incident Edges / Wikilink Context Snippets */}
             {incidentEdges.length > 0 && (
               <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
                   关联上下文 ({incidentEdges.length})
                 </div>
                 {incidentEdges.slice(0, 6).map((edge) => {
@@ -1112,23 +1112,23 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   return (
                     <div
                       key={edge.id}
-                      className="rounded-md border border-border/80 bg-canvas/70 px-2 py-1.5 text-[10.5px] space-y-0.5"
+                      className="rounded-md border border-border/80 bg-canvas/70 px-2 py-1.5 text-[12px] space-y-0.5"
                     >
                       <button
                         type="button"
                         onClick={() => focusOnNode(peer.id)}
                         className="flex w-full items-center gap-1 text-left font-medium text-foreground hover:text-accent cursor-pointer"
                       >
-                        <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground">
+                        <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
                           {isOut ? '→' : '←'}
                         </span>
                         <span className="truncate flex-1">{peer.label}</span>
-                        <span className="shrink-0 text-[9.5px] text-muted-foreground">
+                        <span className="shrink-0 text-[12px] text-muted-foreground">
                           {EDGE_KIND_META[edge.kind].label.split(' ')[0]}
                         </span>
                       </button>
                       {edge.context_snippet && (
-                        <p className="line-clamp-2 text-[10px] leading-snug text-muted-foreground">
+                        <p className="line-clamp-2 text-[12px] leading-snug text-muted-foreground">
                           {edge.context_snippet}
                         </p>
                       )}
@@ -1202,7 +1202,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
               )}
             </div>
             {activeNode.exists && (
-              <div className="flex items-center justify-between text-[9.5px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[12px] text-muted-foreground">
                 <span>拖拽节点可固定位置</span>
                 <span className="inline-flex items-center gap-0.5">
                   <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />

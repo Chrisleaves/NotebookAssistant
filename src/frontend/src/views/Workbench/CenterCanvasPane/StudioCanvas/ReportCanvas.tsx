@@ -46,6 +46,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/controls';
 import { pushToast } from '@/components/ui/toast';
+import { ensureModelConfigured, triggerApiKeyAlertIfMatched } from '@/lib/modelGuard';
 import { cn } from '@/lib/utils';
 
 interface ReportCanvasProps {
@@ -162,6 +163,9 @@ export function ReportCanvas({
       return;
     }
 
+    const modelReady = await ensureModelConfigured(queryClient, 'chat');
+    if (!modelReady) return;
+
     const controller = new AbortController();
     startReportStream(draft.tabId, controller);
 
@@ -185,7 +189,9 @@ export function ReportCanvas({
             setReportCritic(draft.tabId, evt.data);
           } else if (evt.event === 'error') {
             failReportStream(draft.tabId, evt.data.message);
-            pushToast('报告生成中断', 'error', evt.data.message);
+            if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
+              pushToast('报告生成中断', 'error', evt.data.message);
+            }
           } else if (evt.event === 'done') {
             finishReportStream(draft.tabId, evt.data.artifact_id, evt.data.rel_path);
             replaceTabIdentity(draft.tabId, {
@@ -214,7 +220,9 @@ export function ReportCanvas({
       } else {
         const msg = (err as Error).message || '报告生成失败';
         failReportStream(draft.tabId, msg);
-        pushToast('报告生成失败', 'error', msg);
+        if (!triggerApiKeyAlertIfMatched(err)) {
+          pushToast('报告生成失败', 'error', msg);
+        }
       }
     }
   };
@@ -234,7 +242,16 @@ export function ReportCanvas({
       draft && draft.citations.length > 0
         ? draft.citations
         : detailQuery.data?.citations ?? [];
-    return raw.map((c) => toFullCitation(c));
+    const seen = new Set<string>();
+    const out: CitationObject[] = [];
+    for (const item of raw) {
+      const full = toFullCitation(item);
+      const key = `${full.document_id}::${full.page_no}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(full);
+    }
+    return out;
   }, [draft, detailQuery.data?.citations]);
 
   const criticReport: CriticReport | null =
@@ -298,7 +315,7 @@ export function ReportCanvas({
             <Badge variant="accent">Step 1 / 2</Badge>
           </div>
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-secondary-foreground cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-[12px] text-secondary-foreground cursor-pointer">
               <Switch
                 checked={draft.strictVerify}
                 onCheckedChange={(v) => updateReportOutline(draft.tabId, { strictVerify: v })}
@@ -326,7 +343,7 @@ export function ReportCanvas({
             )}
 
             <div className="rounded-lg border border-border bg-elevated p-4 space-y-2.5 shadow-subtle">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <label className="block text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
                 报告标题
               </label>
               <Input
@@ -335,10 +352,10 @@ export function ReportCanvas({
                 className="text-sm font-semibold"
                 aria-label="报告标题"
               />
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[12px] text-muted-foreground">
                 <span>依据来源 ({draft.sourceIds.length})：</span>
                 {draft.sourceIds.map((sid) => (
-                  <Badge key={sid} variant="neutral" className="font-mono text-[10px]">
+                  <Badge key={sid} variant="neutral" className="font-mono text-[12px]">
                     {sourceNameMap.get(sid) || sid}
                   </Badge>
                 ))}
@@ -362,7 +379,7 @@ export function ReportCanvas({
                   className="rounded-lg border border-border bg-elevated p-3.5 space-y-2.5 shadow-subtle"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-soft font-mono text-[10.5px] font-semibold text-accent tabular-nums">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-soft font-mono text-[12px] font-semibold text-accent tabular-nums">
                       {idx + 1}
                     </span>
                     <Input
@@ -412,12 +429,12 @@ export function ReportCanvas({
                   />
 
                   {sec.mapped_source_ids.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-1 text-[12px] text-muted-foreground">
                       <span>拟引用来源：</span>
                       {sec.mapped_source_ids.map((sid) => (
                         <span
                           key={sid}
-                          className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[10px]"
+                          className="rounded border border-border bg-canvas px-1.5 py-0.5 font-mono text-[12px]"
                         >
                           {sourceNameMap.get(sid) || sid}
                         </span>
@@ -538,7 +555,7 @@ export function ReportCanvas({
                 style={{ width: `${Math.round(draft.progress * 100)}%` }}
               />
             </div>
-            <span className="font-mono text-[11px] tabular-nums">
+            <span className="font-mono text-[12px] tabular-nums">
               {Math.round(draft.progress * 100)}%
             </span>
           </div>
@@ -567,7 +584,7 @@ export function ReportCanvas({
 
       {/* Exported Banner */}
       {exportedPath && (
-        <div className="flex items-center justify-between gap-2 border-b border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-4 py-1.5 text-[11.5px] text-grounding-zeroloss">
+        <div className="flex items-center justify-between gap-2 border-b border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-4 py-1.5 text-[12.5px] text-grounding-zeroloss">
           <span className="truncate">
             已导出文档：<code className="font-mono">{exportedPath.rel}</code>
           </span>
@@ -587,7 +604,7 @@ export function ReportCanvas({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showToc && headings.length > 0 && (
           <aside className="flex w-44 shrink-0 flex-col border-r border-border bg-sidebar/70 p-3 overflow-y-auto">
-            <div className="mb-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
               报告目录
             </div>
             <nav className="space-y-1">
@@ -596,7 +613,7 @@ export function ReportCanvas({
                   key={`${h.text}-${i}`}
                   style={{ paddingLeft: `${(h.level - 1) * 10}px` }}
                   className={cn(
-                    'truncate rounded px-1.5 py-1 text-[11.5px] text-secondary-foreground',
+                    'truncate rounded px-1.5 py-1 text-[12.5px] text-secondary-foreground',
                     h.level === 1 && 'font-semibold text-foreground'
                   )}
                   title={h.text}
@@ -639,7 +656,7 @@ export function ReportCanvas({
                   )}
                 </button>
                 {criticOpen && (
-                  <div className="border-t border-current/15 px-3 py-2 text-[11.5px]">
+                  <div className="border-t border-current/15 px-3 py-2 text-[12.5px]">
                     {criticReport.removed_claims.length > 0 ? (
                       <ul className="list-disc pl-4 space-y-1">
                         {criticReport.removed_claims.map((claim, idx) => (
@@ -665,7 +682,7 @@ export function ReportCanvas({
             {/* References Footer */}
             {citations.length > 0 && (
               <section className="border-t border-border pt-4 space-y-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
                   参考出处与原文定位（点击直达 PDF / Office 原文）
                 </div>
                 <div className="flex flex-wrap gap-1.5">

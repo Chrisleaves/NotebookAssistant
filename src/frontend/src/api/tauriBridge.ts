@@ -170,3 +170,86 @@ export async function watchNotebookDir(
     void invokeTauri<void>('unwatch_notebook_dir', { notebook_id: notebookId }).catch(() => {});
   };
 }
+
+export const SUPPORTED_SOURCE_EXTENSIONS = ['.pdf', '.docx', '.pptx', '.md'] as const;
+
+export interface PartitionedDropPaths {
+  supported: string[];
+  unsupported: string[];
+}
+
+export function partitionSupportedSourcePaths(paths: string[]): PartitionedDropPaths {
+  const supported: string[] = [];
+  const unsupported: string[] = [];
+  for (const raw of paths) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const dotIdx = trimmed.lastIndexOf('.');
+    const ext = dotIdx >= 0 ? trimmed.slice(dotIdx).toLowerCase() : '';
+    if ((SUPPORTED_SOURCE_EXTENSIONS as readonly string[]).includes(ext)) {
+      supported.push(trimmed);
+    } else {
+      unsupported.push(trimmed);
+    }
+  }
+  return { supported, unsupported };
+}
+
+export type NativeDragDropEvent =
+  | { type: 'enter'; paths: string[]; position: { x: number; y: number } }
+  | { type: 'over'; position: { x: number; y: number } }
+  | { type: 'drop'; paths: string[]; position: { x: number; y: number } }
+  | { type: 'leave' };
+
+/**
+ * 监听 Tauri 2.0 WebView 原生文件拖拽事件（enter / over / drop / leave）。
+ * 自动将物理像素坐标按 devicePixelRatio 换算为 CSS 逻辑坐标；纯浏览器环境下优雅降级为 no-op。
+ */
+export async function listenNativeFileDrop(
+  handler: (event: NativeDragDropEvent) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+    const webview = getCurrentWebview();
+    const unlisten = await webview.onDragDropEvent((evt) => {
+      const payload = evt.payload;
+      const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
+      if (payload.type === 'enter') {
+        handler({
+          type: 'enter',
+          paths: payload.paths ?? [],
+          position: {
+            x: (payload.position?.x ?? 0) / dpr,
+            y: (payload.position?.y ?? 0) / dpr,
+          },
+        });
+      } else if (payload.type === 'over') {
+        handler({
+          type: 'over',
+          position: {
+            x: (payload.position?.x ?? 0) / dpr,
+            y: (payload.position?.y ?? 0) / dpr,
+          },
+        });
+      } else if (payload.type === 'drop') {
+        handler({
+          type: 'drop',
+          paths: payload.paths ?? [],
+          position: {
+            x: (payload.position?.x ?? 0) / dpr,
+            y: (payload.position?.y ?? 0) / dpr,
+          },
+        });
+      } else {
+        handler({ type: 'leave' });
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}

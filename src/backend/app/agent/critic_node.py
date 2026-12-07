@@ -27,11 +27,11 @@ CRITIC_SYSTEM_PROMPT = """你是极严格的低幻觉核查审计员（借鉴 ra
     {
       "claim": "拆解后的单条事实断言",
       "verdict": "SUPPORTED | PARTIAL | UNSUPPORTED",
-      "evidence_anchors": ["S1-P1-B1"],
+      "evidence_anchors": ["S1-P1"],
       "reason": "简短核查理由"
     }
   ],
-  "revised_answer": "若存在 UNSUPPORTED 或夸大的 PARTIAL 断言，请给出删除无依据断言、仅保留原文直接支持部分的修订版回答（保留原文短锚点 [S1-P1-B1]）；若全部 SUPPORTED，可设为 null。"
+  "revised_answer": "若存在 UNSUPPORTED 或夸大的 PARTIAL 断言，请给出删除无依据断言、仅保留原文直接支持部分的修订版回答（保留原文页级锚点 [S1-P1]）；若全部 SUPPORTED，可设为 null。"
 }
 
 铁律：

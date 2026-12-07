@@ -6,8 +6,11 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
+  Info,
+  LayoutList,
   Loader2,
   Maximize2,
   Presentation,
@@ -16,10 +19,13 @@ import {
 } from 'lucide-react';
 import { fetchSourcePreview } from '@/api/endpoints/tree';
 import { buildAuthorizedUrl } from '@/api/client';
-import type { SourceMediaImage, SourceUnit } from '@/api/types';
+import { isTauriRuntime, openWithDefaultApp } from '@/api/tauriBridge';
+import type { PptxRenderEngine, SourceMediaImage, SourceUnit } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { PdfCitationViewer } from '@/views/Workbench/CenterCanvasPane/PdfCitationViewer';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { pushToast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -28,6 +34,14 @@ interface OfficePreviewerProps {
   notebookId: string;
   documentId: string;
   fileExt: string;
+  relPath?: string;
+}
+
+function getRenderEngineLabel(engine?: PptxRenderEngine | null): string | null {
+  if (engine === 'powerpoint') return 'PowerPoint 原版渲染';
+  if (engine === 'wps') return 'WPS 原版渲染';
+  if (engine === 'libreoffice') return 'LibreOffice 渲染';
+  return null;
 }
 
 interface LightboxEntry {
@@ -326,8 +340,9 @@ function LightboxModal({
   );
 }
 
-export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePreviewerProps) {
+export function OfficePreviewer({ notebookId, documentId, fileExt, relPath }: OfficePreviewerProps) {
   const targetCitation = useWorkbenchStore((s) => s.targetCitation);
+  const [viewMode, setViewMode] = useState<'slides' | 'structured'>('slides');
   const [highlightedPage, setHighlightedPage] = useState<number | null>(null);
   const [highlightedUnitId, setHighlightedUnitId] = useState<string | null>(null);
   const [lightboxState, setLightboxState] = useState<{
@@ -338,6 +353,10 @@ export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePrevi
   const slideRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const unitRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
+  useEffect(() => {
+    setViewMode('slides');
+  }, [documentId]);
+
   const previewQuery = useQuery({
     queryKey: ['preview', notebookId, documentId],
     queryFn: () => fetchSourcePreview(notebookId, documentId),
@@ -346,6 +365,54 @@ export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePrevi
 
   const isPpt = fileExt === '.pptx';
   const preview = previewQuery.data;
+  const hasNativeSlidesPdf = Boolean(isPpt && preview?.rendered_pdf_url);
+  const effectivePptMode: 'slides' | 'structured' =
+    hasNativeSlidesPdf && viewMode === 'slides' ? 'slides' : 'structured';
+  const engineLabel = getRenderEngineLabel(preview?.render_engine);
+
+  const handleOpenWithDefaultApp = useCallback(async () => {
+    if (!preview) return;
+    const targetPath = preview.abs_path || relPath || '';
+    if (isTauriRuntime() && targetPath) {
+      try {
+        const opened = await openWithDefaultApp(targetPath);
+        if (opened) {
+          pushToast('已调用系统默认软件打开原文件', 'info', preview.name);
+          return;
+        }
+      } catch (err) {
+        pushToast('调用系统默认软件失败', 'error', (err as Error).message);
+        return;
+      }
+    }
+
+    // Pure browser dev mode fallback: fetch authorized raw file and trigger local download
+    if (!preview.raw_url) {
+      pushToast('纯浏览器模式下请前往本地目录打开原文件', 'info', targetPath || preview.name);
+      return;
+    }
+    try {
+      const { url, token } = await buildAuthorizedUrl(preview.raw_url);
+      const isDirect = url.startsWith('blob:') || url.startsWith('data:');
+      const res = await fetch(
+        url,
+        isDirect ? undefined : { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = preview.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15_000);
+      pushToast('已下载原文件，桌面端将直接调用默认软件打开', 'info', preview.name);
+    } catch (err) {
+      pushToast('获取原文件失败', 'error', (err as Error).message);
+    }
+  }, [preview, relPath]);
 
   // Build unified per-slide data (supports slides with text, tables, speaker notes, AND image-only slides)
   const pptSlides = useMemo(() => {
@@ -416,9 +483,10 @@ export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePrevi
     [allLightboxEntries]
   );
 
-  // Page-level citation scroll & pulse highlight
+  // Page-level citation scroll & pulse highlight (for DOCX and PPTX structured view)
   useEffect(() => {
     if (!targetCitation || targetCitation.document_id !== documentId || !preview) return;
+    if (isPpt && effectivePptMode === 'slides') return;
 
     if (isPpt) {
       const pageNo = targetCitation.page_no || 1;
@@ -445,13 +513,17 @@ export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePrevi
     }
     const timer = window.setTimeout(() => setHighlightedUnitId(null), 3200);
     return () => window.clearTimeout(timer);
-  }, [targetCitation, documentId, isPpt, preview]);
+  }, [targetCitation, documentId, isPpt, effectivePptMode, preview]);
 
   if (previewQuery.isLoading) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-[14px] text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
-        正在加载结构化文档预览...
+      <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center text-[14px] text-muted-foreground">
+        <Loader2 className="h-5 w-5 animate-spin text-accent" aria-hidden="true" />
+        <span>
+          {isPpt
+            ? '正在准备高保真原版幻灯片预览（首次打开大型 PPT 将调用本机引擎缓存）...'
+            : '正在加载结构化文档预览...'}
+        </span>
       </div>
     );
   }
@@ -466,10 +538,86 @@ export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePrevi
 
   const totalImages = preview.media_images?.length ?? 0;
 
+  const pptToolbarControls = isPpt ? (
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+      <div
+        role="group"
+        aria-label="幻灯片视图切换"
+        data-testid="pptx-view-switcher"
+        className="inline-flex max-w-full flex-wrap items-center rounded-lg border border-border bg-canvas/90 p-0.5"
+      >
+        <button
+          type="button"
+          data-testid="pptx-mode-slides"
+          disabled={!hasNativeSlidesPdf}
+          title={
+            hasNativeSlidesPdf
+              ? '切换为与 PowerPoint 所见即所得一致的原版幻灯片视图'
+              : '本机未检测到 PowerPoint / WPS / LibreOffice，暂不可用原版渲染'
+          }
+          onClick={() => setViewMode('slides')}
+          className={cn(
+            'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45',
+            effectivePptMode === 'slides'
+              ? 'bg-elevated text-foreground shadow-subtle'
+              : 'text-secondary-foreground hover:text-foreground'
+          )}
+        >
+          <Presentation className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>原版幻灯片视图</span>
+        </button>
+        <button
+          type="button"
+          data-testid="pptx-mode-structured"
+          title="切换为结构化文字与独立配图灯箱视图，便于复制文本"
+          onClick={() => setViewMode('structured')}
+          className={cn(
+            'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+            effectivePptMode === 'structured'
+              ? 'bg-elevated text-foreground shadow-subtle'
+              : 'text-secondary-foreground hover:text-foreground'
+          )}
+        >
+          <LayoutList className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>结构化文本与配图视图</span>
+        </button>
+      </div>
+
+      <Button
+        variant="outline"
+        size="xs"
+        data-testid="pptx-open-external"
+        onClick={() => void handleOpenWithDefaultApp()}
+        title="使用系统默认软件打开原文档"
+      >
+        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>用默认软件打开</span>
+      </Button>
+    </div>
+  ) : null;
+
+  // High-fidelity WYSIWYG Native Slides View (reusing PdfCitationViewer virtualized kernel)
+  if (isPpt && effectivePptMode === 'slides' && preview.rendered_pdf_url) {
+    return (
+      <PdfCitationViewer
+        notebookId={notebookId}
+        documentId={documentId}
+        mode="pptx"
+        pdfUrlOverride={preview.rendered_pdf_url}
+        previewOverride={preview}
+        engineBadge={engineLabel}
+        toolbarExtra={pptToolbarControls}
+      />
+    );
+  }
+
   return (
-    <div className="flex h-full min-w-0 flex-col bg-canvas">
+    <div
+      data-testid={isPpt ? 'pptx-structured-viewer' : 'docx-structured-viewer'}
+      className="flex h-full min-w-0 flex-col bg-canvas"
+    >
       {/* Header */}
-      <div className="flex min-h-[40px] flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-4 py-1.5 text-[13px]">
+      <div className="flex min-h-[42px] flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-4 py-1.5 text-[13px]">
         <div className="flex items-center gap-2 min-w-0">
           {isPpt ? (
             <Presentation className="h-4 w-4 shrink-0 text-warning" strokeWidth={1.65} aria-hidden="true" />
@@ -477,20 +625,43 @@ export function OfficePreviewer({ notebookId, documentId, fileExt }: OfficePrevi
             <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />
           )}
           <span className="truncate font-medium text-foreground">{preview.name}</span>
-          <Badge variant="neutral" className="font-mono tabular-nums">
+          <Badge variant="neutral" className="font-mono tabular-nums shrink-0">
             {isPpt ? `${preview.page_count} 页幻灯片` : `约 ${preview.page_count} 页`}
           </Badge>
           {isPpt && totalImages > 0 && (
-            <Badge variant="accent" className="font-mono tabular-nums">
+            <Badge variant="accent" className="font-mono tabular-nums shrink-0">
               <ImageIcon className="h-3 w-3" aria-hidden="true" />
               {totalImages} 张配图
             </Badge>
           )}
         </div>
-        <span className="hidden md:inline text-[12.5px] text-muted-foreground">
-          点击右栏页码出处可平滑定位{isPpt && totalImages > 0 ? ' · 点击图片可放大预览' : ''}
-        </span>
+        {isPpt ? (
+          pptToolbarControls
+        ) : (
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => void handleOpenWithDefaultApp()}
+            title="使用系统默认软件打开原文档"
+          >
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>用默认软件打开</span>
+          </Button>
+        )}
       </div>
+
+      {/* Subtle non-blocking notice when native PPT engine is unavailable */}
+      {isPpt && !hasNativeSlidesPdf && (
+        <div
+          data-testid="pptx-fallback-notice"
+          className="flex items-center gap-2 border-b border-border/80 bg-sidebar/80 px-4 py-2 text-[12.5px] text-secondary-foreground"
+        >
+          <Info className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            当前环境未启用本机 PowerPoint / WPS / LibreOffice 原版渲染，已自动回退为结构化文字与配图视图（支持复制文字与灯箱查看大图）。
+          </span>
+        </div>
+      )}
 
       {/* Document Content */}
       <div className="min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-7">

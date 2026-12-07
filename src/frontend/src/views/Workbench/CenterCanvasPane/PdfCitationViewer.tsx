@@ -5,15 +5,19 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   AlertTriangle,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   ListTree,
   Loader2,
   Maximize2,
+  Presentation,
+  StickyNote,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { fetchSourcePreview } from '@/api/endpoints/tree';
 import { buildAuthorizedUrl } from '@/api/client';
-import type { SourceTocNode } from '@/api/types';
+import type { SourcePreviewResponse, SourceTocNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { Button } from '@/components/ui/button';
@@ -26,9 +30,19 @@ const MAX_CANVAS_DPR = 1.5;
 const MAX_CANVAS_PIXELS = 4_000_000;
 const VIRTUAL_BUFFER_PAGES = 2;
 
-interface PdfCitationViewerProps {
+export interface PdfCitationViewerProps {
   notebookId: string;
   documentId: string;
+  /** Override PDF stream URL (e.g. backend PowerPoint/WPS/LibreOffice rendered slides PDF). */
+  pdfUrlOverride?: string | null;
+  /** Reuse already-fetched preview metadata when mounted inside OfficePreviewer. */
+  previewOverride?: SourcePreviewResponse;
+  /** Presentation mode adapts labels, 16:9 default ratio, slide thumbnails, and collapsible speaker notes. */
+  mode?: 'pdf' | 'pptx';
+  /** Optional subtle engine badge shown next to page count (e.g. PowerPoint 原版渲染). */
+  engineBadge?: string | null;
+  /** Optional custom controls appended to the viewer toolbar (e.g. view switcher & open externally). */
+  toolbarExtra?: React.ReactNode;
 }
 
 interface PageHighlightState {
@@ -204,12 +218,124 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
   );
 });
 
-export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerProps) {
+const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
+  pdf,
+  pageNumber,
+}: {
+  pdf: PDFDocumentProxy;
+  pageNumber: number;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (inView || !wrapRef.current || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '160px 0px', threshold: 0.01 }
+    );
+    observer.observe(wrapRef.current);
+    return () => observer.disconnect();
+  }, [inView]);
+
+  useEffect(() => {
+    if (!inView) return;
+    let cancelled = false;
+    let loadedPage: PDFPageProxy | null = null;
+    let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+
+    async function drawThumb() {
+      try {
+        const page = await pdf.getPage(pageNumber);
+        loadedPage = page;
+        if (cancelled) {
+          page.cleanup();
+          return;
+        }
+        const baseVp = page.getViewport({ scale: 1 });
+        const targetWidth = 176;
+        const scale = targetWidth / Math.max(100, baseVp.width);
+        const vp = page.getViewport({ scale });
+        const canvas = canvasRef.current;
+        if (!canvas || cancelled) {
+          page.cleanup();
+          return;
+        }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          page.cleanup();
+          return;
+        }
+        canvas.width = Math.max(1, Math.floor(vp.width));
+        canvas.height = Math.max(1, Math.floor(vp.height));
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        renderTask = page.render({ canvasContext: ctx, viewport: vp });
+        await renderTask.promise;
+      } catch {
+        // Ignore cancellation
+      }
+    }
+
+    void drawThumb();
+    return () => {
+      cancelled = true;
+      try {
+        renderTask?.cancel();
+      } catch {
+        // Ignore
+      }
+      try {
+        loadedPage?.cleanup();
+      } catch {
+        // Ignore
+      }
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, [pdf, pageNumber, inView]);
+
+  return (
+    <div
+      ref={wrapRef}
+      className="relative aspect-video w-full overflow-hidden rounded-md border border-border/80 bg-white shadow-subtle"
+    >
+      {inView ? (
+        <canvas ref={canvasRef} className="block h-full w-full object-contain" />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center bg-[#FAF8F4] font-mono text-[11px] text-muted-foreground">
+          {pageNumber}
+        </div>
+      )}
+    </div>
+  );
+});
+
+export function PdfCitationViewer({
+  notebookId,
+  documentId,
+  pdfUrlOverride,
+  previewOverride,
+  mode = 'pdf',
+  engineBadge = null,
+  toolbarExtra,
+}: PdfCitationViewerProps) {
+  const isPptxMode = mode === 'pptx';
   const targetCitation = useWorkbenchStore((s) => s.targetCitation);
 
   const [zoomMode, setZoomMode] = useState<'fit-width' | 'manual'>('fit-width');
   const [manualScale, setManualScale] = useState(1.0);
-  const [basePageSize, setBasePageSize] = useState({ width: 595, height: 842 });
+  const [basePageSize, setBasePageSize] = useState(() =>
+    isPptxMode ? { width: 960, height: 540 } : { width: 595, height: 842 }
+  );
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(true);
@@ -218,6 +344,7 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
   const [outlineTab, setOutlineTab] = useState<'toc' | 'pages'>('toc');
   const [visiblePages, setVisiblePages] = useState<number[]>([1, 2, 3]);
   const [pinnedPage, setPinnedPage] = useState<number | null>(null);
+  const [notesExpanded, setNotesExpanded] = useState(false);
 
   const { ref: scrollViewportRef, width: viewportWidth } = useContainerWidth(680);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -228,11 +355,15 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
     queryKey: ['preview', notebookId, documentId],
     queryFn: () => fetchSourcePreview(notebookId, documentId),
     gcTime: 120_000,
+    enabled: !previewOverride,
   });
+
+  const preview = previewOverride ?? previewQuery.data;
+  const resolvedPdfUrl = pdfUrlOverride ?? preview?.raw_url;
 
   // Load PDF binary with Authorization: Bearer header passthrough + strict destroy on switch/unmount
   useEffect(() => {
-    const rawUrl = previewQuery.data?.raw_url;
+    const rawUrl = resolvedPdfUrl;
     if (!rawUrl) return;
 
     let cancelled = false;
@@ -267,11 +398,14 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
           const p1 = await doc.getPage(1);
           if (!cancelled) {
             const vp = p1.getViewport({ scale: 1 });
-            setBasePageSize({ width: vp.width || 595, height: vp.height || 842 });
+            setBasePageSize({
+              width: vp.width || (isPptxMode ? 960 : 595),
+              height: vp.height || (isPptxMode ? 540 : 842),
+            });
           }
           p1.cleanup();
         } catch {
-          // Keep standard A4 fallback dimensions
+          // Keep default fallback dimensions
         }
 
         if (!cancelled) {
@@ -293,9 +427,8 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
         void loadedDoc.destroy();
       }
     };
-  }, [previewQuery.data?.raw_url, documentId]);
+  }, [resolvedPdfUrl, documentId, isPptxMode]);
 
-  const preview = previewQuery.data;
   const pageCount = pdfDoc?.numPages || preview?.page_count || 0;
 
   // Compute responsive Fit-Width scale so narrow windows never clip PDF pages horizontally
@@ -451,6 +584,21 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
     return list;
   }, [preview?.units, pageCount]);
 
+  const slideNotesByPage = useMemo(() => {
+    const map = new Map<number, string[]>();
+    if (!isPptxMode || !preview?.units) return map;
+    for (const u of preview.units) {
+      if (u.unit_type !== 'slide_notes' || !u.content.trim()) continue;
+      const arr = map.get(u.page_no) ?? [];
+      arr.push(u.content.trim());
+      map.set(u.page_no, arr);
+    }
+    return map;
+  }, [isPptxMode, preview?.units]);
+
+  const currentSlideNo = visiblePages[0] ?? pinnedPage ?? 1;
+  const currentSlideNotes = slideNotesByPage.get(currentSlideNo) ?? [];
+
   const handleStepZoom = (delta: number) => {
     const base = effectiveScale;
     const next = Math.min(2.2, Math.max(0.4, Number((base + delta).toFixed(2))));
@@ -459,16 +607,35 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
   };
 
   return (
-    <div className="flex h-full min-w-0 flex-col bg-canvas">
-      {/* PDF Toolbar */}
-      <div className="flex min-h-[40px] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border bg-elevated px-3.5 py-1.5 text-[13px]">
+    <div
+      data-testid={isPptxMode ? 'pptx-native-slide-viewer' : 'pdf-citation-viewer'}
+      className="flex h-full min-w-0 flex-col bg-canvas"
+    >
+      {/* PDF / Native PPTX Toolbar */}
+      <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border bg-elevated px-3.5 py-1.5 text-[13px]">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          {isPptxMode && (
+            <Presentation
+              className="h-4 w-4 shrink-0 text-warning"
+              strokeWidth={1.65}
+              aria-hidden="true"
+            />
+          )}
           <span className="min-w-0 truncate font-medium text-foreground">
-            {preview?.name || 'PDF 预览'}
+            {preview?.name || (isPptxMode ? '幻灯片原版预览' : 'PDF 预览')}
           </span>
           {pageCount > 0 && (
             <Badge variant="neutral" className="hidden lg:inline-flex shrink-0 font-mono tabular-nums">
-              共 {pageCount} 页
+              {isPptxMode ? `共 ${pageCount} 页幻灯片` : `共 ${pageCount} 页`}
+            </Badge>
+          )}
+          {engineBadge && (
+            <Badge
+              variant="zeroloss"
+              data-testid="pptx-render-engine-badge"
+              className="hidden xl:inline-flex shrink-0"
+            >
+              {engineBadge}
             </Badge>
           )}
           {pageHighlight && (
@@ -481,61 +648,67 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant={showOutline ? 'secondary' : 'ghost'}
-            size="xs"
-            data-testid="pdf-outline-toggle"
-            onClick={() => setShowOutline((v) => !v)}
-          >
-            <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>页码/章节目录</span>
-          </Button>
-          <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-          <Button
-            variant={zoomMode === 'fit-width' ? 'secondary' : 'ghost'}
-            size="xs"
-            data-testid="pdf-fit-width-btn"
-            aria-pressed={zoomMode === 'fit-width'}
-            title="自适应容器宽度"
-            onClick={() => setZoomMode('fit-width')}
-          >
-            <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden md:inline">自适应</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="缩小"
-            onClick={() => handleStepZoom(-0.15)}
-          >
-            <ZoomOut className="h-4 w-4" aria-hidden="true" />
-          </Button>
-          <span
-            data-testid="pdf-zoom-percent"
-            className="w-12 text-center font-mono text-[12.5px] text-secondary-foreground tabular-nums"
-          >
-            {Math.round(effectiveScale * 100)}%
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="放大"
-            onClick={() => handleStepZoom(0.15)}
-          >
-            <ZoomIn className="h-4 w-4" aria-hidden="true" />
-          </Button>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+          {toolbarExtra}
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              variant={showOutline ? 'secondary' : 'ghost'}
+              size="xs"
+              data-testid="pdf-outline-toggle"
+              onClick={() => setShowOutline((v) => !v)}
+            >
+              <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{isPptxMode ? '幻灯片目录' : '页码/章节目录'}</span>
+            </Button>
+            <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
+            <Button
+              variant={zoomMode === 'fit-width' ? 'secondary' : 'ghost'}
+              size="xs"
+              data-testid="pdf-fit-width-btn"
+              aria-pressed={zoomMode === 'fit-width'}
+              title="自适应容器宽度"
+              onClick={() => setZoomMode('fit-width')}
+            >
+              <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">自适应</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="缩小"
+              onClick={() => handleStepZoom(-0.15)}
+            >
+              <ZoomOut className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <span
+              data-testid="pdf-zoom-percent"
+              className="w-12 text-center font-mono text-[12.5px] text-secondary-foreground tabular-nums"
+            >
+              {Math.round(effectiveScale * 100)}%
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="放大"
+              onClick={() => handleStepZoom(0.15)}
+            >
+              <ZoomIn className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </div>
 
-      {/* Body: Optional Concise Page/Chapter Sidebar + Virtualized PDF Scroll */}
+      {/* Body: Optional Concise Page/Chapter/Slide Sidebar + Virtualized Scroll */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showOutline && preview && (
           <aside
-            aria-label="页码与章节目录"
-            className="flex w-60 shrink-0 flex-col border-r border-border bg-sidebar"
+            aria-label={isPptxMode ? '幻灯片缩略图目录' : '页码与章节目录'}
+            className={cn(
+              'flex shrink-0 flex-col border-r border-border bg-sidebar',
+              isPptxMode ? 'w-56' : 'w-60'
+            )}
           >
-            {tocNodes.length > 0 && (
+            {!isPptxMode && tocNodes.length > 0 && (
               <div className="grid grid-cols-2 gap-1 border-b border-border p-2">
                 <button
                   type="button"
@@ -564,8 +737,44 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-1">
-              {outlineTab === 'toc' && tocNodes.length > 0 ? (
+            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+              {isPptxMode && pdfDoc ? (
+                pageSummaries.map((item) => {
+                  const isCurrent =
+                    pageHighlight?.pageNo === item.pageNo || currentSlideNo === item.pageNo;
+                  return (
+                    <button
+                      key={item.pageNo}
+                      type="button"
+                      data-testid={`pptx-thumb-${item.pageNo}`}
+                      onClick={() => {
+                        setPageHighlight({
+                          pageNo: item.pageNo,
+                          label: `第 ${item.pageNo} 页`,
+                          nonce: Date.now(),
+                        });
+                        scrollToPage(item.pageNo);
+                      }}
+                      className={cn(
+                        'w-full rounded-xl border p-2 text-left transition-colors cursor-pointer space-y-1.5',
+                        isCurrent
+                          ? 'border-accent bg-accent-soft/80'
+                          : 'border-transparent hover:border-border hover:bg-elevated'
+                      )}
+                    >
+                      <SlideThumbnailCanvas pdf={pdfDoc} pageNumber={item.pageNo} />
+                      <div className="flex items-center justify-between gap-1.5 px-0.5">
+                        <span className="shrink-0 font-mono text-[12px] font-semibold text-accent tabular-nums">
+                          {String(item.pageNo).padStart(2, '0')}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-secondary-foreground">
+                          {item.heading || item.snippet || `第 ${item.pageNo} 页`}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              ) : outlineTab === 'toc' && tocNodes.length > 0 ? (
                 tocNodes.map((node) => (
                   <button
                     key={node.id}
@@ -634,49 +843,110 @@ export function PdfCitationViewer({ notebookId, documentId }: PdfCitationViewerP
           </aside>
         )}
 
-        <div
-          ref={scrollViewportRef}
-          data-testid="pdf-scroll-container"
-          className="min-w-0 flex-1 overflow-auto px-3 py-5 sm:px-5"
-        >
-          {previewQuery.isLoading || pdfLoading ? (
-            <div className="flex h-full items-center justify-center gap-2 text-[14px] text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
-              正在加载原文档页面...
-            </div>
-          ) : pdfError || !pdfDoc ? (
-            <div className="mx-auto max-w-lg rounded-2xl border border-border bg-elevated p-6 text-center space-y-2.5 shadow-card">
-              <AlertTriangle className="mx-auto h-6 w-6 text-warning" aria-hidden="true" />
-              <div className="text-[15px] font-semibold text-foreground">PDF 二进制渲染暂不可用</div>
-              <p className="text-[13px] text-muted-foreground">{pdfError}</p>
-              {preview && preview.units.length > 0 && (
-                <div className="mt-4 space-y-2.5 text-left border-t border-border pt-4">
-                  <div className="text-[13px] font-medium text-secondary-foreground">
-                    已提取的原文结构化段落：
-                  </div>
-                  {preview.units.slice(0, 20).map((u) => (
-                    <div key={u.unit_id} className="rounded-lg border border-border bg-canvas p-3 text-[14px]">
-                      <div className="font-mono text-[12px] text-accent">第 {u.page_no} 页</div>
-                      <p className="mt-1 leading-relaxed text-foreground">{u.content}</p>
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div
+            ref={scrollViewportRef}
+            data-testid="pdf-scroll-container"
+            className="min-w-0 flex-1 overflow-auto px-3 py-5 sm:px-5"
+          >
+            {(!previewOverride && previewQuery.isLoading) || pdfLoading ? (
+              <div className="flex h-full items-center justify-center gap-2 text-[14px] text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                {isPptxMode ? '正在渲染原版幻灯片画面...' : '正在加载原文档页面...'}
+              </div>
+            ) : pdfError || !pdfDoc ? (
+              <div className="mx-auto max-w-lg rounded-2xl border border-border bg-elevated p-6 text-center space-y-2.5 shadow-card">
+                <AlertTriangle className="mx-auto h-6 w-6 text-warning" aria-hidden="true" />
+                <div className="text-[15px] font-semibold text-foreground">
+                  {isPptxMode ? '原版幻灯片画布渲染暂不可用' : 'PDF 二进制渲染暂不可用'}
+                </div>
+                <p className="text-[13px] text-muted-foreground">{pdfError}</p>
+                {preview && preview.units.length > 0 && (
+                  <div className="mt-4 space-y-2.5 text-left border-t border-border pt-4">
+                    <div className="text-[13px] font-medium text-secondary-foreground">
+                      已提取的原文结构化段落：
                     </div>
-                  ))}
+                    {preview.units.slice(0, 20).map((u) => (
+                      <div
+                        key={u.unit_id}
+                        className="rounded-lg border border-border bg-canvas p-3 text-[14px]"
+                      >
+                        <div className="font-mono text-[12px] text-accent">第 {u.page_no} 页</div>
+                        <p className="mt-1 leading-relaxed text-foreground">{u.content}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div data-testid="pdf-pages-list">
+                {Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1).map((pageNumber) => (
+                  <PdfPageSlot
+                    key={`${documentId}-p-${pageNumber}`}
+                    pdf={pdfDoc}
+                    pageNumber={pageNumber}
+                    scale={effectiveScale}
+                    defaultSize={basePageSize}
+                    shouldRender={activeRenderPages.has(pageNumber)}
+                    highlight={pageHighlight}
+                    registerPageRef={registerPageRef}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Speaker Notes Drawer for PPTX Native Slide Mode */}
+          {isPptxMode && (
+            <div
+              data-testid="pptx-speaker-notes-bar"
+              className="shrink-0 border-t border-border bg-elevated/95"
+            >
+              <button
+                type="button"
+                aria-expanded={notesExpanded}
+                data-testid="pptx-speaker-notes-toggle"
+                onClick={() => setNotesExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-4 py-2 text-left text-[13px] text-secondary-foreground hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <StickyNote className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                  <span className="font-medium text-foreground">
+                    第 {currentSlideNo} 页 · 演讲者备注
+                  </span>
+                  <span className="truncate text-[12px] text-muted-foreground">
+                    {currentSlideNotes.length > 0
+                      ? currentSlideNotes[0].slice(0, 60)
+                      : slideNotesByPage.size > 0
+                        ? `本页无备注（整套共 ${slideNotesByPage.size} 页含备注）`
+                        : '本套幻灯片无演讲者备注'}
+                  </span>
+                </span>
+                {notesExpanded ? (
+                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+
+              {notesExpanded && (
+                <div
+                  data-testid="pptx-speaker-notes-body"
+                  className="max-h-40 overflow-y-auto border-t border-border/75 bg-canvas/70 px-4 py-3 text-[14px] leading-relaxed text-foreground"
+                >
+                  {currentSlideNotes.length > 0 ? (
+                    <div className="space-y-2 whitespace-pre-wrap">
+                      {currentSlideNotes.map((note, idx) => (
+                        <p key={idx}>{note}</p>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[13px] text-muted-foreground">
+                      第 {currentSlideNo} 页未包含演讲者备注。
+                    </p>
+                  )}
                 </div>
               )}
-            </div>
-          ) : (
-            <div data-testid="pdf-pages-list">
-              {Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1).map((pageNumber) => (
-                <PdfPageSlot
-                  key={`${documentId}-p-${pageNumber}`}
-                  pdf={pdfDoc}
-                  pageNumber={pageNumber}
-                  scale={effectiveScale}
-                  defaultSize={basePageSize}
-                  shouldRender={activeRenderPages.has(pageNumber)}
-                  highlight={pageHighlight}
-                  registerPageRef={registerPageRef}
-                />
-              ))}
             </div>
           )}
         </div>

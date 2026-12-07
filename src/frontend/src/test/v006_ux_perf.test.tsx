@@ -13,6 +13,14 @@ import { useChatStore } from '@/stores/useChatStore';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import * as chatApi from '@/api/endpoints/chat';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/menu';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
 import { NotebookTransitionOverlay } from '@/components/NotebookTransitionOverlay';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
@@ -96,7 +104,7 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     mockPageCleanup.mockClear();
     act(() => {
       useAppStore.getState().closeApiKeyAlert();
-      useAppStore.getState().finishNotebookTransition();
+      useAppStore.getState().goHome();
       useAppStore.getState().setModelSettingsOpen(false);
       useWorkbenchStore.getState().resetForNotebook();
       useChatStore.getState().resetForNotebook();
@@ -235,9 +243,52 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     fireEvent.compositionEnd(textarea);
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
     await waitFor(() => {
-      expect(onSend).toHaveBeenCalledWith('物联网架构');
+      expect(onSend).toHaveBeenCalledWith(
+        '物联网架构',
+        expect.objectContaining({ onAccepted: expect.any(Function) })
+      );
     });
     expect(textarea.value).toBe('');
+  });
+
+  it('clears AskTab ChatComposer draft immediately once accepted even while streamChatMessage is still in flight', async () => {
+    let releaseStream!: () => void;
+    const pendingStream = new Promise<void>((resolve) => {
+      releaseStream = resolve;
+    });
+    vi.spyOn(chatApi, 'streamChatMessage').mockImplementation(
+      async (_nbId, _sid, _req, onEvent) => {
+        onEvent({ event: 'token', data: { delta: '正在流式输出回答...' } });
+        await pendingStream;
+      }
+    );
+
+    const qc = makeQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <AskTab notebookId="nb_01JF0A11" />
+      </QueryClientProvider>
+    );
+
+    const textarea = screen.getByTestId('ask-composer-textarea') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '请解释同城双活 RTO 目标' } });
+    fireEvent.click(screen.getByTestId('ask-send-btn'));
+
+    // Draft MUST be cleared synchronously as soon as stream begins, while stream is still pending!
+    await waitFor(() => {
+      expect(useChatStore.getState().isStreaming).toBe(true);
+      expect(textarea.value).toBe('');
+    });
+    expect(screen.getByRole('button', { name: /停止生成/ })).toBeInTheDocument();
+
+    // Finish pending stream cleanly
+    await act(async () => {
+      releaseStream();
+      await pendingStream;
+    });
+    await waitFor(() => {
+      expect(useChatStore.getState().isStreaming).toBe(false);
+    });
   });
 
   it('removes scanned-page nag badges from TreeNodeRow and deduplicates page citations cleanly', () => {
@@ -463,7 +514,150 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: origRevoke });
   });
 
-  it('captures originRect on NotebookCard click and renders NotebookTransitionOverlay loading veil', () => {
+  it('defaults PPTX OfficePreviewer to WYSIWYG native slides view when rendered_pdf_url exists, toggles views, and shows speaker notes', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      setTransform: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+
+    const qc = makeQueryClient();
+    qc.setQueryData(['preview', 'nb_01JF0A11', 'doc_pptx_wysiwyg'], {
+      document_id: 'doc_pptx_wysiwyg',
+      name: '第1章_物联网概述.pptx',
+      file_ext: '.pptx',
+      raw_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_wysiwyg/raw',
+      abs_path: 'E:/ws/sources/第1章_物联网概述.pptx',
+      rendered_pdf_url: 'blob:mock-pptx-slides-pdf',
+      render_engine: 'powerpoint',
+      page_count: 50,
+      scanned_pages: [],
+      toc_nodes: [
+        { id: 't1', parent_id: null, title: '物联网概述', level: 1, page_start: 1, page_end: 1, summary: '' },
+      ],
+      units: [
+        {
+          unit_id: 'u_sl1',
+          anchor_code: 'S1-SL1',
+          unit_type: 'slide',
+          page_no: 1,
+          heading_path: '物联网概述',
+          bbox: null,
+          content: '物联网与工业互联网核心导论。',
+        },
+        {
+          unit_id: 'u_sl1_notes',
+          anchor_code: 'S1-SL1-N',
+          unit_type: 'slide_notes',
+          page_no: 1,
+          heading_path: '物联网概述 (演讲者备注)',
+          bbox: null,
+          content: '重点讲解三层体系架构。',
+        },
+      ],
+      media_images: [],
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <OfficePreviewer notebookId="nb_01JF0A11" documentId="doc_pptx_wysiwyg" fileExt=".pptx" />
+      </QueryClientProvider>
+    );
+
+    // Defaults to high-fidelity native slide view with engine badge & view switcher
+    expect(await screen.findByTestId('pptx-native-slide-viewer')).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-render-engine-badge')).toHaveTextContent('PowerPoint 原版渲染');
+    expect(screen.getByTestId('pptx-open-external')).toBeInTheDocument();
+
+    // Collapsible speaker notes bar expands cleanly
+    fireEvent.click(screen.getByTestId('pptx-speaker-notes-toggle'));
+    expect(
+      within(screen.getByTestId('pptx-speaker-notes-body')).getByText('重点讲解三层体系架构。')
+    ).toBeInTheDocument();
+
+    // Citation jump highlights target slide with cinnabar badge
+    act(() => {
+      useWorkbenchStore.getState().jumpToCitation({
+        index: 1,
+        anchor_code: 'S1-SL3',
+        unit_id: 'u_sl3',
+        document_id: 'doc_pptx_wysiwyg',
+        document_name: '第1章_物联网概述.pptx',
+        file_ext: '.pptx',
+        page_no: 3,
+        heading_path: 'Slide 3',
+        bbox: null,
+        excerpt: 'summary',
+      });
+    });
+    expect(await screen.findByTestId('pdf-page-highlight-badge')).toHaveTextContent('引用 [1] · 第 3 页');
+
+    // Toggle to structured text+image view and back to native slides view
+    fireEvent.click(screen.getByTestId('pptx-mode-structured'));
+    expect(await screen.findByTestId('pptx-structured-viewer')).toBeInTheDocument();
+    expect(screen.getByText('物联网与工业互联网核心导论。')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('pptx-mode-slides'));
+    expect(await screen.findByTestId('pptx-native-slide-viewer')).toBeInTheDocument();
+
+    // Graceful fallback when no native engine is installed (rendered_pdf_url === null)
+    qc.setQueryData(['preview', 'nb_01JF0A11', 'doc_pptx_fallback'], {
+      document_id: 'doc_pptx_fallback',
+      name: '降级课件.pptx',
+      file_ext: '.pptx',
+      raw_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_fallback/raw',
+      rendered_pdf_url: null,
+      render_engine: 'fallback',
+      page_count: 1,
+      scanned_pages: [],
+      toc_nodes: [],
+      units: [
+        {
+          unit_id: 'u_fb1',
+          anchor_code: 'S1-SL1',
+          unit_type: 'slide',
+          page_no: 1,
+          heading_path: '降级页',
+          bbox: null,
+          content: '无办公套件环境依然平滑展示结构化内容。',
+        },
+      ],
+      media_images: [],
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <OfficePreviewer notebookId="nb_01JF0A11" documentId="doc_pptx_fallback" fileExt=".pptx" />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByTestId('pptx-fallback-notice')).toBeInTheDocument();
+    expect(screen.getByText('无办公套件环境依然平滑展示结构化内容。')).toBeInTheDocument();
+  });
+
+  it('enlarges DropdownMenu/ContextMenu primitives to Songti-comfortable dimensions', () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger asChild>
+          <button type="button">触发菜单</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent data-testid="enlarged-menu-content">
+          <DropdownMenuItem data-testid="enlarged-menu-item">打开工作台</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem destructive>移除笔记本...</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+
+    const content = screen.getByTestId('enlarged-menu-content');
+    const item = screen.getByTestId('enlarged-menu-item');
+    expect(content.className).toContain('min-w-[216px]');
+    expect(content.className).toContain('rounded-xl');
+    expect(content.className).toContain('p-1.5');
+    expect(content.className).toContain('shadow-modal');
+    expect(item.className).toContain('min-h-[36px]');
+    expect(item.className).toContain('text-[14px]');
+    expect(item.className).toContain('px-3');
+    expect(item.className).toContain('py-2');
+  });
+
+  it('runs strict two-stage sequential notebook transition: keeps activeNotebookId untouched during expanding, mounts behind opaque curtain, then reveals', async () => {
     const nb: NotebookSummary = {
       id: 'nb_01JF0A11',
       title: 'AI 架构调研',
@@ -513,10 +707,32 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     } as DOMRect);
 
     fireEvent.click(card);
+
+    // Stage 1 ('expanding'): Workbench MUST NOT mount yet (activeNotebookId stays null) & curtain is 100% opaque
+    expect(useAppStore.getState().activeNotebookId).toBeNull();
     const transition = useAppStore.getState().notebookTransition;
     expect(transition).not.toBeNull();
+    expect(transition?.stage).toBe('expanding');
     expect(transition?.originRect).toEqual({ top: 120, left: 80, width: 320, height: 210 });
-    expect(screen.getByTestId('notebook-transition-overlay')).toBeInTheDocument();
-    expect(screen.getByText('正在铺展书案…')).toBeInTheDocument();
+    const overlay = screen.getByTestId('notebook-transition-overlay');
+    expect(overlay).toHaveAttribute('data-stage', 'expanding');
+    expect(screen.getByTestId('notebook-transition-curtain')).toHaveStyle({ opacity: '1' });
+
+    // Stage 2 ('mounting'): After expansion completes, activeNotebookId commits behind the opaque curtain
+    await waitFor(
+      () => {
+        expect(useAppStore.getState().activeNotebookId).toBe('nb_01JF0A11');
+      },
+      { timeout: 1500 }
+    );
+
+    // Stage 3 ('revealing' -> null): Overlay completes cleanly
+    await waitFor(
+      () => {
+        expect(useAppStore.getState().notebookTransition).toBeNull();
+      },
+      { timeout: 2500 }
+    );
+    expect(useAppStore.getState().activeNotebookId).toBe('nb_01JF0A11');
   });
 });

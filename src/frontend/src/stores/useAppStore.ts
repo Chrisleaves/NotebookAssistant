@@ -19,6 +19,8 @@ export interface NotebookOriginRect {
   height: number;
 }
 
+export type NotebookTransitionStage = 'expanding' | 'mounting' | 'revealing';
+
 export interface NotebookTransitionState {
   notebookId: string;
   title: string;
@@ -26,6 +28,7 @@ export interface NotebookTransitionState {
   accentColor: string;
   icon?: string;
   originRect: NotebookOriginRect | null;
+  stage: NotebookTransitionStage;
   direction: 'enter' | 'exit';
   startedAt: number;
 }
@@ -47,12 +50,16 @@ interface AppState {
   modelSettingsInitialTab: ModelSettingsTabKey;
   apiKeyAlert: ApiKeyAlertState | null;
   notebookTransition: NotebookTransitionState | null;
+  transitionHostMounted: boolean;
   searchOpen: boolean;
   backendStatus: 'connecting' | 'ready' | 'offline';
   useMock: boolean;
   backendVersion: string;
 
   openNotebook: (notebookId: string, meta?: OpenNotebookTransitionMeta) => void;
+  setTransitionHostMounted: (mounted: boolean) => void;
+  commitNotebookTransitionMount: (notebookId: string) => void;
+  setNotebookTransitionStage: (stage: NotebookTransitionStage) => void;
   goHome: () => void;
   finishNotebookTransition: () => void;
   setTheme: (theme: ThemeMode) => void;
@@ -101,26 +108,63 @@ export const useAppStore = create<AppState>((set) => ({
   modelSettingsInitialTab: 'models',
   apiKeyAlert: null,
   notebookTransition: null,
+  transitionHostMounted: false,
   searchOpen: false,
   backendStatus: 'connecting',
   useMock: import.meta.env.VITE_USE_MOCK === '1',
   backendVersion: '',
 
   openNotebook: (notebookId, meta) =>
-    set({
-      activeNotebookId: notebookId,
-      notebookTransition: meta
-        ? {
-            notebookId,
-            title: meta.title || '正在进入书案',
-            description: meta.description,
-            accentColor: meta.accentColor || '#285973',
-            icon: meta.icon,
-            originRect: meta.originRect ?? null,
-            direction: 'enter',
-            startedAt: Date.now(),
-          }
-        : null,
+    set((state) => {
+      // Headless unit tests without <NotebookTransitionOverlay /> mounted switch directly when no meta is passed
+      if (!meta && !state.transitionHostMounted) {
+        return {
+          activeNotebookId: notebookId,
+          notebookTransition: null,
+        };
+      }
+      // Stage 1 ('expanding'): keep activeNotebookId unchanged so HomeHub stays calm
+      // with zero Workbench render contention until the opaque curtain covers 100% of the viewport.
+      return {
+        notebookTransition: {
+          notebookId,
+          title: meta?.title || '正在进入书案',
+          description: meta?.description,
+          accentColor: meta?.accentColor || '#285973',
+          icon: meta?.icon,
+          originRect: meta?.originRect ?? null,
+          stage: 'expanding',
+          direction: 'enter',
+          startedAt: Date.now(),
+        },
+      };
+    }),
+
+  setTransitionHostMounted: (mounted) => set({ transitionHostMounted: mounted }),
+
+  commitNotebookTransitionMount: (notebookId) =>
+    set((state) => {
+      if (!state.notebookTransition || state.notebookTransition.notebookId !== notebookId) {
+        return state;
+      }
+      return {
+        activeNotebookId: notebookId,
+        notebookTransition: {
+          ...state.notebookTransition,
+          stage: 'mounting',
+        },
+      };
+    }),
+
+  setNotebookTransitionStage: (stage) =>
+    set((state) => {
+      if (!state.notebookTransition) return state;
+      return {
+        notebookTransition: {
+          ...state.notebookTransition,
+          stage,
+        },
+      };
     }),
 
   goHome: () =>

@@ -101,6 +101,7 @@ function renderTabBody(
         notebookId={notebookId}
         documentId={tab.documentId}
         fileExt={tab.fileExt}
+        relPath={tab.relPath}
       />
     );
   }

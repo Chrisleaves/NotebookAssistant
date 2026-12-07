@@ -415,11 +415,16 @@ export interface SourceTocNode {
   summary: string;
 }
 
+export type PptxRenderEngine = 'powerpoint' | 'wps' | 'libreoffice' | 'fallback';
+
 export interface SourcePreviewResponse {
   document_id: string;
   name: string;
   file_ext: string;
   raw_url: string;
+  abs_path?: string | null;
+  rendered_pdf_url?: string | null;
+  render_engine?: PptxRenderEngine | null;
   page_count: number;
   scanned_pages: number[];
   units: SourceUnit[];

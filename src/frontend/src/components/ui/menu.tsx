@@ -4,10 +4,10 @@ import * as ContextMenuPrimitive from '@radix-ui/react-context-menu';
 import { cn } from '@/lib/utils';
 
 const menuContentClass =
-  'z-50 min-w-[160px] overflow-hidden rounded-md border border-border bg-elevated p-1 text-foreground shadow-popover';
+  'z-50 min-w-[216px] overflow-hidden rounded-xl border border-border-strong/75 bg-elevated/96 p-1.5 text-foreground shadow-modal backdrop-blur-md ink-menu-surface';
 
 const menuItemClass =
-  'relative flex cursor-pointer select-none items-center gap-2 rounded px-2 py-1.5 text-xs outline-none transition-colors focus:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-45';
+  'relative flex min-h-[36px] cursor-pointer select-none items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[14px] leading-snug outline-none transition-colors focus:bg-muted/90 data-[highlighted]:bg-muted/90 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
 
 export const DropdownMenu = DropdownMenuPrimitive.Root;
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
@@ -15,7 +15,7 @@ export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 export const DropdownMenuContent = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>
->(({ className, sideOffset = 4, ...props }, ref) => (
+>(({ className, sideOffset = 6, ...props }, ref) => (
   <DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Content
       ref={ref}
@@ -33,7 +33,12 @@ export const DropdownMenuItem = React.forwardRef<
 >(({ className, destructive, ...props }, ref) => (
   <DropdownMenuPrimitive.Item
     ref={ref}
-    className={cn(menuItemClass, destructive && 'text-destructive focus:bg-destructive-bg', className)}
+    className={cn(
+      menuItemClass,
+      destructive &&
+        'text-destructive focus:bg-destructive-bg focus:text-destructive data-[highlighted]:bg-destructive-bg data-[highlighted]:text-destructive',
+      className
+    )}
     {...props}
   />
 ));
@@ -45,7 +50,7 @@ export const DropdownMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Separator
     ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-border', className)}
+    className={cn('-mx-1.5 my-1.5 h-px bg-border/85', className)}
     {...props}
   />
 ));
@@ -74,7 +79,12 @@ export const ContextMenuItem = React.forwardRef<
 >(({ className, destructive, ...props }, ref) => (
   <ContextMenuPrimitive.Item
     ref={ref}
-    className={cn(menuItemClass, destructive && 'text-destructive focus:bg-destructive-bg', className)}
+    className={cn(
+      menuItemClass,
+      destructive &&
+        'text-destructive focus:bg-destructive-bg focus:text-destructive data-[highlighted]:bg-destructive-bg data-[highlighted]:text-destructive',
+      className
+    )}
     {...props}
   />
 ));
@@ -86,7 +96,7 @@ export const ContextMenuSeparator = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ContextMenuPrimitive.Separator
     ref={ref}
-    className={cn('-mx-1 my-1 h-px bg-border', className)}
+    className={cn('-mx-1.5 my-1.5 h-px bg-border/85', className)}
     {...props}
   />
 ));

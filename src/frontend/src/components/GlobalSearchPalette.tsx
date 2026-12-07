@@ -38,7 +38,7 @@ export function GlobalSearchPalette() {
   const handleSelect = (item: GlobalSearchItem) => {
     if (activeNotebookId !== item.notebook_id) {
       resetForNotebook();
-      openNotebook(item.notebook_id);
+      openNotebook(item.notebook_id, { title: item.notebook_title });
     }
     openDocumentTab({
       documentId: item.document_id,

@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
 融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.5-2563EB.svg)](#路线图)
+[![Version](https://img.shields.io/badge/version-v0.0.6-2563EB.svg)](#路线图)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
@@ -24,8 +24,8 @@
 
 - **两级统一桌面体验**：启动即见 **Level 1 Notebook 大厅**（卡片网格、标签/置顶筛选与跨本 `Ctrl+K` 全局检索），点击平滑进入 **Level 2 单本 IDE 式三栏工作台**；各 Notebook 索引、对话与 Studio 产物物理隔离，杜绝跨库串味。
 - **工程化本地目录树与双链关系图谱（Local-First · 离线完整可用）**：所有原始资料（`sources/`）、Markdown 笔记（`notes/`）与 Studio 产物（`studio/`）均以真实文件落盘，天然兼容 Obsidian 直接打开与 Git 管理；SQLite（WAL + FTS5 trigram）仅作单本可重建索引库，配合 Tauri `notify` 实时监听磁盘文件变动；内置 100% 离线可用的 **Obsidian 双链关系图谱（Graph View）**，聚合笔记 `[[双链]]`、来源资料、Studio 溯源与未建孤立节点，支持缩放拖拽、一阶邻居高亮、筛选直达与孤立双链一键建档。
-- **多格式文档解析与按需视觉兜底**：原生解析电子版 **PDF**（提取页码、TOC 与归一化坐标框 `bbox`，自动检测扫描页）、**Word（`.docx`）**（标题层级与 Markdown 表格）、**PPT（`.pptx`）**（正文、表格与演讲者备注）与 **Markdown（`.md`）**（Frontmatter 与 `[[双链]]`）；遇到扫描页或图表密集页时，自动触发确认弹窗并按需转图调用多模态视觉模型转写，结果按 `SHA-256 + 页码` 缓存去重。
-- **三层极低幻觉溯源（Strict Grounding）**：左侧工程树显式勾选来源作用域（Source Scope）；回答严格限定在勾选文件内，支持 **Zero-Loss 全量原文直注 ↔ PageIndex 目录树多步翻页 + FTS5 / 可选 Embedding RRF 混合召回** 自适应切换（可选配置大厂 Embedding API，纯标准库余弦相似度计算且向量全存本机 SQLite，未配置或离线异常时 100% 零调用无感回退本地 FTS5）、流式锚点校验（拦截伪造引用）、点击 `[1]` 气泡联动中栏 PDF 跳页高亮，以及可选 **`rag-critic` 严苛核查审计**（断言拆解 → 证据蕴含判定 → 自动剔除/改写无依据句）与无依据强制拒答。
+- **多格式文档解析与高保真原生预览**：原生解析电子版 **PDF**（虚拟化按需渲染 + 自适应宽度 Fit-Width + 章节/页码目录）、**Word（`.docx`）**（标题层级与 Markdown 表格）、**PPT（`.pptx`）**（自动探测本机 PowerPoint / WPS / LibreOffice 隔离无窗导出 SHA-256 缓存高保真所见即所得幻灯片，同时提取全部内嵌配图支持灯箱放大与结构化图文视图无缝切换）与 **Markdown（`.md`）**（Frontmatter 与 `[[双链]]`）；支持 Tauri 2.0 操作系统原生文件拖拽直接导入左栏。
+- **三层极低幻觉溯源（Strict Grounding）**：左侧工程树显式勾选来源作用域（Source Scope）；回答严格限定在勾选文件内，支持 **Zero-Loss 全量原文直注 ↔ PageIndex 目录树多步翻页 + FTS5 / 可选 Embedding RRF 混合召回** 自适应切换（可选配置大厂 Embedding API，纯标准库余弦相似度计算且向量全存本机 SQLite，未配置或离线异常时 100% 零调用无感回退本地 FTS5）、**页级聚合锚点与出处去重**（点击 `[1]` 气泡联动中栏柔和整页定位高亮，拒绝同页刷屏）、独立无延迟 `ChatComposer` 输入区，以及可选 **`rag-critic` 严苛核查审计**与无依据强制拒答。
 - **Studio 产物三件套（四画布实时交互 + 自定义母版）**：
   - **深度研读报告**：两阶段大纲审阅编辑 → 分节流式溯源撰写 → 一键导出规整 `.docx` / `.pdf` 或转存为 Obsidian 笔记；
   - **演示文稿 PPT**：强约束 `DeckSchema` 逐页 SSE 推送（7 种版式 × 3 套内置主题）→ 中栏 16:9 HTML 幻灯片实时预览、行内微调与单页 AI 重写 → 支持导入与安全套用**自定义企业/学术 `.pptx` 母版**（完整保留母版背景、页眉页脚与 Logo）并编译原生可编辑 `.pptx`，直接调用本机 PowerPoint / WPS 打开；
@@ -34,7 +34,7 @@
   - 顶栏清晰分离 **应用设置**（外观主题、工作区目录、低幻觉与视觉默认阈值）与 **大模型设置**（已建模型列表、任务槽位路由、Token 用量与预估费用）；
   - 大模型配置采用 **已建列表 → `+ 新建大模型设置` 选择厂商 → 输入 Key 实时拉取可用模型（`/models/fetch`，自动区分对话/推理/音频/向量类别）→ 下拉选定模型测试连通 → 保存** 流畅向导；
   - 原生适配 **DeepSeek**、**小米 MiMo**（支持按量与 Token Plan 双端点一键切换及 `api-key` + `Bearer` 双鉴权头，支持同厂商多实例配置）、**OpenAI / ChatGPT** 及任意 OpenAI-Compatible 端点；全部密钥通过 `keyring` 加密托管于 **Windows Credential Manager（系统凭据管理器）**，磁盘零明文存储。
-- **精致桌面交互**：采用 Minimalism & Swiss Style 浅色纸张 / 深色护眼双主题、方案 B3 钢笔花体 `NA` 矢量徽标（含 7 档分辨率 `.ico` 桌面图标）与首帧零 JS 依赖的 Apple 风格手写闪光开屏动画。
+- **Apple 极简 × 中国水墨桌面交互**：全局舒适**宋体**字阶、浅色「宣纸素墨」与深色「松烟夜墨」双主题（毛玻璃层次 + 远山淡墨与朱砂印章点缀）、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、卡片展开两段式不透明水墨过渡幕布、窄窗中栏自动自适应，以及 PDF `IntersectionObserver` 虚拟化与离屏 Canvas 内存回收。
 
 ---
 
@@ -76,7 +76,7 @@ flowchart LR
 |---|---|
 | 桌面壳 | Tauri 2.0 (Rust + Windows WebView2) |
 | 前端工作台 | React 19、TypeScript、Vite、Tailwind CSS、Radix UI / shadcn、Zustand、TanStack Query |
-| 编辑与可视化画布 | CodeMirror 6（Markdown 与 `[[双链]]`）、PDF.js（归一化 `bbox` 脉冲高亮）、SVG 力导向 Graph View、容器自适应 Studio 四画布 |
+| 编辑与可视化画布 | CodeMirror 6（Markdown 与 `[[双链]]`）、PDF.js（`IntersectionObserver` 虚拟化 + 自适应宽度 + 页级脉冲高亮）、高保真 PPT 幻灯片视图、SVG 力导向 Graph View、容器自适应 Studio 四画布 |
 | 后端引擎 | Python 3.11+ (3.13)、FastAPI、Uvicorn、Pydantic v2、PydanticAI、SSE |
 | 解析、导出与存储 | PyMuPDF (`fitz`)、`python-docx`、`python-pptx`、SQLite (WAL + FTS5 trigram)、Windows `keyring` |
 
@@ -91,15 +91,15 @@ flowchart LR
 └── src/
     ├── backend/                  # Python FastAPI 后端与 AI/文档/Studio 引擎
     │   ├── pyproject.toml        # 后端依赖声明
-    │   ├── app/                  # api (+ graph) / agent (grounded + critic) / core / parsers (+ vision_fallback)
+    │   ├── app/                  # api (+ graph) / agent (grounded + critic) / core / parsers (+ pptx_renderer)
     │   │                         # providers (+ /models/fetch·embeddings) / retrieval (+ tree_navigator·hybrid_search) / storage / studio (+ templates)
-    │   └── tests/                # pytest 自动化测试套件 (61 tests)
+    │   └── tests/                # pytest 自动化测试套件 (71 tests)
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
         ├── index.html            # 内联 B3 手写闪光开屏动画与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo (light / dark / favicon)
-        ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / AppSettingsModal
-        │                         # ModelSettingsModal (渐进式向导) / API & SSE Client / Mock / Vitest (39 tests)
+        ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / Apple × 水墨双主题
+        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (50 tests)
         └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / cargo test) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
@@ -125,7 +125,7 @@ conda activate NAenv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 
-# 运行后端全量自动化测试 (61 tests)
+# 运行后端全量自动化测试 (71 tests)
 python -m pytest -v
 
 # 启动本地开发服务（支持热重载与 Swagger 调试）
@@ -154,7 +154,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、39 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、50 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -181,6 +181,10 @@ npm run verify
   - Obsidian 双向链接关系图谱（Graph View）：100% 离线可用交互式力导向画布、4 类节点与 3 类边聚合、一阶邻居高亮、点击直开文档及未建双链一键建档；
   - 自定义 `.pptx` 企业/学术母版导入与安全套用：Path Jail 校验与 `studio/templates/` 管理、导出时完整保留真实母版背景/页眉页脚/Logo；
   - 可选大厂 Embedding API 混合召回：纯标准库余弦相似度 + FTS5 RRF 混合重排与作用域物理隔离，向量全存本机 SQLite，未配置或离线/故障时 100% 无感回退本地 FTS5（后端 `61` + 前端 `39` + Rust `1` 自动化测试全通）。
+- [x] **体验重构与视觉精修（`v0.0.6`）**：
+  - Apple 极简 × 中国水墨双主题（宣纸素墨 / 松烟夜墨）与全局舒适宋体字阶、放大右键与下拉菜单、窄窗中栏 Fit-Width 自适应与侧栏智能收折；
+  - Tauri 2.0 系统原生文件拖拽入栏、未配 API Key 统一朱砂告警拦截、Studio 弹窗留空与自由键盘输入页数、独立 `ChatComposer` 零卡顿输入并发送即时清空；
+  - Windows 原生零打包高保真 PPT 预览（PowerPoint COM → WPS → LibreOffice → 优雅降级 + SHA-256 缓存 + 40 图提取灯箱）、页级聚合出处去重、两段式不透明水墨开本转场，以及 PDF `IntersectionObserver` 虚拟化内存优化（后端 `71` + 前端 `50` + Rust `1` 自动化测试全通）。
 - [ ] **Phase 3B（独立 Windows `.exe` 交付）**：后端冻结入口与用户可写默认工作区、Python Sidecar 守护封装（动态端口 / 随机 Token / Windows Job Object）与独立 Windows `.exe`（NSIS/MSI）安装包构建与装机验收。
 
 ---

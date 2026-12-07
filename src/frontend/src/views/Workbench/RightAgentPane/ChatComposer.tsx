@@ -6,6 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/controls';
 import { formatTokenCount } from '@/lib/utils';
 
+export interface ChatSendOptions {
+  onAccepted?: () => void;
+}
+
 interface ChatComposerProps {
   selectedCount: number;
   totalTokens: number;
@@ -16,7 +20,7 @@ interface ChatComposerProps {
   isStreaming: boolean;
   onStrictVerifyChange: (checked: boolean) => void;
   onSyncEmbeddings: () => void;
-  onSend: (query: string) => Promise<boolean>;
+  onSend: (query: string, options?: ChatSendOptions) => Promise<boolean>;
   onAbort: () => void;
 }
 
@@ -35,13 +39,26 @@ export const ChatComposer = React.memo(function ChatComposer({
 }: ChatComposerProps) {
   const [draft, setDraft] = useState('');
   const isComposingRef = useRef(false);
+  const submittingRef = useRef(false);
 
   const submitDraft = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || isStreaming) return;
-    const accepted = await onSend(trimmed);
-    if (accepted) {
-      setDraft('');
+    if (!trimmed || isStreaming || submittingRef.current) return;
+    submittingRef.current = true;
+    let cleared = false;
+    const clearOnce = () => {
+      if (!cleared) {
+        cleared = true;
+        setDraft('');
+      }
+    };
+    try {
+      const accepted = await onSend(trimmed, { onAccepted: clearOnce });
+      if (accepted) {
+        clearOnce();
+      }
+    } finally {
+      submittingRef.current = false;
     }
   };
 

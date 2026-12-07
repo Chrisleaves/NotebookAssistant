@@ -110,7 +110,7 @@ function AppShell() {
           <HomeHub />
         </div>
       )}
-      <NotebookTransitionOverlay />
+      <NotebookTransitionOverlay preloadWorkbench={loadWorkbench} />
       <ApiKeyMissingDialog />
       <AppSettingsModal />
       <ModelSettingsModal />

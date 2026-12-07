@@ -30,6 +30,12 @@ from app.storage.atomic_io import atomic_write_bytes, atomic_write_json
 logger = logging.getLogger(__name__)
 
 _MIN_EXTRACTED_IMAGE_DIM = 16
+# Standalone hex color swatches occasionally left off-canvas / in slide masters (e.g. "#3BABA6", "#2C71B6")
+_ISOLATED_HEX_COLOR_RE = re.compile(r"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+
+
+def _is_color_swatch_placeholder(line: str) -> bool:
+    return bool(_ISOLATED_HEX_COLOR_RE.fullmatch(line.strip()))
 
 
 def _pptx_table_to_markdown(table) -> str:
@@ -254,7 +260,9 @@ def parse_pptx(
         slide_no = idx + 1
         slide_title = ""
         if slide.shapes.title and slide.shapes.title.has_text_frame:
-            slide_title = slide.shapes.title.text.strip()
+            candidate_title = slide.shapes.title.text.strip()
+            if candidate_title and not _is_color_swatch_placeholder(candidate_title):
+                slide_title = candidate_title
         heading_label = slide_title or f"Slide {slide_no}"
 
         body_parts: list[str] = []
@@ -289,7 +297,11 @@ def parse_pptx(
                 if md_tbl:
                     table_markdowns.append(md_tbl)
             elif getattr(shape, "has_text_frame", False):
-                lines = [p.text.strip() for p in shape.text_frame.paragraphs if p.text.strip()]
+                lines = [
+                    p.text.strip()
+                    for p in shape.text_frame.paragraphs
+                    if p.text.strip() and not _is_color_swatch_placeholder(p.text.strip())
+                ]
                 if lines:
                     body_parts.append("\n".join(lines))
 

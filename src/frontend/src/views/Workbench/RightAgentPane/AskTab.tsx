@@ -29,7 +29,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
-import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
+import { ChatComposer, type ChatSendOptions } from '@/views/Workbench/RightAgentPane/ChatComposer';
 import { GroundedMarkdown } from '@/views/Workbench/RightAgentPane/GroundedMarkdown';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -502,7 +502,7 @@ export function AskTab({ notebookId }: AskTabProps) {
   });
 
   const handleSend = useCallback(
-    async (rawText: string): Promise<boolean> => {
+    async (rawText: string, options?: ChatSendOptions): Promise<boolean> => {
       const text = rawText.trim();
       if (!text || useChatStore.getState().isStreaming) return false;
 
@@ -511,6 +511,9 @@ export function AskTab({ notebookId }: AskTabProps) {
       if (!modelReady) {
         return false;
       }
+
+      // Guard against concurrent stream start during async preflight
+      if (useChatStore.getState().isStreaming) return false;
 
       const scopedIds = useScopeStore.getState().selectedSourceIds;
       const useStrict = useChatStore.getState().strictVerify;
@@ -530,6 +533,8 @@ export function AskTab({ notebookId }: AskTabProps) {
         }
       }
 
+      if (useChatStore.getState().isStreaming) return false;
+
       // Optimistic append user message in cache
       const tempUserMsg: ChatMessage = {
         id: `temp_u_${Date.now()}`,
@@ -547,6 +552,8 @@ export function AskTab({ notebookId }: AskTabProps) {
 
       const controller = new AbortController();
       beginStream(controller);
+      // Clear composer draft synchronously the moment the message is accepted and streaming begins
+      options?.onAccepted?.();
 
       let hadStreamError = false;
       try {
@@ -655,7 +662,7 @@ export function AskTab({ notebookId }: AskTabProps) {
           aria-label="切换对话会话"
           value={activeSessionId || ''}
           onChange={(e) => setActiveSession(e.target.value)}
-          className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-elevated px-2.5 text-[13.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 text-[13px] leading-none text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>

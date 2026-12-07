@@ -33,6 +33,13 @@ from app.parsers.pptx_parser import (
     get_pptx_media_dir,
     load_pptx_media_manifest,
 )
+from app.parsers.pptx_renderer import (
+    PptxRenderResult,
+    cleanup_pptx_render_cache,
+    ensure_pptx_rendered_pdf,
+    get_cached_pptx_pdf,
+    get_pptx_render_dir,
+)
 from app.parsers.vision_fallback import run_vision_fallback
 from app.retrieval.hybrid_search import build_embedding_status, sync_notebook_embeddings
 from app.storage.atomic_io import atomic_write_bytes, atomic_write_text, safe_delete_path
@@ -621,6 +628,8 @@ async def reindex_source(
             need_full_reindex = True
 
     if need_full_reindex:
+        if str(doc.get("file_ext") or "").lower() == ".pptx":
+            cleanup_pptx_render_cache(nb_root, document_id)
         updated = await asyncio.to_thread(
             index_single_document,
             db=db,
@@ -738,18 +747,24 @@ async def preview_source(
         for n in tree_nodes
     ]
 
+    abs_doc_path: Path | None = None
+    try:
+        cand = resolve_safe_path(nb_root, doc["rel_path"])
+        if cand.exists() and cand.is_file():
+            abs_doc_path = cand
+    except AppError:
+        abs_doc_path = None
+
     media_images: list[dict[str, Any]] = []
+    rendered_pdf_url: str | None = None
+    render_engine: str | None = None
+
     if str(doc.get("file_ext") or "").lower() == ".pptx":
-        abs_pptx: Path | None = None
-        try:
-            abs_pptx = resolve_safe_path(nb_root, doc["rel_path"])
-        except AppError:
-            abs_pptx = None
         raw_media = await asyncio.to_thread(
             load_pptx_media_manifest,
             nb_root,
             document_id,
-            pptx_path=abs_pptx,
+            pptx_path=abs_doc_path,
         )
         for item in raw_media:
             fname = item["filename"]
@@ -763,12 +778,42 @@ async def preview_source(
                 }
             )
 
+        render_override = getattr(request.app.state, "pptx_render_override", None)
+        if abs_doc_path is not None:
+            if render_override is not None:
+                render_res: PptxRenderResult = await asyncio.to_thread(
+                    render_override,
+                    nb_root,
+                    document_id,
+                    abs_doc_path,
+                    doc.get("sha256"),
+                )
+            else:
+                render_res = await asyncio.to_thread(
+                    ensure_pptx_rendered_pdf,
+                    nb_root,
+                    document_id,
+                    abs_doc_path,
+                    sha256=doc.get("sha256") or None,
+                    allow_native=not container.config.test_mode,
+                )
+            render_engine = render_res.engine
+            if render_res.pdf_path is not None and render_res.pdf_path.is_file():
+                rendered_pdf_url = (
+                    f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/rendered-pdf"
+                )
+        else:
+            render_engine = "fallback"
+
     return ok(
         {
             "document_id": doc["id"],
             "name": doc["name"],
             "file_ext": doc["file_ext"],
             "raw_url": f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/raw",
+            "abs_path": str(abs_doc_path) if abs_doc_path is not None else None,
+            "rendered_pdf_url": rendered_pdf_url,
+            "render_engine": render_engine,
             "page_count": doc["page_count"],
             "scanned_pages": doc["scanned_pages"],
             "units": formatted_units,
@@ -776,6 +821,92 @@ async def preview_source(
             "media_images": media_images,
         },
         request_id=get_request_id(request),
+    )
+
+
+@router.get("/sources/{document_id}/rendered-pdf")
+async def get_rendered_pptx_pdf(
+    notebook_id: str,
+    document_id: str,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到文档: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+    if str(doc.get("file_ext") or "").lower() != ".pptx":
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            "该文档类型不支持高保真幻灯片 PDF 渲染",
+            status_code=404,
+            details={"document_id": document_id, "file_ext": doc.get("file_ext")},
+        )
+
+    render_dir = get_pptx_render_dir(nb_root, document_id).resolve()
+    expected_sha = doc.get("sha256") or None
+    cached = get_cached_pptx_pdf(nb_root, document_id, expected_sha256=expected_sha)
+    pdf_path = cached.pdf_path if cached is not None else None
+
+    if pdf_path is None:
+        abs_pptx = resolve_safe_path(nb_root, doc["rel_path"])
+        render_override = getattr(request.app.state, "pptx_render_override", None)
+        if render_override is not None:
+            res = await asyncio.to_thread(
+                render_override,
+                nb_root,
+                document_id,
+                abs_pptx,
+                expected_sha,
+            )
+        else:
+            res = await asyncio.to_thread(
+                ensure_pptx_rendered_pdf,
+                nb_root,
+                document_id,
+                abs_pptx,
+                sha256=expected_sha,
+                allow_native=not container.config.test_mode,
+            )
+        pdf_path = res.pdf_path
+
+    if pdf_path is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            "当前机器未生成该 PPT 的高保真渲染缓存，请使用结构化图文视图",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    resolved_pdf = pdf_path.resolve()
+    try:
+        resolved_pdf.relative_to(render_dir)
+        resolved_pdf.relative_to(nb_root.resolve())
+    except ValueError as exc:
+        raise AppError(
+            ErrorCode.PATH_TRAVERSAL_DENIED,
+            "渲染缓存路径越界访问被拒绝",
+            status_code=400,
+            details={"document_id": document_id},
+        ) from exc
+
+    if not resolved_pdf.is_file():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            "高保真幻灯片渲染文件不存在",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    return FileResponse(
+        path=resolved_pdf,
+        media_type="application/pdf",
+        filename=f"{Path(doc['name']).stem}.pdf",
     )
 
 
@@ -1092,6 +1223,7 @@ async def delete_node(
     removed_ids = db.delete_documents_by_prefix(rel_norm)
     for did in removed_ids:
         cleanup_pptx_media_cache(nb_root, did)
+        cleanup_pptx_render_cache(nb_root, did)
     container.workspace.touch_notebook(notebook_id)
 
     return ok(

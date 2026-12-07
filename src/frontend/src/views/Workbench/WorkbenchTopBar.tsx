@@ -58,12 +58,17 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
 
   const ActiveIcon = getNotebookIcon(notebook?.icon || 'book-open');
 
-  const handleSwitchNotebook = (id: string) => {
-    if (id === notebook?.id) return;
+  const handleSwitchNotebook = (nb: NotebookSummary) => {
+    if (nb.id === notebook?.id) return;
     resetForNotebook();
     resetChat();
     resetStudio();
-    openNotebook(id);
+    openNotebook(nb.id, {
+      title: nb.title,
+      description: nb.description,
+      accentColor: nb.accent_color,
+      icon: nb.icon,
+    });
   };
 
   return (
@@ -107,19 +112,19 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64">
+          <DropdownMenuContent align="start" className="w-72 max-w-[320px]">
             {allNotebooks.map((nb) => {
               const Icon = getNotebookIcon(nb.icon);
               const isCurrent = nb.id === notebook?.id;
               return (
                 <DropdownMenuItem
                   key={nb.id}
-                  onSelect={() => handleSwitchNotebook(nb.id)}
+                  onSelect={() => handleSwitchNotebook(nb)}
                   className={cn(isCurrent && 'bg-accent-soft text-accent font-medium')}
                 >
                   <Icon className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-                  <span className="truncate flex-1">{nb.title}</span>
-                  <span className="font-mono text-[12px] text-muted-foreground tabular-nums">
+                  <span className="min-w-0 flex-1 truncate">{nb.title}</span>
+                  <span className="shrink-0 font-mono text-[12px] text-muted-foreground tabular-nums">
                     {nb.stats.source_count}源
                   </span>
                 </DropdownMenuItem>

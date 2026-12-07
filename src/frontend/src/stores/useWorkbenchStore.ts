@@ -3,12 +3,13 @@ import type { CitationObject, StudioArtifactType, StudioCitation, TreeZone } fro
 import { getExtension } from '@/lib/utils';
 
 export interface WorkbenchTab {
-  id: string; // matches documentId or studio draftId
+  id: string; // matches documentId, studio draftId, or '__graph__'
   documentId: string;
   title: string;
   zone: TreeZone;
   fileExt: string;
   relPath: string;
+  kind?: 'document' | 'studio' | 'graph';
   dirty?: boolean;
   studioType?: StudioArtifactType;
   artifactId?: string;
@@ -44,6 +45,7 @@ interface WorkbenchState {
   toggleRightCollapsed: () => void;
   setRightTab: (tab: 'ask' | 'studio') => void;
   openDocumentTab: (tab: Omit<WorkbenchTab, 'id'>) => void;
+  openGraphTab: () => void;
   replaceTabIdentity: (oldId: string, patch: Partial<WorkbenchTab>) => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
@@ -120,6 +122,27 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
         };
       }
       const next: WorkbenchTab = { ...doc, id: doc.documentId };
+      return {
+        tabs: [...s.tabs, next],
+        activeTabId: next.id,
+      };
+    }),
+
+  openGraphTab: () =>
+    set((s) => {
+      const existing = s.tabs.find((t) => t.kind === 'graph' || t.id === '__graph__');
+      if (existing) {
+        return { activeTabId: existing.id };
+      }
+      const next: WorkbenchTab = {
+        id: '__graph__',
+        documentId: '__graph__',
+        title: '关系图谱',
+        zone: 'notes',
+        fileExt: '.graph',
+        relPath: '__graph__',
+        kind: 'graph',
+      };
       return {
         tabs: [...s.tabs, next],
         activeTabId: next.id,

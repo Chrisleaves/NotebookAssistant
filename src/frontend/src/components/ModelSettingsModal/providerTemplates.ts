@@ -83,7 +83,8 @@ export const CATEGORY_META: Record<
   },
   embedding: {
     label: '向量',
-    className: 'bg-muted text-secondary-foreground border border-border',
+    className:
+      'bg-grounding-zeroloss-bg text-grounding-zeroloss border border-grounding-zeroloss-border',
   },
   audio: {
     label: '音频',
@@ -125,10 +126,17 @@ export const SLOT_META: Array<{
     key: 'embedding',
     shortLabel: '向量',
     title: '可选向量槽位 (Embedding)',
-    desc: 'Phase 3 混合语义召回（留空即可，默认零向量负担）',
+    desc: '配置后自动开启「目录树 + FTS5 + 云端向量 RRF」混合语义召回（留空保持零向量负担）',
     optional: true,
   },
 ];
+
+const EMBEDDING_NAME_RE =
+  /(embed|embedding|text-similarity|text-search|(^|[-_./:])(bge|e5)($|[-_./:]))/i;
+
+export function isLikelyEmbeddingModel(modelId: string): boolean {
+  return EMBEDDING_NAME_RE.test(modelId.trim());
+}
 
 export function isConversationalCategory(category: ProviderModelCategory): boolean {
   return category === 'chat' || category === 'reasoning';
@@ -254,6 +262,16 @@ export function syncSlotsAfterProviderModelsChange(
       );
       if (preferredReasoning) {
         nextSlots[meta.key] = { provider_id: providerId, model: preferredReasoning.id };
+        continue;
+      }
+    }
+
+    if (meta.key === 'embedding') {
+      const preferredEmb =
+        fetchedCatalog?.find((m) => m.category === 'embedding' && nextModels.includes(m.id))?.id ||
+        nextModels.find(isLikelyEmbeddingModel);
+      if (preferredEmb) {
+        nextSlots[meta.key] = { provider_id: providerId, model: preferredEmb };
         continue;
       }
     }

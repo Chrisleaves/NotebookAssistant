@@ -1,0 +1,454 @@
+"""Pure-stdlib cloud Embedding sync, cosine similarity search, and RRF hybrid fusion with strict scope isolation."""
+
+from __future__ import annotations
+
+import logging
+import math
+import struct
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Sequence
+
+from app.core.envelope import AppError, ErrorCode
+from app.core.token_counter import count_tokens, estimate_cost_usd
+from app.providers.gateway import EmbeddingResult, ProviderGateway, ResolvedModelTarget
+from app.retrieval.fts_search import search_scoped_units
+from app.storage.job_bus import JobEventBus
+from app.storage.sqlite_db import NotebookDB
+
+logger = logging.getLogger(__name__)
+
+EmbedOverrideFn = Callable[
+    [ResolvedModelTarget, list[str]],
+    Awaitable[EmbeddingResult | list[list[float]]],
+]
+
+
+@dataclass
+class HybridSearchResult:
+    units: list[dict[str, Any]] = field(default_factory=list)
+    used_vector: bool = False
+    fts_count: int = 0
+    vector_count: int = 0
+    model_id: str | None = None
+    fallback_reason: str | None = None
+
+
+def pack_vector(vec: Sequence[float]) -> bytes:
+    """Serialize float sequence into compact little-endian float32 bytes."""
+    if not vec:
+        return b""
+    return struct.pack(f"<{len(vec)}f", *(float(x) for x in vec))
+
+
+def unpack_vector(blob: bytes, dim: int) -> tuple[float, ...]:
+    """Deserialize little-endian float32 BLOB into a float tuple."""
+    if not blob or dim <= 0 or len(blob) != dim * 4:
+        return ()
+    return struct.unpack(f"<{dim}f", blob)
+
+
+def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    """Compute cosine similarity in pure Python stdlib without external vector libs."""
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        norm_a += x * x
+        norm_b += y * y
+    denom = math.sqrt(norm_a) * math.sqrt(norm_b)
+    if denom <= 1e-12:
+        return 0.0
+    return dot / denom
+
+
+def _unit_to_embed_text(unit: dict[str, Any], max_chars: int = 3600) -> str:
+    heading = str(unit.get("heading_path") or "").strip()
+    content = str(unit.get("content") or "").strip()
+    combined = f"{heading}\n{content}" if heading else content
+    return (combined[:max_chars] or " ").strip()
+
+
+async def _run_embed_texts(
+    *,
+    gateway: ProviderGateway,
+    target: ResolvedModelTarget,
+    texts: list[str],
+    embed_override: EmbedOverrideFn | None = None,
+) -> EmbeddingResult:
+    if embed_override is not None:
+        res = await embed_override(target, texts)
+        if isinstance(res, EmbeddingResult):
+            return res
+        vecs = [[float(x) for x in v] for v in res]
+        dim = len(vecs[0]) if vecs else 0
+        tok = sum(count_tokens(t) for t in texts)
+        return EmbeddingResult(vectors=vecs, dim=dim, prompt_tokens=tok, model=target.model)
+    return await gateway.embed_texts(target=target, texts=texts)
+
+
+def build_embedding_status(
+    db: NotebookDB,
+    gateway: ProviderGateway,
+    *,
+    document_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Return lightweight embedding index status (zero remote calls; inactive when slot unset)."""
+    target = gateway.try_resolve_embedding_target()
+    if target is None:
+        cov = db.get_embedding_coverage(model_id=None, document_ids=document_ids)
+        return {
+            "enabled": False,
+            "provider_id": None,
+            "model_id": None,
+            "total_units": cov["total_units"],
+            "embedded_units": 0,
+            "coverage": 0.0,
+        }
+
+    cov = db.get_embedding_coverage(model_id=target.model, document_ids=document_ids)
+    return {
+        "enabled": True,
+        "provider_id": target.provider_id,
+        "model_id": target.model,
+        "total_units": cov["total_units"],
+        "embedded_units": cov["embedded_units"],
+        "coverage": cov["coverage"],
+    }
+
+
+async def sync_notebook_embeddings(
+    *,
+    db: NotebookDB,
+    gateway: ProviderGateway,
+    notebook_id: str,
+    document_ids: list[str] | None = None,
+    force: bool = False,
+    pricing_overrides: dict[str, dict[str, float]] | None = None,
+    job_bus: JobEventBus | None = None,
+    embed_override: EmbedOverrideFn | None = None,
+    require_configured: bool = True,
+) -> dict[str, Any]:
+    """Generate/rebuild cloud unit_embeddings for missing (or forced) units in the notebook."""
+    if require_configured:
+        target = gateway.resolve_target(slot="embedding")
+    else:
+        resolved = gateway.try_resolve_embedding_target()
+        if resolved is None:
+            cov = db.get_embedding_coverage(model_id=None, document_ids=document_ids)
+            return {
+                "notebook_id": notebook_id,
+                "enabled": False,
+                "provider_id": None,
+                "model_id": None,
+                "total_units": cov["total_units"],
+                "embedded_units": 0,
+                "newly_embedded": 0,
+                "skipped_existing": 0,
+                "dim": 0,
+                "prompt_tokens": 0,
+                "estimated_cost_usd": 0.0,
+            }
+        target = resolved
+
+    before_cov = db.get_embedding_coverage(model_id=target.model, document_ids=document_ids)
+    if force and document_ids:
+        for doc_id in document_ids:
+            db.delete_embeddings_for_document(doc_id, model_id=target.model)
+
+    units_to_embed = db.list_units_missing_embeddings(
+        model_id=target.model,
+        document_ids=document_ids,
+        force=force,
+    )
+
+    newly_embedded = 0
+    dim = 0
+    prompt_tokens = 0
+    estimated_cost = 0.0
+
+    if units_to_embed:
+        texts = [_unit_to_embed_text(u) for u in units_to_embed]
+        emb_res = await _run_embed_texts(
+            gateway=gateway,
+            target=target,
+            texts=texts,
+            embed_override=embed_override,
+        )
+        if len(emb_res.vectors) != len(units_to_embed):
+            raise AppError(
+                ErrorCode.PROVIDER_UPSTREAM_ERROR,
+                "向量接口返回的向量条数与单元数量不一致",
+                status_code=502,
+                details={"expected": len(units_to_embed), "actual": len(emb_res.vectors)},
+            )
+
+        rows: list[tuple[str, int, bytes]] = []
+        for u, vec in zip(units_to_embed, emb_res.vectors):
+            if not vec:
+                continue
+            vec_dim = len(vec)
+            if dim == 0:
+                dim = vec_dim
+            rows.append((u["id"], vec_dim, pack_vector(vec)))
+
+        newly_embedded = db.upsert_unit_embeddings(model_id=target.model, items=rows)
+        prompt_tokens = emb_res.prompt_tokens
+        estimated_cost = estimate_cost_usd(
+            target.model,
+            prompt_tokens,
+            0,
+            pricing_overrides=pricing_overrides,
+        )
+        db.log_token_usage(
+            task_type="embedding",
+            provider_id=target.provider_id,
+            model_id=target.model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=0,
+            estimated_cost_usd=estimated_cost,
+        )
+
+    after_cov = db.get_embedding_coverage(model_id=target.model, document_ids=document_ids)
+    skipped_existing = 0 if force else max(0, before_cov["embedded_units"])
+
+    summary = {
+        "notebook_id": notebook_id,
+        "enabled": True,
+        "provider_id": target.provider_id,
+        "model_id": target.model,
+        "total_units": after_cov["total_units"],
+        "embedded_units": after_cov["embedded_units"],
+        "newly_embedded": newly_embedded,
+        "skipped_existing": skipped_existing,
+        "dim": dim,
+        "prompt_tokens": prompt_tokens,
+        "estimated_cost_usd": estimated_cost,
+    }
+    if job_bus and newly_embedded > 0:
+        job_bus.publish(notebook_id, "embedding_synced", summary)
+    return summary
+
+
+def vector_search_scoped_units(
+    db: NotebookDB,
+    *,
+    query_vector: Sequence[float],
+    scoped_source_ids: list[str],
+    model_id: str,
+    top_k: int = 16,
+) -> list[dict[str, Any]]:
+    """Cosine-similarity vector recall strictly restricted to scoped_source_ids."""
+    if not scoped_source_ids or not query_vector or not model_id:
+        return []
+
+    rows = db.list_unit_embeddings_for_documents(
+        document_ids=scoped_source_ids,
+        model_id=model_id,
+    )
+    if not rows:
+        return []
+
+    q_dim = len(query_vector)
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for row in rows:
+        if row["dim"] != q_dim:
+            continue
+        vec = unpack_vector(row["vector_blob"], row["dim"])
+        if not vec:
+            continue
+        sim = cosine_similarity(query_vector, vec)
+        if sim > 0.0:
+            cleaned = {k: v for k, v in row.items() if k not in ("vector_blob", "dim")}
+            cleaned["vector_score"] = round(sim, 6)
+            scored.append((sim, cleaned))
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["document_id"], pair[1]["unit_index"]))
+    return [item for _, item in scored[:top_k]]
+
+
+def rrf_fuse(
+    ranked_lists: list[tuple[str, list[dict[str, Any]]]],
+    *,
+    k: int = 60,
+    top_k: int = 16,
+) -> list[dict[str, Any]]:
+    """Reciprocal Rank Fusion merging multiple ranked unit channels deterministically."""
+    scores: dict[str, float] = {}
+    channels_by_id: dict[str, list[str]] = {}
+    items_by_id: dict[str, dict[str, Any]] = {}
+
+    for channel_name, items in ranked_lists:
+        for rank, item in enumerate(items, start=1):
+            uid = str(item.get("id") or item.get("unit_id") or "")
+            if not uid:
+                continue
+            scores[uid] = scores.get(uid, 0.0) + (1.0 / (k + rank))
+            ch_list = channels_by_id.setdefault(uid, [])
+            if channel_name not in ch_list:
+                ch_list.append(channel_name)
+            if uid not in items_by_id:
+                items_by_id[uid] = dict(item)
+
+    ordered_ids = sorted(
+        scores.keys(),
+        key=lambda uid: (
+            -scores[uid],
+            items_by_id[uid].get("document_id", ""),
+            int(items_by_id[uid].get("unit_index") or 0),
+        ),
+    )
+
+    fused: list[dict[str, Any]] = []
+    for uid in ordered_ids[:top_k]:
+        merged = dict(items_by_id[uid])
+        merged["rrf_score"] = round(scores[uid], 6)
+        merged["retrieval_channels"] = channels_by_id[uid]
+        fused.append(merged)
+    return fused
+
+
+async def hybrid_search_scoped_units(
+    *,
+    db: NotebookDB,
+    query: str,
+    scoped_source_ids: list[str],
+    gateway: ProviderGateway | None = None,
+    top_k: int = 16,
+    pricing_overrides: dict[str, dict[str, float]] | None = None,
+    embed_override: EmbedOverrideFn | None = None,
+    auto_embed_missing_limit: int = 64,
+) -> HybridSearchResult:
+    """FTS5 trigram + optional cloud Embedding RRF fusion with zero-dependency graceful fallback."""
+    if not scoped_source_ids or not query.strip():
+        return HybridSearchResult()
+
+    fts_hits = search_scoped_units(db, query, scoped_source_ids, top_k=top_k)
+
+    target = gateway.try_resolve_embedding_target() if gateway is not None else None
+    if target is None:
+        # Embedding slot not configured -> 100% zero cloud calls, zero errors
+        return HybridSearchResult(
+            units=fts_hits,
+            used_vector=False,
+            fts_count=len(fts_hits),
+            vector_count=0,
+            model_id=None,
+            fallback_reason=None,
+        )
+
+    assert gateway is not None
+    try:
+        # Opportunistically embed missing scoped units when delta is small
+        missing = db.list_units_missing_embeddings(
+            model_id=target.model,
+            document_ids=scoped_source_ids,
+            force=False,
+        )
+        if missing and len(missing) <= auto_embed_missing_limit:
+            doc_texts = [_unit_to_embed_text(u) for u in missing]
+            doc_emb = await _run_embed_texts(
+                gateway=gateway,
+                target=target,
+                texts=doc_texts,
+                embed_override=embed_override,
+            )
+            if len(doc_emb.vectors) == len(missing):
+                rows = [
+                    (u["id"], len(vec), pack_vector(vec))
+                    for u, vec in zip(missing, doc_emb.vectors)
+                    if vec
+                ]
+                db.upsert_unit_embeddings(model_id=target.model, items=rows)
+                doc_cost = estimate_cost_usd(
+                    target.model,
+                    doc_emb.prompt_tokens,
+                    0,
+                    pricing_overrides=pricing_overrides,
+                )
+                db.log_token_usage(
+                    task_type="embedding",
+                    provider_id=target.provider_id,
+                    model_id=target.model,
+                    prompt_tokens=doc_emb.prompt_tokens,
+                    completion_tokens=0,
+                    estimated_cost_usd=doc_cost,
+                )
+
+        # Embed query & run strictly scoped cosine vector recall
+        q_emb = await _run_embed_texts(
+            gateway=gateway,
+            target=target,
+            texts=[query.strip()],
+            embed_override=embed_override,
+        )
+        if not q_emb.vectors or not q_emb.vectors[0]:
+            return HybridSearchResult(
+                units=fts_hits,
+                used_vector=False,
+                fts_count=len(fts_hits),
+                vector_count=0,
+                model_id=target.model,
+                fallback_reason="empty_query_vector",
+            )
+
+        q_cost = estimate_cost_usd(
+            target.model,
+            q_emb.prompt_tokens,
+            0,
+            pricing_overrides=pricing_overrides,
+        )
+        db.log_token_usage(
+            task_type="embedding",
+            provider_id=target.provider_id,
+            model_id=target.model,
+            prompt_tokens=q_emb.prompt_tokens,
+            completion_tokens=0,
+            estimated_cost_usd=q_cost,
+        )
+
+        vector_hits = vector_search_scoped_units(
+            db,
+            query_vector=q_emb.vectors[0],
+            scoped_source_ids=scoped_source_ids,
+            model_id=target.model,
+            top_k=top_k,
+        )
+        if not vector_hits:
+            return HybridSearchResult(
+                units=fts_hits,
+                used_vector=False,
+                fts_count=len(fts_hits),
+                vector_count=0,
+                model_id=target.model,
+                fallback_reason="no_indexed_vectors",
+            )
+
+        fused = rrf_fuse(
+            [("fts", fts_hits), ("vector", vector_hits)],
+            k=60,
+            top_k=top_k,
+        )
+        return HybridSearchResult(
+            units=fused,
+            used_vector=True,
+            fts_count=len(fts_hits),
+            vector_count=len(vector_hits),
+            model_id=target.model,
+            fallback_reason=None,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Cloud embedding retrieval unavailable (%s); falling back to FTS5 only.",
+            exc,
+        )
+        return HybridSearchResult(
+            units=fts_hits,
+            used_vector=False,
+            fts_count=len(fts_hits),
+            vector_count=0,
+            model_id=target.model,
+            fallback_reason=str(exc),
+        )

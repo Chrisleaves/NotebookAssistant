@@ -5,6 +5,7 @@ import {
   ChevronRight,
   FilePlus2,
   FolderPlus,
+  Network,
   RefreshCw,
   Sparkles,
   Upload,
@@ -57,7 +58,8 @@ function collectSourceFiles(nodes: TreeNode[]): TreeFileNode[] {
 export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectTreeProps) {
   const queryClient = useQueryClient();
   const { syncFromTree, setScope, selectedSourceIds, totalTokens } = useScopeStore();
-  const { activeTabId, openDocumentTab, closeTab, openVisionConfirm } = useWorkbenchStore();
+  const { activeTabId, openDocumentTab, openGraphTab, closeTab, openVisionConfirm } =
+    useWorkbenchStore();
 
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
     'sources/specs': true,
@@ -394,6 +396,17 @@ export function ProjectTree({ notebookId, tree, isLoading, onRefresh }: ProjectT
             title="在 sources/ 下新建文件夹"
           >
             <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={openGraphTab}
+            data-testid="tree-graph-btn"
+            aria-label="打开关系图谱"
+            title="打开双链关系图谱 (Graph View)"
+            className={cn(activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
+          >
+            <Network className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"

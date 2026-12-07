@@ -196,9 +196,14 @@ export function Workbench({ notebookId }: WorkbenchProps) {
               void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
               void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
               void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+              void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
               void queryClient.invalidateQueries({
                 queryKey: ['preview', notebookId, evt.data.document_id],
               });
+            } else if (evt.event === 'embedding_synced') {
+              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
+              void queryClient.invalidateQueries({ queryKey: ['usage'] });
             } else if (evt.event === 'index_failed') {
               void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
               pushToast('文档解析失败', 'error', evt.data.error);
@@ -224,6 +229,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
               }
             } else if (evt.event === 'fs_external_change') {
               void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
             }
           },
           controller.signal

@@ -13,6 +13,7 @@ from app.core.envelope import generate_id, ok
 from app.core.security import SUPPORTED_SOURCE_EXTS, infer_zone, sha256_file
 from app.parsers.indexer import run_batch_index_job
 from app.retrieval.fts_search import search_notebook_all
+from app.retrieval.hybrid_search import build_embedding_status
 from app.storage.sqlite_db import NotebookDB
 
 router = APIRouter(
@@ -109,6 +110,9 @@ async def create_notebook(
                     db=db,
                     job_bus=container.job_bus,
                     items=to_index,
+                    gateway=container.gateway,
+                    pricing_overrides=container.workspace.get_pricing_overrides(),
+                    embed_override=getattr(request.app.state, "embed_override", None),
                 )
             )
             card["stats"] = db.get_stats()
@@ -123,6 +127,8 @@ async def get_notebook_detail(
     container: AppContainer = Depends(get_container),
 ):
     detail = container.workspace.get_notebook_detail(notebook_id)
+    _, _, db = container.workspace.get_notebook_db(notebook_id)
+    detail["embedding_status"] = build_embedding_status(db, container.gateway)
     return ok(detail, request_id=get_request_id(request))
 
 

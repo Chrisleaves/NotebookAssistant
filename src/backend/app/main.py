@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import __version__
-from app.api import chat, events, health, notebooks, settings, studio, tree
+from app.api import chat, events, graph, health, notebooks, settings, studio, tree
 from app.api.deps import AppContainer
 from app.config import AppConfig, load_config
 from app.core.envelope import AppError, ErrorCode, fail, generate_id
@@ -140,6 +140,7 @@ def create_app(
     application.include_router(settings.router)
     application.include_router(notebooks.router)
     application.include_router(tree.router)
+    application.include_router(graph.router)
     application.include_router(chat.router)
     application.include_router(studio.router)
     application.include_router(events.router)

@@ -213,9 +213,38 @@ export interface ScopeTokenEstimate {
   recommended_mode: GroundingMode;
 }
 
+export interface EmbeddingStatus {
+  enabled: boolean;
+  provider_id: string | null;
+  model_id: string | null;
+  total_units: number;
+  embedded_units: number;
+  coverage: number;
+}
+
+export interface EmbeddingSyncRequest {
+  source_ids?: string[] | null;
+  force?: boolean;
+}
+
+export interface EmbeddingSyncResponse {
+  notebook_id: string;
+  enabled: boolean;
+  provider_id: string | null;
+  model_id: string | null;
+  total_units: number;
+  embedded_units: number;
+  newly_embedded: number;
+  skipped_existing: number;
+  dim: number;
+  prompt_tokens: number;
+  estimated_cost_usd: number;
+}
+
 export interface NotebookDetail extends NotebookSummary {
   selected_source_ids: string[];
   scope_token_estimate: ScopeTokenEstimate;
+  embedding_status?: EmbeddingStatus;
 }
 
 export interface CreateNotebookRequest {
@@ -296,6 +325,7 @@ export interface NotebookTreeResponse {
     studio: TreeNode[];
   };
   scope_summary: ScopeSummary;
+  embedding_status?: EmbeddingStatus;
 }
 
 export interface ImportSourcesRequest {
@@ -408,9 +438,51 @@ export interface UpdateNoteRequest {
   expected_mtime_ns?: number;
 }
 
+export type GraphNodeKind = 'note' | 'source' | 'studio' | 'unresolved';
+export type GraphEdgeKind = 'wikilink' | 'studio_source' | 'note_citation';
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  title: string;
+  kind: GraphNodeKind;
+  zone: TreeZone;
+  rel_path: string | null;
+  file_ext: string;
+  artifact_id?: string | null;
+  artifact_type?: StudioArtifactType | null;
+  degree: number;
+  in_degree: number;
+  out_degree: number;
+  exists: boolean;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: GraphEdgeKind;
+  target_raw?: string | null;
+  context_snippet: string;
+}
+
+export interface GraphSummary {
+  total_nodes: number;
+  total_edges: number;
+  note_count: number;
+  source_count: number;
+  studio_count: number;
+  unresolved_count: number;
+  wikilink_edge_count: number;
+  studio_source_edge_count: number;
+  note_citation_edge_count: number;
+}
+
 export interface GraphResponse {
-  nodes: Array<{ id: string; title: string; zone: TreeZone }>;
-  edges: Array<{ source: string; target: string }>;
+  notebook_id: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  summary: GraphSummary;
 }
 
 // --- 3.4 Grounded Agent Chat & SSE ---
@@ -473,12 +545,15 @@ export type ChatStreamStage =
   | 'verifying_citations'
   | 'critic_checking';
 
+export type RetrievalStrategy = 'zero_loss' | 'tree_fts' | 'tree_fts_vector_rrf';
+
 export type ChatSseEvent =
   | {
       event: 'meta';
       data: {
         message_id: string;
         grounding_mode: GroundingMode;
+        retrieval_strategy?: RetrievalStrategy;
         scoped_count: number;
         provider_id: string;
         model: string;
@@ -693,13 +768,32 @@ export interface RegenerateSlideRequest {
   instruction: string;
 }
 
+export interface PptxTemplateItem {
+  id: string;
+  name: string;
+  filename: string;
+  rel_path: string;
+  size_bytes: number;
+  slide_width_in: number;
+  slide_height_in: number;
+  aspect_ratio: string;
+  is_widescreen: boolean;
+  layout_count: number;
+  layout_names: string[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ExportPptxRequest {
+  template_id?: string | null;
   template_path?: string | null;
 }
 
 export interface ExportPptxResponse {
   export_rel_path: string;
   abs_path: string;
+  template_id?: string | null;
+  template_name?: string | null;
 }
 
 export type DeckSseEvent =
@@ -823,6 +917,10 @@ export type NotebookEventFrame =
   | {
       event: 'fs_external_change';
       data: { rel_paths?: string[]; paths?: string[] };
+    }
+  | {
+      event: 'embedding_synced';
+      data: EmbeddingSyncResponse;
     };
 
 export interface BackendConnectionConfig {

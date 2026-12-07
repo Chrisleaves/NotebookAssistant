@@ -136,6 +136,7 @@ def pack_scoped_context(
     scoped_source_ids: list[str],
     query: str,
     zero_loss_token_limit: int = 48000,
+    pre_ranked_hits: list[dict[str, Any]] | None = None,
 ) -> PackedContext:
     """Pack only units belonging to scoped_source_ids into an anchor-annotated prompt context."""
     docs: list[dict[str, Any]] = []
@@ -160,7 +161,11 @@ def pack_scoped_context(
     if mode == "zero_loss":
         selected_units = db.list_units_for_documents(valid_ids)
     else:
-        hits = search_scoped_units(db, query, valid_ids, top_k=24)
+        hits = (
+            [h for h in pre_ranked_hits if h.get("document_id") in doc_ordinal]
+            if pre_ranked_hits is not None
+            else search_scoped_units(db, query, valid_ids, top_k=24)
+        )
         if not hits:
             selected_units = []
             budget = zero_loss_token_limit

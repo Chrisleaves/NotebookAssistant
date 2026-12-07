@@ -28,6 +28,7 @@ from app.parsers.base import format_scoped_anchor
 from app.parsers.indexer import index_single_document, run_batch_index_job
 from app.parsers.md_parser import extract_frontmatter_and_body
 from app.parsers.vision_fallback import run_vision_fallback
+from app.retrieval.hybrid_search import build_embedding_status, sync_notebook_embeddings
 from app.storage.atomic_io import atomic_write_bytes, atomic_write_text, safe_delete_path
 
 router = APIRouter(
@@ -79,6 +80,11 @@ class DeleteNodeRequest(BaseModel):
     permanent: bool = False
 
 
+class SyncEmbeddingsRequest(BaseModel):
+    source_ids: list[str] | None = None
+    force: bool = False
+
+
 # ----------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------
@@ -115,6 +121,9 @@ def _build_zone_tree(
         if child.name.startswith(".") or ".tmp." in child.name:
             continue
         rel_posix = child.relative_to(nb_root).as_posix()
+        # Hide studio/templates/ from ProjectTree (managed via dedicated PPTX template selector)
+        if zone_name == "studio" and rel_posix == "studio/templates":
+            continue
         if child.is_dir():
             sub_children = _build_zone_tree(
                 nb_root=nb_root,
@@ -300,6 +309,7 @@ async def get_project_tree(
     settings = container.workspace.get_settings_raw()
     limit = int(settings["grounding_defaults"].get("zero_loss_token_limit", 48000))
     scope = db.get_scope_summary(zero_loss_token_limit=limit)
+    emb_status = build_embedding_status(db, container.gateway)
 
     return ok(
         {
@@ -310,9 +320,35 @@ async def get_project_tree(
                 "total_tokens": scope["total_tokens"],
                 "recommended_mode": scope["recommended_mode"],
             },
+            "embedding_status": emb_status,
         },
         request_id=get_request_id(request),
     )
+
+
+@router.post("/embeddings/sync")
+async def sync_embeddings(
+    notebook_id: str,
+    request: Request,
+    payload: SyncEmbeddingsRequest | None = Body(default=None),
+    container: AppContainer = Depends(get_container),
+):
+    _, _, db = container.workspace.get_notebook_db(notebook_id)
+    req_body = payload or SyncEmbeddingsRequest()
+    embed_override = getattr(request.app.state, "embed_override", None)
+    summary = await sync_notebook_embeddings(
+        db=db,
+        gateway=container.gateway,
+        notebook_id=notebook_id,
+        document_ids=req_body.source_ids,
+        force=req_body.force,
+        pricing_overrides=container.workspace.get_pricing_overrides(),
+        job_bus=container.job_bus,
+        embed_override=embed_override,
+        require_configured=True,
+    )
+    container.workspace.touch_notebook(notebook_id)
+    return ok(summary, request_id=get_request_id(request))
 
 
 @router.patch("/scope")
@@ -416,6 +452,7 @@ async def import_sources(
         notebook_id, "import_index", message=f"准备索引 {len(to_index)} 份文件"
     )
     if to_index:
+        embed_override = getattr(request.app.state, "embed_override", None)
         asyncio.create_task(
             run_batch_index_job(
                 job_id=job.job_id,
@@ -424,6 +461,9 @@ async def import_sources(
                 db=db,
                 job_bus=container.job_bus,
                 items=to_index,
+                gateway=container.gateway,
+                pricing_overrides=container.workspace.get_pricing_overrides(),
+                embed_override=embed_override,
             )
         )
     else:
@@ -503,6 +543,7 @@ async def upload_sources(
         notebook_id, "upload_index", message=f"准备索引 {len(to_index)} 份上传文件"
     )
     if to_index:
+        embed_override = getattr(request.app.state, "embed_override", None)
         asyncio.create_task(
             run_batch_index_job(
                 job_id=job.job_id,
@@ -511,6 +552,9 @@ async def upload_sources(
                 db=db,
                 job_bus=container.job_bus,
                 items=to_index,
+                gateway=container.gateway,
+                pricing_overrides=container.workspace.get_pricing_overrides(),
+                embed_override=embed_override,
             )
         )
     else:

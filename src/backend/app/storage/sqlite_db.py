@@ -781,6 +781,216 @@ class NotebookDB:
         ]
         return outgoing, backlinks
 
+    def list_all_wikilinks(self) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, source_doc_id, target_raw, target_doc_id, context_snippet
+                FROM wikilinks
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "source_doc_id": r["source_doc_id"],
+                "target_raw": r["target_raw"],
+                "target_doc_id": r["target_doc_id"],
+                "context_snippet": r["context_snippet"] or "",
+            }
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # Optional Cloud Unit Embeddings CRUD (Phase 3A)
+    # ------------------------------------------------------------------
+    def upsert_unit_embeddings(
+        self,
+        *,
+        model_id: str,
+        items: list[tuple[str, int, bytes]],
+    ) -> int:
+        """Batch upsert (unit_id, dim, float32_blob) records for model_id."""
+        if not items:
+            return 0
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT INTO unit_embeddings (unit_id, model_id, dim, vector_blob, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(unit_id, model_id) DO UPDATE SET
+                    dim = excluded.dim,
+                    vector_blob = excluded.vector_blob,
+                    created_at = excluded.created_at
+                """,
+                [(unit_id, model_id, int(dim), blob, now) for unit_id, dim, blob in items],
+            )
+        return len(items)
+
+    def delete_embeddings_for_document(
+        self,
+        document_id: str,
+        *,
+        model_id: str | None = None,
+    ) -> int:
+        with self.transaction() as conn:
+            if model_id:
+                cur = conn.execute(
+                    """
+                    DELETE FROM unit_embeddings
+                    WHERE model_id = ?
+                      AND unit_id IN (SELECT id FROM source_units WHERE document_id = ?)
+                    """,
+                    (model_id, document_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    DELETE FROM unit_embeddings
+                    WHERE unit_id IN (SELECT id FROM source_units WHERE document_id = ?)
+                    """,
+                    (document_id,),
+                )
+        return int(cur.rowcount or 0)
+
+    def list_units_missing_embeddings(
+        self,
+        *,
+        model_id: str,
+        document_ids: list[str] | None = None,
+        force: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Return source_units in sources/notes needing embeddings for model_id."""
+        params: list[Any] = []
+        where_clauses = ["d.zone IN ('sources', 'notes')", "d.index_status IN ('ready', 'needs_vision')"]
+        if document_ids is not None:
+            if not document_ids:
+                return []
+            placeholders = ",".join("?" for _ in document_ids)
+            where_clauses.append(f"u.document_id IN ({placeholders})")
+            params.extend(document_ids)
+
+        if force:
+            sql = f"""
+                SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                       d.rel_path AS document_rel_path
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
+                WHERE {' AND '.join(where_clauses)}
+                ORDER BY u.document_id ASC, u.unit_index ASC
+            """
+        else:
+            sql = f"""
+                SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                       d.rel_path AS document_rel_path
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
+                LEFT JOIN unit_embeddings e ON e.unit_id = u.id AND e.model_id = ?
+                WHERE e.unit_id IS NULL AND {' AND '.join(where_clauses)}
+                ORDER BY u.document_id ASC, u.unit_index ASC
+            """
+            params = [model_id, *params]
+
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = self._unit_row_to_dict(r)
+            item["document_name"] = r["document_name"]
+            item["document_file_ext"] = r["document_file_ext"]
+            item["document_rel_path"] = r["document_rel_path"]
+            result.append(item)
+        return result
+
+    def list_unit_embeddings_for_documents(
+        self,
+        *,
+        document_ids: list[str],
+        model_id: str,
+    ) -> list[dict[str, Any]]:
+        """Query stored embeddings strictly inside document_ids (code-level scope isolation)."""
+        if not document_ids or not model_id:
+            return []
+        placeholders = ",".join("?" for _ in document_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                       d.rel_path AS document_rel_path, e.dim, e.vector_blob
+                FROM unit_embeddings e
+                JOIN source_units u ON u.id = e.unit_id
+                JOIN documents d ON d.id = u.document_id
+                WHERE e.model_id = ?
+                  AND u.document_id IN ({placeholders})
+                ORDER BY u.document_id ASC, u.unit_index ASC
+                """,
+                [model_id, *document_ids],
+            ).fetchall()
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            item = self._unit_row_to_dict(r)
+            item["document_name"] = r["document_name"]
+            item["document_file_ext"] = r["document_file_ext"]
+            item["document_rel_path"] = r["document_rel_path"]
+            item["dim"] = int(r["dim"])
+            item["vector_blob"] = bytes(r["vector_blob"])
+            result.append(item)
+        return result
+
+    def get_embedding_coverage(
+        self,
+        *,
+        model_id: str | None,
+        document_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Compute lightweight unit embedding coverage without touching any remote API."""
+        if not self.db_path.exists():
+            return {"total_units": 0, "embedded_units": 0, "coverage": 0.0}
+
+        params: list[Any] = []
+        where_clauses = ["d.zone IN ('sources', 'notes')", "d.index_status IN ('ready', 'needs_vision')"]
+        if document_ids is not None:
+            if not document_ids:
+                return {"total_units": 0, "embedded_units": 0, "coverage": 0.0}
+            placeholders = ",".join("?" for _ in document_ids)
+            where_clauses.append(f"u.document_id IN ({placeholders})")
+            params.extend(document_ids)
+        where_sql = " AND ".join(where_clauses)
+
+        with self.connect() as conn:
+            total_row = conn.execute(
+                f"""
+                SELECT COUNT(*) AS cnt
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
+                WHERE {where_sql}
+                """,
+                params,
+            ).fetchone()
+            total_units = int(total_row["cnt"] or 0) if total_row else 0
+
+            embedded_units = 0
+            if model_id and total_units > 0:
+                emb_row = conn.execute(
+                    f"""
+                    SELECT COUNT(*) AS cnt
+                    FROM unit_embeddings e
+                    JOIN source_units u ON u.id = e.unit_id
+                    JOIN documents d ON d.id = u.document_id
+                    WHERE e.model_id = ? AND {where_sql}
+                    """,
+                    [model_id, *params],
+                ).fetchone()
+                embedded_units = int(emb_row["cnt"] or 0) if emb_row else 0
+
+        coverage = round(embedded_units / total_units, 4) if total_units > 0 else 0.0
+        return {
+            "total_units": total_units,
+            "embedded_units": embedded_units,
+            "coverage": min(1.0, coverage),
+        }
+
     # ------------------------------------------------------------------
     # Chat sessions, messages & usage logs
     # ------------------------------------------------------------------

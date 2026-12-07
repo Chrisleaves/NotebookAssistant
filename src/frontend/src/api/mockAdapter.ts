@@ -16,9 +16,16 @@ import {
   type DeckSchema,
   type DeckSlide,
   type DeckSseEvent,
+  type EmbeddingStatus,
+  type EmbeddingSyncRequest,
+  type EmbeddingSyncResponse,
+  type ExportPptxRequest,
   type ExportPptxResponse,
   type FetchedProviderModel,
   type GlobalSearchItem,
+  type GraphEdge,
+  type GraphNode,
+  type GraphResponse,
   type GroundingMode,
   type HealthData,
   type ImportSourcesRequest,
@@ -29,6 +36,7 @@ import {
   type NotebookSummary,
   type NotebookTreeResponse,
   type NoteDetailResponse,
+  type PptxTemplateItem,
   type ProviderFetchModelsRequest,
   type ProviderFetchModelsResponse,
   type ProviderSecretResponse,
@@ -170,6 +178,65 @@ let usageState: UsageSummary = {
     },
   ],
 };
+
+const pptxTemplatesByNotebook = new Map<string, PptxTemplateItem[]>([
+  [
+    'nb_01JF0A11',
+    [
+      {
+        id: 'tpl_academic_01',
+        name: '学术论文汇报母版',
+        filename: '学术论文汇报母版.pptx',
+        rel_path: 'studio/templates/学术论文汇报母版.pptx',
+        size_bytes: 142800,
+        slide_width_in: 13.333,
+        slide_height_in: 7.5,
+        aspect_ratio: '16:9',
+        is_widescreen: true,
+        layout_count: 7,
+        layout_names: ['Title Slide', 'Title Only', 'Title and Content', 'Blank'],
+        created_at: '2026-12-06T08:00:00Z',
+        updated_at: '2026-12-06T08:00:00Z',
+      },
+    ],
+  ],
+]);
+
+const embeddingSyncedByNotebook = new Map<string, { model_id: string; count: number }>();
+
+function computeMockEmbeddingStatus(notebookId: string): EmbeddingStatus {
+  const zones = treesMap.get(notebookId);
+  const allDocs = zones ? [...collectFiles(zones.sources), ...collectFiles(zones.notes)] : [];
+  const totalUnits = allDocs.reduce((sum, f) => {
+    const prev = previewsMap.get(f.id);
+    return sum + (prev?.units.length ?? Math.max(1, f.page_count || 1));
+  }, 0);
+  const embSlot = settingsState.model_slots.embedding;
+  const boundProvider = embSlot
+    ? settingsState.providers.find((p) => p.id === embSlot.provider_id && p.has_api_key)
+    : undefined;
+  if (!embSlot || !embSlot.model || !boundProvider) {
+    return {
+      enabled: false,
+      provider_id: null,
+      model_id: null,
+      total_units: totalUnits,
+      embedded_units: 0,
+      coverage: 0,
+    };
+  }
+  const synced = embeddingSyncedByNotebook.get(notebookId);
+  const embeddedUnits =
+    synced && synced.model_id === embSlot.model ? Math.min(totalUnits, synced.count) : 0;
+  return {
+    enabled: true,
+    provider_id: embSlot.provider_id,
+    model_id: embSlot.model,
+    total_units: totalUnits,
+    embedded_units: embeddedUnits,
+    coverage: totalUnits > 0 ? Number((embeddedUnits / totalUnits).toFixed(4)) : 0,
+  };
+}
 
 const notebooksMap = new Map<string, NotebookSummary>([
   [
@@ -1640,6 +1707,7 @@ export const mockAdapter = {
 
   resetSettings(): void {
     settingsState = structuredClone(INITIAL_SETTINGS_STATE);
+    embeddingSyncedByNotebook.clear();
   },
 
   async getSettings(): Promise<SettingsData> {
@@ -1984,6 +2052,7 @@ export const mockAdapter = {
         total_tokens: scope.total_tokens,
         recommended_mode: scope.recommended_mode,
       },
+      embedding_status: computeMockEmbeddingStatus(notebookId),
     };
   },
 
@@ -2072,6 +2141,7 @@ export const mockAdapter = {
         total_tokens: scope.total_tokens,
         recommended_mode: scope.recommended_mode,
       },
+      embedding_status: computeMockEmbeddingStatus(notebookId),
     };
   },
 
@@ -3299,7 +3369,11 @@ export const mockAdapter = {
     return structuredClone(updated);
   },
 
-  async exportDeckPptx(notebookId: string, artifactId: string): Promise<ExportPptxResponse> {
+  async exportDeckPptx(
+    notebookId: string,
+    artifactId: string,
+    options?: ExportPptxRequest
+  ): Promise<ExportPptxResponse> {
     await sleep(320);
     const detail = await this.getStudioArtifact(notebookId, artifactId);
     const exportRelPath = detail.rel_path.replace(/\.deck\.json$/i, '.pptx');
@@ -3308,9 +3382,338 @@ export const mockAdapter = {
     const list = studioArtifactsByNotebook.get(notebookId) || [];
     const target = list.find((a) => a.id === detail.id);
     if (target) target.export_rel_path = exportRelPath;
+    const templates = pptxTemplatesByNotebook.get(notebookId) || [];
+    const matchedTpl = options?.template_id
+      ? templates.find((t) => t.id === options.template_id)
+      : options?.template_path
+        ? templates.find((t) => t.rel_path === options.template_path)
+        : undefined;
     return {
       export_rel_path: exportRelPath,
       abs_path: `./local_workspace/notebooks/${notebookId}/${exportRelPath}`,
+      template_id: matchedTpl?.id ?? null,
+      template_name: matchedTpl?.name ?? null,
+    };
+  },
+
+  async listPptxTemplates(notebookId: string): Promise<{ items: PptxTemplateItem[] }> {
+    const items = pptxTemplatesByNotebook.get(notebookId) || [];
+    return { items: structuredClone(items) };
+  },
+
+  async uploadPptxTemplate(
+    notebookId: string,
+    file: File,
+    name?: string
+  ): Promise<PptxTemplateItem> {
+    await sleep(140);
+    if (!file.name.toLowerCase().endsWith('.pptx')) {
+      throw new ApiError({
+        status: 400,
+        code: 'UNSUPPORTED_FILE_FORMAT',
+        message: '自定义母版仅支持 .pptx 格式',
+      });
+    }
+    const now = nowIso();
+    const displayName = (name || '').trim() || file.name.replace(/\.pptx$/i, '');
+    const item: PptxTemplateItem = {
+      id: uid('tpl'),
+      name: displayName,
+      filename: file.name,
+      rel_path: `studio/templates/${file.name}`,
+      size_bytes: file.size || 96000,
+      slide_width_in: 13.333,
+      slide_height_in: 7.5,
+      aspect_ratio: '16:9',
+      is_widescreen: true,
+      layout_count: 8,
+      layout_names: ['Title Slide', 'Title Only', 'Title and Content', 'Blank'],
+      created_at: now,
+      updated_at: now,
+    };
+    const list = pptxTemplatesByNotebook.get(notebookId) || [];
+    const filtered = list.filter((t) => t.rel_path !== item.rel_path);
+    filtered.unshift(item);
+    pptxTemplatesByNotebook.set(notebookId, filtered);
+    return structuredClone(item);
+  },
+
+  async importPptxTemplate(
+    notebookId: string,
+    filePath: string,
+    name?: string
+  ): Promise<PptxTemplateItem> {
+    const filename = filePath.split(/[/\\]/).pop() || 'custom_master.pptx';
+    const fakeFile = new File([new Uint8Array([80, 75, 3, 4])], filename, {
+      type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    });
+    return this.uploadPptxTemplate(notebookId, fakeFile, name);
+  },
+
+  async deletePptxTemplate(
+    notebookId: string,
+    templateId: string
+  ): Promise<{ id: string; deleted: boolean }> {
+    await sleep(100);
+    const list = pptxTemplatesByNotebook.get(notebookId) || [];
+    const next = list.filter((t) => t.id !== templateId);
+    if (next.length === list.length) {
+      throw new ApiError({
+        status: 404,
+        code: 'SOURCE_NOT_FOUND',
+        message: `未找到自定义母版: ${templateId}`,
+      });
+    }
+    pptxTemplatesByNotebook.set(notebookId, next);
+    return { id: templateId, deleted: true };
+  },
+
+  async getGraph(
+    notebookId: string,
+    params?: {
+      include_sources?: boolean;
+      include_studio?: boolean;
+      include_unresolved?: boolean;
+    }
+  ): Promise<GraphResponse> {
+    const zones = treesMap.get(notebookId);
+    if (!zones) {
+      throw new ApiError({ status: 404, code: 'NOTEBOOK_NOT_FOUND', message: '笔记本不存在' });
+    }
+    const includeSources = params?.include_sources ?? true;
+    const includeStudio = params?.include_studio ?? true;
+    const includeUnresolved = params?.include_unresolved ?? true;
+
+    const nodesMap = new Map<string, GraphNode>();
+    const byStemLower = new Map<string, string>();
+    const sourceFiles = collectFiles(zones.sources);
+    const noteFiles = collectFiles(zones.notes);
+    const artifacts = studioArtifactsByNotebook.get(notebookId) || [];
+
+    for (const f of noteFiles) {
+      const stem = f.name.replace(/\.md$/i, '');
+      nodesMap.set(f.id, {
+        id: f.id,
+        label: stem,
+        title: f.name,
+        kind: 'note',
+        zone: 'notes',
+        rel_path: f.rel_path,
+        file_ext: f.file_ext,
+        artifact_id: null,
+        artifact_type: null,
+        degree: 0,
+        in_degree: 0,
+        out_degree: 0,
+        exists: true,
+      });
+      byStemLower.set(stem.toLowerCase(), f.id);
+      byStemLower.set(f.name.toLowerCase(), f.id);
+    }
+
+    for (const f of sourceFiles) {
+      const stem = f.name.replace(/\.[^.]+$/, '');
+      nodesMap.set(f.id, {
+        id: f.id,
+        label: stem,
+        title: f.name,
+        kind: 'source',
+        zone: 'sources',
+        rel_path: f.rel_path,
+        file_ext: f.file_ext,
+        artifact_id: null,
+        artifact_type: null,
+        degree: 0,
+        in_degree: 0,
+        out_degree: 0,
+        exists: true,
+      });
+      byStemLower.set(stem.toLowerCase(), f.id);
+      byStemLower.set(f.name.toLowerCase(), f.id);
+    }
+
+    for (const art of artifacts) {
+      nodesMap.set(art.id, {
+        id: art.id,
+        label: art.title,
+        title: art.title,
+        kind: 'studio',
+        zone: 'studio',
+        rel_path: art.rel_path,
+        file_ext: getExtension(art.rel_path) || '.json',
+        artifact_id: art.id,
+        artifact_type: art.artifact_type,
+        degree: 0,
+        in_degree: 0,
+        out_degree: 0,
+        exists: true,
+      });
+    }
+
+    const edges: GraphEdge[] = [];
+    const seenEdge = new Set<string>();
+    const addEdge = (
+      source: string,
+      target: string,
+      kind: GraphEdge['kind'],
+      targetRaw: string | null,
+      snippet: string
+    ) => {
+      if (!source || !target || source === target) return;
+      const key = `${source}->${target}:${kind}`;
+      if (seenEdge.has(key)) return;
+      seenEdge.add(key);
+      edges.push({
+        id: `edge_${kind}_${edges.length + 1}`,
+        source,
+        target,
+        kind,
+        target_raw: targetRaw,
+        context_snippet: snippet.slice(0, 200),
+      });
+    };
+
+    const unresolvedKeyMap = new Map<string, string>();
+    for (const f of noteFiles) {
+      const note = notesMap.get(f.id);
+      if (!note) continue;
+      for (const line of note.content.split('\n')) {
+        const matches = Array.from(line.matchAll(/\[\[([^\[\]\r\n]+?)\]\]/g));
+        for (const m of matches) {
+          const raw = m[1].trim();
+          const clean = raw.split('|')[0].split('#')[0].trim();
+          if (!clean) continue;
+          const resolvedId = byStemLower.get(clean.toLowerCase());
+          if (resolvedId) {
+            const targetNode = nodesMap.get(resolvedId);
+            const isCitation =
+              targetNode?.kind === 'source' && /第\s*\d+\s*页|\[\d+\]|\*\*/.test(line);
+            addEdge(f.id, resolvedId, isCitation ? 'note_citation' : 'wikilink', raw, line.trim());
+          } else {
+            const normKey = clean.toLowerCase();
+            let uId = unresolvedKeyMap.get(normKey);
+            if (!uId) {
+              uId = `unresolved:${clean}`;
+              unresolvedKeyMap.set(normKey, uId);
+              nodesMap.set(uId, {
+                id: uId,
+                label: clean,
+                title: clean,
+                kind: 'unresolved',
+                zone: 'notes',
+                rel_path: null,
+                file_ext: '.md',
+                artifact_id: null,
+                artifact_type: null,
+                degree: 0,
+                in_degree: 0,
+                out_degree: 0,
+                exists: false,
+              });
+            }
+            addEdge(f.id, uId, 'wikilink', raw, line.trim());
+          }
+        }
+        // Bold source doc refs in notes
+        for (const src of sourceFiles) {
+          if (line.includes(src.name)) {
+            addEdge(f.id, src.id, 'note_citation', src.name, line.trim());
+          }
+        }
+      }
+    }
+
+    for (const art of artifacts) {
+      for (const sid of art.source_ids || []) {
+        if (nodesMap.has(sid)) {
+          addEdge(
+            art.id,
+            sid,
+            'studio_source',
+            null,
+            `Studio 产物（${art.artifact_type}）基于该来源生成`
+          );
+        }
+      }
+    }
+
+    const visibleMap = new Map<string, GraphNode>();
+    for (const node of nodesMap.values()) {
+      if (node.kind === 'source' && !includeSources) continue;
+      if (node.kind === 'studio' && !includeStudio) continue;
+      if (node.kind === 'unresolved' && !includeUnresolved) continue;
+      visibleMap.set(node.id, { ...node, degree: 0, in_degree: 0, out_degree: 0 });
+    }
+
+    const visibleEdges = edges.filter((e) => visibleMap.has(e.source) && visibleMap.has(e.target));
+    for (const e of visibleEdges) {
+      const s = visibleMap.get(e.source)!;
+      const t = visibleMap.get(e.target)!;
+      s.out_degree += 1;
+      t.in_degree += 1;
+    }
+    const visibleNodes = Array.from(visibleMap.values()).map((n) => ({
+      ...n,
+      degree: n.in_degree + n.out_degree,
+    }));
+
+    return {
+      notebook_id: notebookId,
+      nodes: visibleNodes,
+      edges: visibleEdges,
+      summary: {
+        total_nodes: visibleNodes.length,
+        total_edges: visibleEdges.length,
+        note_count: visibleNodes.filter((n) => n.kind === 'note').length,
+        source_count: visibleNodes.filter((n) => n.kind === 'source').length,
+        studio_count: visibleNodes.filter((n) => n.kind === 'studio').length,
+        unresolved_count: visibleNodes.filter((n) => n.kind === 'unresolved').length,
+        wikilink_edge_count: visibleEdges.filter((e) => e.kind === 'wikilink').length,
+        studio_source_edge_count: visibleEdges.filter((e) => e.kind === 'studio_source').length,
+        note_citation_edge_count: visibleEdges.filter((e) => e.kind === 'note_citation').length,
+      },
+    };
+  },
+
+  async syncEmbeddings(
+    notebookId: string,
+    payload: EmbeddingSyncRequest = {}
+  ): Promise<EmbeddingSyncResponse> {
+    await sleep(160);
+    const embSlot = settingsState.model_slots.embedding;
+    const provider = embSlot
+      ? settingsState.providers.find((p) => p.id === embSlot.provider_id && p.has_api_key)
+      : undefined;
+    if (!embSlot || !embSlot.model || !provider) {
+      throw new ApiError({
+        status: 400,
+        code: 'PROVIDER_NOT_CONFIGURED',
+        message: "模型槽位 'embedding' 尚未配置厂商或 API Key，请先在大模型设置中完成绑定",
+      });
+    }
+    const before = computeMockEmbeddingStatus(notebookId);
+    const newly = payload.force
+      ? before.total_units
+      : Math.max(0, before.total_units - before.embedded_units);
+    embeddingSyncedByNotebook.set(notebookId, {
+      model_id: embSlot.model,
+      count: before.total_units,
+    });
+    const promptTokens = newly * 140;
+    const cost = Number(((promptTokens * 0.02) / 1_000_000).toFixed(6));
+    usageState.total_prompt_tokens += promptTokens;
+    return {
+      notebook_id: notebookId,
+      enabled: true,
+      provider_id: embSlot.provider_id,
+      model_id: embSlot.model,
+      total_units: before.total_units,
+      embedded_units: before.total_units,
+      newly_embedded: newly,
+      skipped_existing: payload.force ? 0 : before.embedded_units,
+      dim: 1536,
+      prompt_tokens: promptTokens,
+      estimated_cost_usd: cost,
     };
   },
 

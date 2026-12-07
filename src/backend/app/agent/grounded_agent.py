@@ -19,6 +19,7 @@ from app.retrieval.context_packer import (
     pack_scoped_context,
 )
 from app.retrieval.fts_search import search_scoped_units
+from app.retrieval.hybrid_search import EmbedOverrideFn
 from app.retrieval.router import choose_grounding_mode
 from app.retrieval.tree_navigator import (
     TreeNavigatorOverrideFn,
@@ -223,6 +224,7 @@ async def run_grounded_chat_stream(
     stream_override: StreamOverrideFn | None = None,
     critic_override: CriticOverrideFn | None = None,
     tree_navigator_override: TreeNavigatorOverrideFn | None = None,
+    embed_override: EmbedOverrideFn | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """Execute the grounded chat pipeline (Zero-Loss / PageIndex Tree-Hybrid + optional Critic loop)."""
     # Resolve valid scoped docs and determine grounding mode
@@ -373,11 +375,19 @@ async def run_grounded_chat_stream(
         )
         return
 
+    has_embedding_slot = gateway.try_resolve_embedding_target() is not None
+    retrieval_strategy = (
+        "zero_loss"
+        if grounding_mode == "zero_loss"
+        else ("tree_fts_vector_rrf" if has_embedding_slot else "tree_fts")
+    )
+
     yield (
         "meta",
         {
             "message_id": message_id,
             "grounding_mode": grounding_mode,
+            "retrieval_strategy": retrieval_strategy,
             "scoped_count": len(valid_ids),
             "provider_id": target.provider_id,
             "model": target.model,
@@ -424,6 +434,8 @@ async def run_grounded_chat_stream(
             target=target,
             use_llm=(stream_override is None),
             navigator_override=tree_navigator_override,
+            pricing_overrides=pricing_overrides,
+            embed_override=embed_override,
         )
         nav_prompt_tokens = nav_result.prompt_tokens
         nav_completion_tokens = nav_result.completion_tokens

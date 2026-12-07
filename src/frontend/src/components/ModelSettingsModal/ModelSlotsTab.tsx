@@ -1,12 +1,20 @@
-import { Loader2, Plus, Save } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Database, Loader2, Plus, RefreshCw, Save, Sparkles } from 'lucide-react';
+import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
 import type { ModelSlots, ProviderConfig } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { SLOT_META } from '@/components/ModelSettingsModal/providerTemplates';
+import { pushToast } from '@/components/ui/toast';
+import {
+  isLikelyEmbeddingModel,
+  SLOT_META,
+} from '@/components/ModelSettingsModal/providerTemplates';
 
 interface ModelSlotsTabProps {
   configuredProviders: ProviderConfig[];
   slots: ModelSlots;
+  savedEmbeddingSlot?: ModelSlots['embedding'];
+  activeNotebookId?: string | null;
   dirty: boolean;
   saving: boolean;
   onChangeSlots: (nextSlots: ModelSlots) => void;
@@ -17,12 +25,43 @@ interface ModelSlotsTabProps {
 export function ModelSlotsTab({
   configuredProviders,
   slots,
+  savedEmbeddingSlot,
+  activeNotebookId,
   dirty,
   saving,
   onChangeSlots,
   onSaveSlots,
   onJumpToCreateModel,
 }: ModelSlotsTabProps) {
+  const queryClient = useQueryClient();
+
+  const treeStatusQuery = useQuery({
+    queryKey: ['tree', activeNotebookId],
+    queryFn: () => fetchNotebookTree(activeNotebookId!),
+    enabled: Boolean(activeNotebookId && savedEmbeddingSlot?.provider_id),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: (force: boolean) => {
+      if (!activeNotebookId) throw new Error('请先进入任意笔记本后再同步向量索引');
+      return syncNotebookEmbeddings(activeNotebookId, { force });
+    },
+    onSuccess: (res, force) => {
+      if (activeNotebookId) {
+        void queryClient.invalidateQueries({ queryKey: ['tree', activeNotebookId] });
+        void queryClient.invalidateQueries({ queryKey: ['notebook', activeNotebookId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['usage'] });
+      pushToast(
+        force ? '已完成当前本向量索引全量重建' : '已完成当前本向量索引同步',
+        'success',
+        `模型 ${res.model_id} · 已索引 ${res.embedded_units}/${res.total_units} 单元（新增 ${res.newly_embedded} 条）`
+      );
+    },
+    onError: (err: Error) => pushToast('向量索引同步失败', 'error', err.message),
+  });
+
+  const embStatus = treeStatusQuery.data?.embedding_status;
   if (configuredProviders.length === 0) {
     return (
       <div
@@ -98,11 +137,15 @@ export function ModelSlotsTab({
                       return;
                     }
                     const picked = configuredProviders.find((x) => x.id === pid);
+                    const defaultModel =
+                      slotMeta.key === 'embedding'
+                        ? picked?.models.find(isLikelyEmbeddingModel) || picked?.models[0] || ''
+                        : picked?.models[0] || '';
                     onChangeSlots({
                       ...slots,
                       [slotMeta.key]: {
                         provider_id: pid,
-                        model: picked?.models[0] || '',
+                        model: defaultModel,
                       },
                     });
                   }}
@@ -155,6 +198,73 @@ export function ModelSlotsTab({
                 </select>
               </div>
             </div>
+
+            {/* Embedding Slot Inline Telemetry & Manual Sync Control */}
+            {slotMeta.key === 'embedding' && activeProvider && (
+              <div
+                data-testid="embedding-slot-panel"
+                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-elevated/80 px-2.5 py-2 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center gap-1.5 text-secondary-foreground min-w-0">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-grounding-zeroloss" aria-hidden="true" />
+                  {dirty ? (
+                    <span>请先点击右上角「保存槽位路由」以激活向量索引同步</span>
+                  ) : activeNotebookId && embStatus?.enabled ? (
+                    <span className="tabular-nums">
+                      混合语义召回已启用 · 当前本已向量化{' '}
+                      <strong className="font-mono text-foreground">
+                        {embStatus.embedded_units}/{embStatus.total_units}
+                      </strong>{' '}
+                      单元 ({Math.round(embStatus.coverage * 100)}%)
+                    </span>
+                  ) : activeNotebookId ? (
+                    <span>向量槽位已就绪，超窗口检索将自动启用 FTS5 + 向量 RRF 融合</span>
+                  ) : (
+                    <span>向量槽位已就绪（进入任意 Notebook 后可在此一键补建/重建向量索引）</span>
+                  )}
+                </div>
+
+                {activeNotebookId && !dirty && savedEmbeddingSlot?.provider_id && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      data-testid="slots-sync-embeddings-btn"
+                      disabled={syncMutation.isPending}
+                      onClick={() => syncMutation.mutate(false)}
+                    >
+                      {syncMutation.isPending ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Database className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      补建索引
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      data-testid="slots-rebuild-embeddings-btn"
+                      disabled={syncMutation.isPending}
+                      onClick={() => syncMutation.mutate(true)}
+                      title="强制重建当前本全部文档向量"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      重建
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {slotMeta.key === 'embedding' &&
+              activeProvider &&
+              availableModels.length > 0 &&
+              !availableModels.some(isLikelyEmbeddingModel) && (
+                <p className="mt-1.5 text-[10.5px] text-muted-foreground">
+                  提示：当前配置尚未勾选专门的向量模型，可返回「已建模型」→ 编辑中勾选或手动添加（如{' '}
+                  <code>text-embedding-3-small</code> / <code>BAAI/bge-m3</code>）。
+                </p>
+              )}
           </div>
         );
       })}

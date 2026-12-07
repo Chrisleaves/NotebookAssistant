@@ -5,6 +5,7 @@ import {
   FileText,
   GitBranch,
   Layers,
+  Network,
   Presentation,
   X,
 } from 'lucide-react';
@@ -13,6 +14,9 @@ import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/Stud
 import { cn } from '@/lib/utils';
 
 function TabIcon({ tab }: { tab: WorkbenchTab }) {
+  if (tab.kind === 'graph' || tab.id === '__graph__') {
+    return <Network className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.6} aria-hidden="true" />;
+  }
   if (tab.zone === 'studio' || tab.studioType) {
     const kind = tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt);
     if (kind === 'deck') {

@@ -20,6 +20,13 @@ DEFAULT_MODEL_PRICING: dict[str, tuple[float, float]] = {
     "gpt-4o": (2.50, 10.00),
     "gpt-4.1": (2.00, 8.00),
     "o3-mini": (1.10, 4.40),
+    "text-embedding-3-small": (0.02, 0.0),
+    "text-embedding-3-large": (0.13, 0.0),
+    "text-embedding-ada-002": (0.10, 0.0),
+    "bge-m3": (0.02, 0.0),
+    "BAAI/bge-m3": (0.02, 0.0),
+    "BAAI/bge-large-zh-v1.5": (0.02, 0.0),
+    "embedding-3": (0.07, 0.0),
 }
 
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.parsers.base import format_scoped_anchor
 from app.providers.gateway import ProviderGateway, ResolvedModelTarget
 from app.retrieval.fts_search import search_scoped_units
+from app.retrieval.hybrid_search import EmbedOverrideFn, hybrid_search_scoped_units
 from app.storage.sqlite_db import NotebookDB
 
 MAX_PAGES_PER_READ = 8
@@ -61,6 +62,7 @@ class TreeNavigationResult:
     trace_steps: list[dict[str, str]] = field(default_factory=list)
     selected_ranges: list[dict[str, Any]] = field(default_factory=list)
     used_llm_navigator: bool = False
+    used_vector_rrf: bool = False
     prompt_tokens: int = 0
     completion_tokens: int = 0
 
@@ -210,6 +212,8 @@ async def navigate_scoped_trees(
     use_llm: bool = True,
     navigator_override: TreeNavigatorOverrideFn | None = None,
     max_rounds: int = 2,
+    pricing_overrides: dict[str, dict[str, float]] | None = None,
+    embed_override: EmbedOverrideFn | None = None,
 ) -> TreeNavigationResult:
     """Multi-step PageIndex chapter-tree + FTS5 hybrid navigator strictly inside scoped_source_ids."""
     docs: list[dict[str, Any]] = []
@@ -274,7 +278,26 @@ async def navigate_scoped_trees(
         }
     )
 
-    fts_hits = search_scoped_units(db, query, valid_ids, top_k=16)
+    hybrid_res = await hybrid_search_scoped_units(
+        db=db,
+        query=query,
+        scoped_source_ids=valid_ids,
+        gateway=gateway,
+        top_k=16,
+        pricing_overrides=pricing_overrides,
+        embed_override=embed_override,
+    )
+    fts_hits = hybrid_res.units
+    if hybrid_res.used_vector:
+        trace_steps.append(
+            {
+                "stage": "retrieving",
+                "detail": (
+                    f"已启用目录树 + FTS5 + 云端向量 RRF 混合召回"
+                    f"（模型：{hybrid_res.model_id}，关键词 {hybrid_res.fts_count} 条 / 语义 {hybrid_res.vector_count} 条）"
+                ),
+            }
+        )
     fts_preview = [
         {
             "document_id": h["document_id"],
@@ -485,6 +508,7 @@ async def navigate_scoped_trees(
         trace_steps=trace_steps,
         selected_ranges=selected_ranges,
         used_llm_navigator=used_llm_nav,
+        used_vector_rrf=hybrid_res.used_vector,
         prompt_tokens=total_prompt_tokens,
         completion_tokens=total_completion_tokens,
     )

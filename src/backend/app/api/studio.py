@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -33,6 +33,12 @@ from app.studio.report_pipeline import (
     export_report_artifact,
     generate_report_outline,
     generate_report_stream,
+)
+from app.studio.templates import (
+    delete_template,
+    import_template_from_path,
+    list_templates,
+    save_template_bytes,
 )
 
 VALID_ARTIFACT_TYPES = {"report", "deck", "cards", "mindmap"}
@@ -83,7 +89,13 @@ class RegenerateSlideRequest(BaseModel):
 
 
 class ExportPptxRequest(BaseModel):
+    template_id: str | None = None
     template_path: str | None = None
+
+
+class ImportTemplateRequest(BaseModel):
+    file_path: str
+    name: str | None = None
 
 
 class CardsGenerateRequest(BaseModel):
@@ -497,10 +509,11 @@ async def export_deck_pptx(
     artifact = _load_artifact_or_404(db, artifact_id)
     req_body = payload or ExportPptxRequest()
 
-    export_rel_path, target_abs = await export_deck_artifact_to_pptx(
+    export_rel_path, target_abs, template_meta = await export_deck_artifact_to_pptx(
         db=db,
         notebook_root=nb_root,
         artifact=artifact,
+        template_id=req_body.template_id,
         template_path=req_body.template_path,
     )
     container.workspace.touch_notebook(notebook_id)
@@ -508,9 +521,77 @@ async def export_deck_pptx(
         {
             "export_rel_path": export_rel_path,
             "abs_path": str(target_abs.resolve()),
+            "template_id": template_meta["id"] if template_meta else None,
+            "template_name": template_meta["name"] if template_meta else None,
         },
         request_id=get_request_id(request),
     )
+
+
+# ----------------------------------------------------------------------
+# 2-b. Custom PPTX Master Templates (studio/templates/)
+# ----------------------------------------------------------------------
+@router.get("/templates")
+async def list_pptx_templates(
+    notebook_id: str,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    items = list_templates(nb_root)
+    return ok({"items": items}, request_id=get_request_id(request))
+
+
+@router.post("/templates/upload")
+async def upload_pptx_template(
+    notebook_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    name: str | None = Form(default=None),
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    safe_name = Path(file.filename or "template.pptx").name
+    data = await file.read()
+    saved = save_template_bytes(
+        nb_root,
+        data=data,
+        original_filename=safe_name,
+        display_name=name,
+    )
+    container.workspace.touch_notebook(notebook_id)
+    return ok(saved, request_id=get_request_id(request))
+
+
+@router.post("/templates/import")
+async def import_pptx_template(
+    notebook_id: str,
+    payload: ImportTemplateRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    saved = import_template_from_path(
+        nb_root,
+        file_path=payload.file_path,
+        display_name=payload.name,
+    )
+    container.workspace.touch_notebook(notebook_id)
+    return ok(saved, request_id=get_request_id(request))
+
+
+@router.delete("/templates/{template_id}")
+async def remove_pptx_template(
+    notebook_id: str,
+    template_id: str,
+    request: Request,
+    permanent: bool = Query(default=False),
+    container: AppContainer = Depends(get_container),
+):
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    res = delete_template(nb_root, template_id=template_id, permanent=permanent)
+    container.workspace.touch_notebook(notebook_id)
+    return ok(res, request_id=get_request_id(request))
 
 
 # ----------------------------------------------------------------------

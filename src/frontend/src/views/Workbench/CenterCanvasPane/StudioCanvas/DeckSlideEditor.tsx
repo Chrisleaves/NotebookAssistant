@@ -38,6 +38,7 @@ import {
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+import { PptxTemplateSelector } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/PptxTemplateSelector';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -169,7 +170,7 @@ export function DeckSlideEditor({
   const streamState = useStudioStore(
     (s) => s.deckStreams[tabId] || (artifactId ? s.deckStreams[artifactId] : undefined)
   );
-  const { abortActiveJob } = useStudioStore();
+  const { abortActiveJob, preferredPptxTemplateId, setPreferredPptxTemplateId } = useStudioStore();
 
   const artifactsListQuery = useQuery({
     queryKey: ['studio-artifacts', notebookId],
@@ -197,7 +198,11 @@ export function DeckSlideEditor({
   const [selectedIndex, setSelectedIndex] = useState<number>(1);
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenInstruction, setRegenInstruction] = useState('');
-  const [exportedInfo, setExportedInfo] = useState<{ rel: string; abs: string } | null>(null);
+  const [exportedInfo, setExportedInfo] = useState<{
+    rel: string;
+    abs: string;
+    templateName?: string | null;
+  } | null>(null);
 
   // Synchronize incoming stream or loaded artifact into local editable deck
   useEffect(() => {
@@ -284,15 +289,22 @@ export function DeckSlideEditor({
         setDirty(false);
         setTabDirty(tabId, false);
       }
-      return exportDeckPptx(notebookId, activeArtifactId, null);
+      return exportDeckPptx(notebookId, activeArtifactId, {
+        template_id: preferredPptxTemplateId,
+      });
     },
     onSuccess: async (res) => {
-      setExportedInfo({ rel: res.export_rel_path, abs: res.abs_path });
+      setExportedInfo({
+        rel: res.export_rel_path,
+        abs: res.abs_path,
+        templateName: res.template_name,
+      });
       void queryClient.invalidateQueries({ queryKey: ['studio-artifacts', notebookId] });
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
       const opened = await openWithDefaultApp(res.abs_path).catch(() => false);
+      const tplLabel = res.template_name ? `（套用母版：${res.template_name}）` : '';
       pushToast(
-        '原生 .pptx 已编译导出',
+        `原生 .pptx 已编译导出${tplLabel}`,
         'success',
         opened
           ? `已调用本机 PowerPoint / WPS 打开 ${res.export_rel_path}`
@@ -408,6 +420,15 @@ export function DeckSlideEditor({
             ))}
           </div>
 
+          {/* Custom .pptx Master Template Picker (Phase 3A) */}
+          <PptxTemplateSelector
+            notebookId={notebookId}
+            selectedTemplateId={preferredPptxTemplateId}
+            onSelectTemplateId={setPreferredPptxTemplateId}
+            disabled={isStreaming}
+            variant="toolbar"
+          />
+
           {isStreaming ? (
             <Button size="xs" variant="destructive" onClick={abortActiveJob}>
               <Square className="h-3 w-3 fill-current" aria-hidden="true" />
@@ -494,6 +515,9 @@ export function DeckSlideEditor({
         <div className="flex items-center justify-between gap-2 border-b border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-4 py-1.5 text-[11.5px] text-grounding-zeroloss">
           <span className="truncate">
             原生 PPTX 已就绪：<code className="font-mono">{exportedInfo.rel}</code>
+            {exportedInfo.templateName && (
+              <span className="ml-2 font-medium">· 母版：{exportedInfo.templateName}</span>
+            )}
           </span>
           <Button
             size="xs"

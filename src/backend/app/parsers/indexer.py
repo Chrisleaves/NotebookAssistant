@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,12 @@ from app.parsers.docx_parser import parse_docx
 from app.parsers.md_parser import parse_markdown
 from app.parsers.pdf_parser import parse_pdf
 from app.parsers.pptx_parser import parse_pptx
+from app.providers.gateway import ProviderGateway
+from app.retrieval.hybrid_search import EmbedOverrideFn, sync_notebook_embeddings
 from app.storage.job_bus import JobEventBus
 from app.storage.sqlite_db import NotebookDB
+
+logger = logging.getLogger(__name__)
 
 
 def parse_document_file(path: Path, *, document_id: str) -> ParsedDocument:
@@ -147,6 +152,9 @@ async def run_batch_index_job(
     db: NotebookDB,
     job_bus: JobEventBus,
     items: list[tuple[str, str]],
+    gateway: ProviderGateway | None = None,
+    pricing_overrides: dict[str, dict[str, float]] | None = None,
+    embed_override: EmbedOverrideFn | None = None,
 ) -> None:
     """Background asyncio task to index a batch of (document_id, rel_path) items."""
     total = max(1, len(items))
@@ -183,6 +191,23 @@ async def run_batch_index_job(
             succeeded.append(doc_id)
         except Exception as exc:
             failed.append({"document_id": doc_id, "rel_path": rel_path, "error": str(exc)})
+
+    # Optional cloud embedding sync (zero calls if embedding slot is not configured; never fails indexing)
+    if succeeded and gateway is not None and gateway.try_resolve_embedding_target() is not None:
+        try:
+            await sync_notebook_embeddings(
+                db=db,
+                gateway=gateway,
+                notebook_id=notebook_id,
+                document_ids=succeeded,
+                force=False,
+                pricing_overrides=pricing_overrides,
+                job_bus=job_bus,
+                embed_override=embed_override,
+                require_configured=False,
+            )
+        except Exception as exc:
+            logger.warning("Post-index cloud embedding sync skipped due to error: %s", exc)
 
     final_status = "completed" if (succeeded or not failed) else "failed"
     job_bus.update_job(

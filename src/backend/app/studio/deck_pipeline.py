@@ -32,6 +32,7 @@ from app.studio.common import (
     sanitize_slug,
 )
 from app.studio.pptx_compiler import compile_deck_to_pptx
+from app.studio.templates import resolve_template_for_export
 
 SlideLayout = Literal[
     "cover",
@@ -697,8 +698,9 @@ async def export_deck_artifact_to_pptx(
     db: NotebookDB,
     notebook_root: Path,
     artifact: dict[str, Any],
+    template_id: str | None = None,
     template_path: str | None = None,
-) -> tuple[str, Path]:
+) -> tuple[str, Path, dict[str, Any] | None]:
     """Compile a saved .deck.json artifact into a native .pptx file in studio/decks/."""
     if artifact["artifact_type"] != "deck":
         raise AppError(
@@ -724,9 +726,11 @@ async def export_deck_artifact_to_pptx(
     target_abs = src_abs.parent / pptx_name
     export_rel_path = target_abs.relative_to(notebook_root.resolve()).as_posix()
 
-    resolved_template: Path | None = None
-    if template_path:
-        resolved_template = Path(template_path).expanduser().resolve()
+    resolved_template, template_meta = resolve_template_for_export(
+        notebook_root,
+        template_id=template_id,
+        template_path=template_path,
+    )
 
     tmp_dir = notebook_root / ".notebook" / "cache" / "exports_tmp"
     await asyncio.to_thread(
@@ -739,4 +743,4 @@ async def export_deck_artifact_to_pptx(
 
     db.update_studio_artifact(artifact["id"], export_rel_path=export_rel_path)
     register_studio_file_in_documents(db, notebook_root, export_rel_path)
-    return export_rel_path, target_abs
+    return export_rel_path, target_abs, template_meta

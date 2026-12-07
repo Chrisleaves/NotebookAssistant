@@ -16,6 +16,7 @@ from tenacity import (
 )
 
 from app.core.envelope import AppError, ErrorCode
+from app.core.token_counter import count_tokens
 from app.providers.presets import (
     CATEGORY_SORT_ORDER,
     build_provider_extra_headers,
@@ -52,6 +53,14 @@ class CompletionResult:
     reasoning_content: str | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
+
+
+@dataclass
+class EmbeddingResult:
+    vectors: list[list[float]]
+    dim: int
+    prompt_tokens: int = 0
+    model: str = ""
 
 
 class ProviderGateway:
@@ -138,6 +147,13 @@ class ProviderGateway:
             if exc.code == ErrorCode.PROVIDER_NOT_CONFIGURED and fallback and fallback != primary:
                 return self.resolve_target(slot=fallback)
             raise
+
+    def try_resolve_embedding_target(self) -> ResolvedModelTarget | None:
+        """Resolve optional `embedding` slot without raising when unconfigured or missing key."""
+        try:
+            return self.resolve_target(slot="embedding")
+        except AppError:
+            return None
 
     def create_async_client(
         self,
@@ -372,22 +388,28 @@ class ProviderGateway:
         )
         start = time.perf_counter()
         try:
-            try:
-                await client.chat.completions.create(
+            if classify_model_category(target_model) == "embedding":
+                await client.embeddings.create(
                     model=target_model,
-                    messages=[{"role": "user", "content": "ping"}],
-                    max_tokens=1,
+                    input=["ping"],
                 )
-            except openai.BadRequestError as exc:
-                err_lower = str(exc).lower()
-                if "max_tokens" in err_lower or "max_completion_tokens" in err_lower:
+            else:
+                try:
                     await client.chat.completions.create(
                         model=target_model,
                         messages=[{"role": "user", "content": "ping"}],
-                        max_completion_tokens=16,
+                        max_tokens=1,
                     )
-                else:
-                    raise
+                except openai.BadRequestError as exc:
+                    err_lower = str(exc).lower()
+                    if "max_tokens" in err_lower or "max_completion_tokens" in err_lower:
+                        await client.chat.completions.create(
+                            model=target_model,
+                            messages=[{"role": "user", "content": "ping"}],
+                            max_completion_tokens=16,
+                        )
+                    else:
+                        raise
             latency_ms = int((time.perf_counter() - start) * 1000)
             return {
                 "reachable": True,
@@ -563,6 +585,92 @@ class ProviderGateway:
                 reasoning_content=reasoning_text,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
+            )
+        except Exception as exc:
+            raise map_openai_error(exc, target.provider_id) from exc
+        finally:
+            await client.close()
+
+    async def embed_texts(
+        self,
+        *,
+        target: ResolvedModelTarget,
+        texts: list[str],
+        batch_size: int = 32,
+        timeout: float = 45.0,
+    ) -> EmbeddingResult:
+        """OpenAI-compatible POST /embeddings with vendor auth headers and exponential backoff retry."""
+        if not texts:
+            return EmbeddingResult(vectors=[], dim=0, prompt_tokens=0, model=target.model)
+
+        cleaned_texts = [(t.strip() or " ") for t in texts]
+        step = max(1, min(128, int(batch_size)))
+        client = self.create_async_client(
+            base_url=target.base_url,
+            api_key=target.api_key,
+            provider_id=target.provider_id,
+            timeout=timeout,
+        )
+
+        all_vectors: list[list[float]] = []
+        total_prompt_tokens = 0
+        dim = 0
+
+        try:
+            for start_idx in range(0, len(cleaned_texts), step):
+                batch = cleaned_texts[start_idx : start_idx + step]
+
+                async def _embed_batch(inputs: list[str]):
+                    async for attempt in AsyncRetrying(
+                        stop=stop_after_attempt(3),
+                        wait=wait_exponential(multiplier=1, min=1, max=4),
+                        retry=retry_if_exception(is_retryable_openai_error),
+                        reraise=True,
+                    ):
+                        with attempt:
+                            return await client.embeddings.create(
+                                model=target.model,
+                                input=inputs,
+                            )
+
+                resp = await _embed_batch(batch)
+                data_items = list(getattr(resp, "data", None) or [])
+                if len(data_items) != len(batch):
+                    raise AppError(
+                        ErrorCode.PROVIDER_UPSTREAM_ERROR,
+                        f"厂商 {target.provider_id} /embeddings 返回向量数量({len(data_items)})与输入({len(batch)})不匹配",
+                        status_code=502,
+                        details={"provider_id": target.provider_id, "model": target.model},
+                        retryable=False,
+                    )
+
+                data_items.sort(key=lambda item: int(getattr(item, "index", 0) or 0))
+                for item in data_items:
+                    raw_vec = list(getattr(item, "embedding", None) or [])
+                    vec = [float(x) for x in raw_vec]
+                    if not vec:
+                        raise AppError(
+                            ErrorCode.PROVIDER_UPSTREAM_ERROR,
+                            f"厂商 {target.provider_id} /embeddings 返回了空向量",
+                            status_code=502,
+                            details={"provider_id": target.provider_id, "model": target.model},
+                            retryable=False,
+                        )
+                    if dim == 0:
+                        dim = len(vec)
+                    all_vectors.append(vec)
+
+                usage = getattr(resp, "usage", None)
+                batch_tokens = int(getattr(usage, "prompt_tokens", 0) or getattr(usage, "total_tokens", 0) or 0) if usage else 0
+                if batch_tokens <= 0:
+                    batch_tokens = sum(count_tokens(t) for t in batch)
+                total_prompt_tokens += batch_tokens
+
+            return EmbeddingResult(
+                vectors=all_vectors,
+                dim=dim,
+                prompt_tokens=total_prompt_tokens,
+                model=target.model,
             )
         except Exception as exc:
             raise map_openai_error(exc, target.provider_id) from exc

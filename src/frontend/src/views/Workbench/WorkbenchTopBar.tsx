@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Cpu,
   Moon,
+  Network,
   PanelLeft,
   PanelRight,
   Search,
@@ -42,8 +43,15 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
     setSearchOpen,
     useMock,
   } = useAppStore();
-  const { leftCollapsed, rightCollapsed, toggleLeftCollapsed, toggleRightCollapsed, resetForNotebook } =
-    useWorkbenchStore();
+  const {
+    leftCollapsed,
+    rightCollapsed,
+    activeTabId,
+    toggleLeftCollapsed,
+    toggleRightCollapsed,
+    openGraphTab,
+    resetForNotebook,
+  } = useWorkbenchStore();
   const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore();
   const { resetForNotebook: resetChat } = useChatStore();
   const { resetForNotebook: resetStudio } = useStudioStore();
@@ -158,6 +166,22 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
             {recommendedMode === 'zero_loss' ? '直注' : '树检索'}
           </Badge>
         </button>
+
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={openGraphTab}
+          data-testid="topbar-graph-btn"
+          aria-label="打开双链关系图谱"
+          title="打开当前笔记本的双链关系图谱 (Graph View)"
+          className={cn(
+            'whitespace-nowrap',
+            activeTabId === '__graph__' && 'bg-accent-soft text-accent font-medium'
+          )}
+        >
+          <Network className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden md:inline">关系图谱</span>
+        </Button>
 
         <Button
           variant="ghost"

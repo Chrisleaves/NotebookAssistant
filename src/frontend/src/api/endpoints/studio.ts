@@ -13,9 +13,11 @@ import type {
   DeckSchema,
   DeckSlide,
   DeckSseEvent,
+  ExportPptxRequest,
   ExportPptxResponse,
   MindmapNode,
   MindmapSchema,
+  PptxTemplateItem,
   RegenerateSlideRequest,
   ReportExportResponse,
   ReportGenerateRequest,
@@ -437,15 +439,83 @@ export async function regenerateDeckSlide(
 export async function exportDeckPptx(
   notebookId: string,
   artifactId: string,
-  templatePath: string | null = null
+  templateOption: string | null | ExportPptxRequest = null
 ): Promise<ExportPptxResponse> {
+  const body: ExportPptxRequest =
+    typeof templateOption === 'string'
+      ? { template_path: templateOption, template_id: null }
+      : templateOption
+        ? {
+            template_id: templateOption.template_id ?? null,
+            template_path: templateOption.template_path ?? null,
+          }
+        : { template_id: null, template_path: null };
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.exportDeckPptx(notebookId, artifactId);
+  if (cfg.use_mock) return mockAdapter.exportDeckPptx(notebookId, artifactId, body);
   return apiRequest<ExportPptxResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/decks/${encodeURIComponent(
       artifactId
     )}/export-pptx`,
-    { method: 'POST', body: { template_path: templatePath } }
+    { method: 'POST', body }
+  );
+}
+
+// --- ②-b Custom PPTX Master Templates ---
+
+export async function listPptxTemplates(
+  notebookId: string
+): Promise<{ items: PptxTemplateItem[] }> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.listPptxTemplates(notebookId);
+  return apiRequest<{ items: PptxTemplateItem[] }>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates`
+  );
+}
+
+export async function uploadPptxTemplate(
+  notebookId: string,
+  file: File,
+  name?: string
+): Promise<PptxTemplateItem> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.uploadPptxTemplate(notebookId, file, name);
+  const formData = new FormData();
+  formData.append('file', file);
+  if (name?.trim()) formData.append('name', name.trim());
+  return apiRequest<PptxTemplateItem>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates/upload`,
+    { method: 'POST', formData }
+  );
+}
+
+export async function importPptxTemplate(
+  notebookId: string,
+  filePath: string,
+  name?: string
+): Promise<PptxTemplateItem> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.importPptxTemplate(notebookId, filePath, name);
+  return apiRequest<PptxTemplateItem>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates/import`,
+    {
+      method: 'POST',
+      body: { file_path: filePath, name: name?.trim() || null },
+    }
+  );
+}
+
+export async function deletePptxTemplate(
+  notebookId: string,
+  templateId: string,
+  permanent = false
+): Promise<{ id: string; deleted: boolean }> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.deletePptxTemplate(notebookId, templateId);
+  return apiRequest<{ id: string; deleted: boolean }>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates/${encodeURIComponent(
+      templateId
+    )}?permanent=${String(permanent)}`,
+    { method: 'DELETE' }
   );
 }
 

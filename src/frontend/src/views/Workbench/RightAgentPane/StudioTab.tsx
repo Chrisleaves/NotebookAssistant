@@ -34,6 +34,7 @@ import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { DECK_THEMES } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor';
+import { PptxTemplateSelector } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/PptxTemplateSelector';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -105,6 +106,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const { openDocumentTab, replaceTabIdentity, closeTab, setActiveTab } = useWorkbenchStore();
   const {
     activeJob,
+    preferredPptxTemplateId,
+    setPreferredPptxTemplateId,
     initReportOutline,
     startDeckStream,
     setDeckStage,
@@ -455,12 +458,18 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     try {
       const res =
         art.artifact_type === 'deck'
-          ? await exportDeckPptx(notebookId, art.id, null)
+          ? await exportDeckPptx(notebookId, art.id, {
+              template_id: preferredPptxTemplateId,
+            })
           : await exportReport(notebookId, art.id, 'docx');
       invalidateAfterStudioChange();
       const opened = await openWithDefaultApp(res.abs_path).catch(() => false);
+      const tplHint =
+        art.artifact_type === 'deck' && 'template_name' in res && res.template_name
+          ? `（母版：${res.template_name}）`
+          : '';
       pushToast(
-        art.artifact_type === 'deck' ? '已导出原生 .pptx' : '已导出 .docx 报告',
+        art.artifact_type === 'deck' ? `已导出原生 .pptx${tplHint}` : '已导出 .docx 报告',
         'success',
         opened ? `已用默认软件打开 ${res.export_rel_path}` : `已保存至 ${res.export_rel_path}`
       );
@@ -849,6 +858,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 ))}
               </div>
             </div>
+
+            <PptxTemplateSelector
+              notebookId={notebookId}
+              selectedTemplateId={preferredPptxTemplateId}
+              onSelectTemplateId={setPreferredPptxTemplateId}
+              variant="panel"
+            />
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpenModal(null)}>

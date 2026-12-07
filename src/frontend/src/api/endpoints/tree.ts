@@ -3,6 +3,9 @@ import { getBackendConfig } from '@/api/tauriBridge';
 import { mockAdapter } from '@/api/mockAdapter';
 import type {
   CreateNoteRequest,
+  EmbeddingSyncRequest,
+  EmbeddingSyncResponse,
+  GraphResponse,
   ImportSourcesRequest,
   ImportSourcesResponse,
   NotebookTreeResponse,
@@ -189,6 +192,46 @@ export async function deleteTreeNode(
     {
       method: 'DELETE',
       body: { rel_path: relPath, permanent },
+    }
+  );
+}
+
+export async function fetchNotebookGraph(
+  notebookId: string,
+  params?: {
+    include_sources?: boolean;
+    include_studio?: boolean;
+    include_unresolved?: boolean;
+  }
+): Promise<GraphResponse> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.getGraph(notebookId, params);
+  const qs = new URLSearchParams();
+  if (params?.include_sources !== undefined) qs.set('include_sources', String(params.include_sources));
+  if (params?.include_studio !== undefined) qs.set('include_studio', String(params.include_studio));
+  if (params?.include_unresolved !== undefined) {
+    qs.set('include_unresolved', String(params.include_unresolved));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiRequest<GraphResponse>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/graph${suffix}`
+  );
+}
+
+export async function syncNotebookEmbeddings(
+  notebookId: string,
+  payload: EmbeddingSyncRequest = {}
+): Promise<EmbeddingSyncResponse> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) return mockAdapter.syncEmbeddings(notebookId, payload);
+  return apiRequest<EmbeddingSyncResponse>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/embeddings/sync`,
+    {
+      method: 'POST',
+      body: {
+        source_ids: payload.source_ids ?? null,
+        force: Boolean(payload.force),
+      },
     }
   );
 }

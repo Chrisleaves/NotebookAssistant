@@ -120,10 +120,13 @@ function insertMindmapNode(
 
 interface StudioState {
   activeJob: ActiveStudioJob | null;
+  preferredPptxTemplateId: string | null;
   reportDrafts: Record<string, ReportDraftState>;
   deckStreams: Record<string, DeckStreamState>;
   cardsStreams: Record<string, CardsStreamState>;
   mindmapStreams: Record<string, MindmapStreamState>;
+
+  setPreferredPptxTemplateId: (templateId: string | null) => void;
 
   // Report two-stage lifecycle
   initReportOutline: (params: {
@@ -203,10 +206,13 @@ interface StudioState {
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   activeJob: null,
+  preferredPptxTemplateId: null,
   reportDrafts: {},
   deckStreams: {},
   cardsStreams: {},
   mindmapStreams: {},
+
+  setPreferredPptxTemplateId: (preferredPptxTemplateId) => set({ preferredPptxTemplateId }),
 
   initReportOutline: ({
     tabId,
@@ -796,6 +802,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     job?.abortController.abort();
     set({
       activeJob: null,
+      preferredPptxTemplateId: null,
       reportDrafts: {},
       deckStreams: {},
       cardsStreams: {},

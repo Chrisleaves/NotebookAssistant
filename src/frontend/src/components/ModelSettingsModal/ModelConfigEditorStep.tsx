@@ -71,6 +71,7 @@ export function ModelConfigEditorStep({
   const [fetchedOnce, setFetchedOnce] = useState(false);
 
   const [searchText, setSearchText] = useState('');
+  const [showEmbeddingModels, setShowEmbeddingModels] = useState(true);
   const [showAllModels, setShowAllModels] = useState(false);
   const [manualModelInput, setManualModelInput] = useState('');
 
@@ -86,6 +87,11 @@ export function ModelConfigEditorStep({
   const isMimo = isMimoProviderConfig(initialConfig.id, baseUrl);
   const normalizedUrl = baseUrl.trim().replace(/\/+$/, '');
 
+  const embeddingCount = useMemo(
+    () => fetchedModels.filter((m) => m.category === 'embedding').length,
+    [fetchedModels]
+  );
+
   const nonChatCount = useMemo(
     () => fetchedModels.filter((m) => !isConversationalCategory(m.category)).length,
     [fetchedModels]
@@ -94,16 +100,24 @@ export function ModelConfigEditorStep({
   const visibleFetched = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     return fetchedModels.filter((m) => {
-      if (!showAllModels && !isConversationalCategory(m.category)) return false;
+      const isAllowed =
+        showAllModels ||
+        isConversationalCategory(m.category) ||
+        (showEmbeddingModels && m.category === 'embedding');
+      if (!isAllowed) return false;
       if (q && !m.id.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [fetchedModels, searchText, showAllModels]);
+  }, [fetchedModels, searchText, showAllModels, showEmbeddingModels]);
 
   const testCandidates = useMemo(() => {
     const map = new Map<string, string>();
     for (const item of fetchedModels) {
-      if (showAllModels || isConversationalCategory(item.category)) {
+      if (
+        showAllModels ||
+        isConversationalCategory(item.category) ||
+        (showEmbeddingModels && item.category === 'embedding')
+      ) {
         const suffix = isConversationalCategory(item.category)
           ? ''
           : ` [${CATEGORY_META[item.category].label}]`;
@@ -121,7 +135,7 @@ export function ModelConfigEditorStep({
       }
     }
     return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
-  }, [fetchedModels, enabledModels, showAllModels]);
+  }, [fetchedModels, enabledModels, showAllModels, showEmbeddingModels]);
 
   const activeTestModel =
     selectedTestModel && testCandidates.some((c) => c.id === selectedTestModel)
@@ -508,7 +522,19 @@ export function ModelConfigEditorStep({
                   className="h-7 pl-6 text-[11px]"
                 />
               </div>
-              <div className="flex items-center gap-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
+                {embeddingCount > 0 && !showAllModels && (
+                  <label className="inline-flex items-center gap-1.5 text-secondary-foreground cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      aria-label="包含向量模型"
+                      checked={showEmbeddingModels}
+                      onChange={(e) => setShowEmbeddingModels(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border accent-accent cursor-pointer"
+                    />
+                    <span>含向量 ({embeddingCount})</span>
+                  </label>
+                )}
                 <label className="inline-flex items-center gap-1.5 text-secondary-foreground cursor-pointer select-none">
                   <input
                     type="checkbox"

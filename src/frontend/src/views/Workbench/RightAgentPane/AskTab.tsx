@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Crosshair,
+  Database,
   Loader2,
   MessageSquarePlus,
   Send,
@@ -25,6 +26,7 @@ import {
   saveMessageAsNote,
   streamChatMessage,
 } from '@/api/endpoints/chat';
+import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
 import { ApiError, type ChatMessage, type CitationObject, type CriticReport } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
@@ -226,6 +228,28 @@ export function AskTab({ notebookId }: AskTabProps) {
     queryFn: () => listChatSessions(notebookId),
   });
 
+  const treeMetaQuery = useQuery({
+    queryKey: ['tree', notebookId],
+    queryFn: () => fetchNotebookTree(notebookId),
+  });
+
+  const embeddingStatus = treeMetaQuery.data?.embedding_status;
+
+  const syncEmbeddingsMutation = useMutation({
+    mutationFn: () => syncNotebookEmbeddings(notebookId, { force: false }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
+      void queryClient.invalidateQueries({ queryKey: ['usage'] });
+      pushToast(
+        '混合向量索引已同步',
+        'success',
+        `${res.model_id} · 已覆盖 ${res.embedded_units}/${res.total_units} 单元（新增 ${res.newly_embedded}）`
+      );
+    },
+    onError: (err: Error) => pushToast('同步向量索引失败', 'error', err.message),
+  });
+
   const sessions = sessionsQuery.data?.items ?? [];
 
   // Auto-select first session
@@ -420,7 +444,9 @@ export function AskTab({ notebookId }: AskTabProps) {
                 严格防幻觉拒答
               </Badge>
             ) : msg.grounding_mode === 'tree_hybrid' ? (
-              <Badge variant="hybrid">目录树 + FTS5</Badge>
+              <Badge variant="hybrid">
+                {embeddingStatus?.enabled ? '目录树 + 向量 RRF' : '目录树 + FTS5'}
+              </Badge>
             ) : (
               <Badge variant="zeroloss">全量直注溯源</Badge>
             )}
@@ -624,8 +650,31 @@ export function AskTab({ notebookId }: AskTabProps) {
               variant={recommendedMode === 'zero_loss' ? 'zeroloss' : 'hybrid'}
               className="py-0 text-[10px] whitespace-nowrap"
             >
-              {recommendedMode === 'zero_loss' ? '全量原文直注 (低幻觉最优)' : '目录树 + 全文检索'}
+              {recommendedMode === 'zero_loss'
+                ? '全量原文直注 (低幻觉最优)'
+                : embeddingStatus?.enabled
+                  ? '目录树 + 向量 RRF'
+                  : '目录树 + 全文检索'}
             </Badge>
+            {embeddingStatus?.enabled && (
+              <button
+                type="button"
+                data-testid="ask-embedding-sync-chip"
+                disabled={syncEmbeddingsMutation.isPending}
+                onClick={() => syncEmbeddingsMutation.mutate()}
+                title={`已启用云端语义向量 (${embeddingStatus.model_id})：${embeddingStatus.embedded_units}/${embeddingStatus.total_units} 单元，点击补建当前本向量索引`}
+                className="inline-flex items-center gap-1 rounded border border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-1.5 py-0 text-[10px] font-medium text-grounding-zeroloss hover:opacity-85 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                {syncEmbeddingsMutation.isPending ? (
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Database className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
+                <span>
+                  混合语义 {Math.round(embeddingStatus.coverage * 100)}%
+                </span>
+              </button>
+            )}
           </div>
 
           <label className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] font-medium text-secondary-foreground cursor-pointer">

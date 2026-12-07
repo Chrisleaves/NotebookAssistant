@@ -1,7 +1,8 @@
-import { BookOpen, FileCode2, FileText, Sparkles } from 'lucide-react';
+import { BookOpen, FileCode2, FileText, Network, Sparkles } from 'lucide-react';
 import type { TreeFileNode } from '@/api/types';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
 import { TabBar } from '@/views/Workbench/CenterCanvasPane/TabBar';
+import { GraphView } from '@/views/Workbench/CenterCanvasPane/GraphView';
 import { MarkdownEditor } from '@/views/Workbench/CenterCanvasPane/MarkdownEditor';
 import { PdfCitationViewer } from '@/views/Workbench/CenterCanvasPane/PdfCitationViewer';
 import { OfficePreviewer } from '@/views/Workbench/CenterCanvasPane/OfficePreviewer';
@@ -25,6 +26,10 @@ function renderTabBody(
   availableNotes: TreeFileNode[],
   availableSources: TreeFileNode[]
 ) {
+  if (tab.kind === 'graph' || tab.id === '__graph__') {
+    return <GraphView key={tab.id} notebookId={notebookId} />;
+  }
+
   // Studio canvases take priority over raw .md / .json editors
   if (tab.zone === 'studio' || tab.studioType) {
     const studioKind = tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt);
@@ -116,7 +121,7 @@ export function CenterCanvasPane({
   onQuickOpenFirstNote,
   onQuickOpenFirstSource,
 }: CenterCanvasPaneProps) {
-  const { tabs, activeTabId, secondaryTabId } = useWorkbenchStore();
+  const { tabs, activeTabId, secondaryTabId, openGraphTab } = useWorkbenchStore();
 
   const primaryTab = tabs.find((t) => t.id === activeTabId) || null;
   const secondaryTab =
@@ -158,6 +163,14 @@ export function CenterCanvasPane({
                 打开 Markdown 笔记
               </button>
             )}
+            <button
+              type="button"
+              onClick={openGraphTab}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors cursor-pointer"
+            >
+              <Network className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              打开关系图谱
+            </button>
           </div>
         </div>
       ) : secondaryTab ? (

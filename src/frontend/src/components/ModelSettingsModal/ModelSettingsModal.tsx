@@ -93,6 +93,10 @@ export function ModelSettingsModal() {
       queryClient.setQueryData(['settings'], updated);
       setSlotsDraft(structuredClone(updated.model_slots));
       setSlotsDirty(false);
+      if (activeNotebookId) {
+        void queryClient.invalidateQueries({ queryKey: ['tree', activeNotebookId] });
+        void queryClient.invalidateQueries({ queryKey: ['notebook', activeNotebookId] });
+      }
       pushToast('任务槽位路由已保存', 'success');
     },
     onError: (err: Error) => {
@@ -335,6 +339,8 @@ export function ModelSettingsModal() {
                   <ModelSlotsTab
                     configuredProviders={configuredProviders}
                     slots={slotsDraft}
+                    savedEmbeddingSlot={settings.model_slots.embedding}
+                    activeNotebookId={activeNotebookId}
                     dirty={slotsDirty}
                     saving={saveSlotsMutation.isPending}
                     onChangeSlots={(next) => {

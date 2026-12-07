@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { NotebookSummary } from '@/api/types';
-import type { OpenNotebookTransitionMeta } from '@/stores/useAppStore';
+import { useAppStore, type OpenNotebookTransitionMeta } from '@/stores/useAppStore';
 import { getNotebookIcon } from '@/views/HomeHub/notebookIcons';
 import { openInExplorer } from '@/api/tauriBridge';
 import {
@@ -30,7 +30,7 @@ import {
 } from '@/components/ui/menu';
 import { Badge } from '@/components/ui/badge';
 import { pushToast } from '@/components/ui/toast';
-import { formatRelativeTime } from '@/lib/utils';
+import { cn, formatRelativeTime } from '@/lib/utils';
 
 interface NotebookCardProps {
   notebook: NotebookSummary;
@@ -50,6 +50,9 @@ export function NotebookCard({
   onDelete,
 }: NotebookCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
+  const isRecentlyReturned = useAppStore(
+    (s) => s.recentlyReturnedNotebookId === notebook.id
+  );
   const Icon = getNotebookIcon(notebook.icon);
 
   const triggerOpen = () => {
@@ -127,8 +130,12 @@ export function NotebookCard({
           tabIndex={0}
           role="button"
           data-testid={`notebook-card-${notebook.id}`}
+          data-recently-returned={isRecentlyReturned ? 'true' : undefined}
           aria-label={`打开笔记本 ${notebook.title}`}
-          className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-elevated shadow-card transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-border-strong hover:shadow-popover active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+          className={cn(
+            'group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-elevated shadow-card transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-border-strong hover:shadow-popover active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
+            isRecentlyReturned && 'border-accent/45 ring-2 ring-accent/25 shadow-popover'
+          )}
         >
           {/* Top Ink Accent Hairline */}
           <div

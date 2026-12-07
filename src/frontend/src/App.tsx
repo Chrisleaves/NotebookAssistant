@@ -10,7 +10,10 @@ import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { AppSettingsModal } from '@/components/AppSettingsModal/AppSettingsModal';
 import { ModelSettingsModal } from '@/components/ModelSettingsModal/ModelSettingsModal';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
-import { NotebookTransitionOverlay } from '@/components/NotebookTransitionOverlay';
+import {
+  NotebookTransitionOverlay,
+  WorkbenchExitStage,
+} from '@/components/NotebookTransitionOverlay';
 import { GlobalSearchPalette } from '@/components/GlobalSearchPalette';
 import { TooltipProvider } from '@/components/ui/controls';
 import { Toaster } from '@/components/ui/toast';
@@ -32,7 +35,8 @@ const queryClient = new QueryClient({
 });
 
 function AppShell() {
-  const { activeNotebookId, theme, setTheme, setSearchOpen, setBackendMeta } = useAppStore();
+  const { activeNotebookId, notebookTransition, theme, setTheme, setSearchOpen, setBackendMeta } =
+    useAppStore();
   const { setStrictVerify } = useChatStore();
 
   // Apply initial theme and listen to OS theme changes when set to 'system'
@@ -97,18 +101,31 @@ function AppShell() {
     };
   }, [setBackendMeta, setStrictVerify, setTheme]);
 
+  const isExitingToHome = Boolean(
+    activeNotebookId && notebookTransition?.direction === 'exit'
+  );
+  const showHomeHub = !activeNotebookId || isExitingToHome;
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-canvas">
-      {activeNotebookId ? (
-        <div key={`wb-${activeNotebookId}`} className="h-full w-full">
+      {showHomeHub && (
+        <div
+          key="home-hub"
+          className={
+            isExitingToHome
+              ? 'home-under-exit absolute inset-0 z-0 h-full w-full'
+              : 'absolute inset-0 z-0 h-full w-full'
+          }
+        >
+          <HomeHub />
+        </div>
+      )}
+      {activeNotebookId && (
+        <WorkbenchExitStage key={`wb-${activeNotebookId}`} notebookId={activeNotebookId}>
           <Suspense fallback={<div className="h-full bg-canvas" />}>
             <Workbench notebookId={activeNotebookId} />
           </Suspense>
-        </div>
-      ) : (
-        <div key="home-hub" className="h-full w-full animate-in fade-in duration-200">
-          <HomeHub />
-        </div>
+        </WorkbenchExitStage>
       )}
       <NotebookTransitionOverlay preloadWorkbench={loadWorkbench} />
       <ApiKeyMissingDialog />

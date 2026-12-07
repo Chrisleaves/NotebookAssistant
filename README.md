@@ -34,7 +34,7 @@
   - 顶栏清晰分离 **应用设置**（外观主题、工作区目录、低幻觉与视觉默认阈值）与 **大模型设置**（已建模型列表、任务槽位路由、Token 用量与预估费用）；
   - 大模型配置采用 **已建列表 → `+ 新建大模型设置` 选择厂商 → 输入 Key 实时拉取可用模型（`/models/fetch`，自动区分对话/推理/音频/向量类别）→ 下拉选定模型测试连通 → 保存** 流畅向导；
   - 原生适配 **DeepSeek**、**小米 MiMo**（支持按量与 Token Plan 双端点一键切换及 `api-key` + `Bearer` 双鉴权头，支持同厂商多实例配置）、**OpenAI / ChatGPT** 及任意 OpenAI-Compatible 端点；全部密钥通过 `keyring` 加密托管于 **Windows Credential Manager（系统凭据管理器）**，磁盘零明文存储。
-- **Apple 极简 × 中国水墨桌面交互**：全局舒适**宋体**字阶、浅色「宣纸素墨」与深色「松烟夜墨」双主题（毛玻璃层次 + 远山淡墨与朱砂印章点缀）、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、卡片展开两段式不透明水墨过渡幕布、窄窗中栏自动自适应，以及 PDF `IntersectionObserver` 虚拟化与离屏 Canvas 内存回收。
+- **Apple 极简 × 中国水墨桌面交互**：全局舒适**宋体**字阶、浅色「宣纸素墨」与深色「松烟夜墨」双主题（毛玻璃层次 + 远山淡墨与朱砂印章点缀）、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、卡片展开水墨过渡幕布与**纯 GPU 合成层工作台直缩回卡退场动效**、窄窗中栏自动自适应，以及 PDF `IntersectionObserver` 虚拟化与离屏 Canvas 内存回收。
 
 ---
 
@@ -99,7 +99,7 @@ flowchart LR
         ├── index.html            # 内联 B3 手写闪光开屏动画与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo (light / dark / favicon)
         ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / Apple × 水墨双主题
-        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (50 tests)
+        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (51 tests)
         └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / cargo test) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
@@ -154,7 +154,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、50 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、51 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -184,7 +184,7 @@ npm run verify
 - [x] **体验重构与视觉精修（`v0.0.6`）**：
   - Apple 极简 × 中国水墨双主题（宣纸素墨 / 松烟夜墨）与全局舒适宋体字阶、放大右键与下拉菜单、窄窗中栏 Fit-Width 自适应与侧栏智能收折；
   - Tauri 2.0 系统原生文件拖拽入栏、未配 API Key 统一朱砂告警拦截、Studio 弹窗留空与自由键盘输入页数、独立 `ChatComposer` 零卡顿输入并发送即时清空；
-  - Windows 原生零打包高保真 PPT 预览（PowerPoint COM → WPS → LibreOffice → 优雅降级 + SHA-256 缓存 + 40 图提取灯箱）、页级聚合出处去重、两段式不透明水墨开本转场，以及 PDF `IntersectionObserver` 虚拟化内存优化（后端 `71` + 前端 `50` + Rust `1` 自动化测试全通）。
+  - Windows 原生零打包高保真 PPT 预览（PowerPoint COM → WPS → LibreOffice → 优雅降级 + SHA-256 缓存 + 40 图提取灯箱）、页级聚合出处去重、卡片展卷入案与纯 GPU 合成层工作台直接收回入卡动效、实底统一右键菜单，以及 PDF `IntersectionObserver` 虚拟化内存优化（后端 `71` + 前端 `51` + Rust `1` 自动化测试全通）。
 - [ ] **Phase 3B（独立 Windows `.exe` 交付）**：后端冻结入口与用户可写默认工作区、Python Sidecar 守护封装（动态端口 / 随机 Token / Windows Job Object）与独立 Windows `.exe`（NSIS/MSI）安装包构建与装机验收。
 
 ---

@@ -19,7 +19,12 @@ export interface NotebookOriginRect {
   height: number;
 }
 
-export type NotebookTransitionStage = 'expanding' | 'mounting' | 'revealing';
+export type NotebookTransitionStage =
+  | 'expanding'
+  | 'mounting'
+  | 'revealing'
+  | 'preparing'
+  | 'shrinking';
 
 export interface NotebookTransitionState {
   notebookId: string;
@@ -31,6 +36,7 @@ export interface NotebookTransitionState {
   stage: NotebookTransitionStage;
   direction: 'enter' | 'exit';
   startedAt: number;
+  onCommitExit?: () => void;
 }
 
 export interface OpenNotebookTransitionMeta {
@@ -39,6 +45,15 @@ export interface OpenNotebookTransitionMeta {
   accentColor?: string;
   icon?: string;
   originRect?: NotebookOriginRect | null;
+}
+
+export interface GoHomeTransitionMeta {
+  notebookId?: string;
+  title?: string;
+  description?: string;
+  accentColor?: string;
+  icon?: string;
+  onBeforeUnmountWorkbench?: () => void;
 }
 
 interface AppState {
@@ -50,6 +65,7 @@ interface AppState {
   modelSettingsInitialTab: ModelSettingsTabKey;
   apiKeyAlert: ApiKeyAlertState | null;
   notebookTransition: NotebookTransitionState | null;
+  recentlyReturnedNotebookId: string | null;
   transitionHostMounted: boolean;
   searchOpen: boolean;
   backendStatus: 'connecting' | 'ready' | 'offline';
@@ -59,9 +75,12 @@ interface AppState {
   openNotebook: (notebookId: string, meta?: OpenNotebookTransitionMeta) => void;
   setTransitionHostMounted: (mounted: boolean) => void;
   commitNotebookTransitionMount: (notebookId: string) => void;
+  completeExitToHome: (notebookId: string) => void;
+  setNotebookTransitionTargetRect: (rect: NotebookOriginRect | null) => void;
   setNotebookTransitionStage: (stage: NotebookTransitionStage) => void;
-  goHome: () => void;
+  goHome: (meta?: GoHomeTransitionMeta) => void;
   finishNotebookTransition: () => void;
+  clearRecentlyReturnedNotebook: () => void;
   setTheme: (theme: ThemeMode) => void;
   openAppSettings: (tab?: AppSettingsTabKey) => void;
   setAppSettingsOpen: (open: boolean) => void;
@@ -108,6 +127,7 @@ export const useAppStore = create<AppState>((set) => ({
   modelSettingsInitialTab: 'models',
   apiKeyAlert: null,
   notebookTransition: null,
+  recentlyReturnedNotebookId: null,
   transitionHostMounted: false,
   searchOpen: false,
   backendStatus: 'connecting',
@@ -121,11 +141,13 @@ export const useAppStore = create<AppState>((set) => ({
         return {
           activeNotebookId: notebookId,
           notebookTransition: null,
+          recentlyReturnedNotebookId: null,
         };
       }
       // Stage 1 ('expanding'): keep activeNotebookId unchanged so HomeHub stays calm
       // with zero Workbench render contention until the opaque curtain covers 100% of the viewport.
       return {
+        recentlyReturnedNotebookId: null,
         notebookTransition: {
           notebookId,
           title: meta?.title || '正在进入书案',
@@ -144,7 +166,11 @@ export const useAppStore = create<AppState>((set) => ({
 
   commitNotebookTransitionMount: (notebookId) =>
     set((state) => {
-      if (!state.notebookTransition || state.notebookTransition.notebookId !== notebookId) {
+      if (
+        !state.notebookTransition ||
+        state.notebookTransition.direction !== 'enter' ||
+        state.notebookTransition.notebookId !== notebookId
+      ) {
         return state;
       }
       return {
@@ -152,6 +178,33 @@ export const useAppStore = create<AppState>((set) => ({
         notebookTransition: {
           ...state.notebookTransition,
           stage: 'mounting',
+        },
+      };
+    }),
+
+  completeExitToHome: (notebookId) =>
+    set((state) => {
+      if (
+        !state.notebookTransition ||
+        state.notebookTransition.direction !== 'exit' ||
+        state.notebookTransition.notebookId !== notebookId
+      ) {
+        return state;
+      }
+      return {
+        activeNotebookId: null,
+        notebookTransition: null,
+        recentlyReturnedNotebookId: notebookId,
+      };
+    }),
+
+  setNotebookTransitionTargetRect: (rect) =>
+    set((state) => {
+      if (!state.notebookTransition) return state;
+      return {
+        notebookTransition: {
+          ...state.notebookTransition,
+          originRect: rect,
         },
       };
     }),
@@ -167,13 +220,47 @@ export const useAppStore = create<AppState>((set) => ({
       };
     }),
 
-  goHome: () =>
-    set({
-      activeNotebookId: null,
-      notebookTransition: null,
+  goHome: (meta) =>
+    set((state) => {
+      // Headless unit tests or direct resets without overlay host switch immediately
+      if (!state.activeNotebookId || !state.transitionHostMounted) {
+        meta?.onBeforeUnmountWorkbench?.();
+        return {
+          activeNotebookId: null,
+          notebookTransition: null,
+        };
+      }
+      if (state.notebookTransition?.direction === 'exit') {
+        return state;
+      }
+      // Direct shrink flow: keep Workbench live on top while HomeHub mounts silently behind it,
+      // then shrink the actual Workbench straight back into the live NotebookCard rect (zero loading curtain).
+      return {
+        notebookTransition: {
+          notebookId: meta?.notebookId || state.activeNotebookId,
+          title: meta?.title || '',
+          description: meta?.description,
+          accentColor: meta?.accentColor || '#285973',
+          icon: meta?.icon,
+          originRect: null,
+          stage: 'preparing',
+          direction: 'exit',
+          startedAt: Date.now(),
+          onCommitExit: meta?.onBeforeUnmountWorkbench,
+        },
+      };
     }),
 
-  finishNotebookTransition: () => set({ notebookTransition: null }),
+  finishNotebookTransition: () =>
+    set((state) => ({
+      recentlyReturnedNotebookId:
+        state.notebookTransition?.direction === 'exit'
+          ? state.notebookTransition.notebookId
+          : null,
+      notebookTransition: null,
+    })),
+
+  clearRecentlyReturnedNotebook: () => set({ recentlyReturnedNotebookId: null }),
 
   setTheme: (theme) => {
     if (typeof window !== 'undefined') {

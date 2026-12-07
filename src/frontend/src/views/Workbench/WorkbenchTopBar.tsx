@@ -78,11 +78,20 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
         <Button
           variant="ghost"
           size="sm"
+          data-testid="workbench-back-home-btn"
           onClick={() => {
-            resetForNotebook();
-            resetChat();
-            resetStudio();
-            goHome();
+            goHome({
+              notebookId: notebook?.id,
+              title: notebook?.title,
+              description: notebook?.description,
+              accentColor: notebook?.accent_color,
+              icon: notebook?.icon,
+              onBeforeUnmountWorkbench: () => {
+                resetForNotebook();
+                resetChat();
+                resetStudio();
+              },
+            });
           }}
           title="返回 Notebook 大厅"
           className="text-secondary-foreground"

@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { getNotebook } from '@/api/endpoints/notebooks';
+import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
 import { fetchNoteDetail, fetchNotebookTree, fetchSourcePreview } from '@/api/endpoints/tree';
 import type { TreeFileNode, TreeNode } from '@/api/types';
-import { useAppStore } from '@/stores/useAppStore';
+import {
+  useAppStore,
+  type NotebookOriginRect,
+  type NotebookTransitionState,
+} from '@/stores/useAppStore';
 import { InkMountainBackdrop, InkWashEmblem } from '@/components/InkMotifs';
 
 function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
@@ -15,73 +19,304 @@ function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
   return out;
 }
 
-type VisualPhase = 'initial' | 'expanded' | 'revealing';
+function measureHomeCardRect(notebookId: string): NotebookOriginRect | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const el = document.querySelector(`[data-testid="notebook-card-${notebookId}"]`);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width < 20 || r.height < 20) return null;
+  const vw = Math.max(1, window.innerWidth || 1280);
+  const vh = Math.max(1, window.innerHeight || 800);
+  const isVisible = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+  if (!isVisible) return null;
+  return { top: r.top, left: r.left, width: r.width, height: r.height };
+}
 
-interface NotebookTransitionOverlayProps {
+function computeCardTransform(rect: NotebookOriginRect, vw: number, vh: number) {
+  const dx = rect.left + rect.width / 2 - vw / 2;
+  const dy = rect.top + rect.height / 2 - vh / 2;
+  const sx = Math.min(1, Math.max(0.12, rect.width / vw));
+  const sy = Math.min(1, Math.max(0.12, rect.height / vh));
+  // Compensate non-uniform scale so visual corner radius matches rounded-2xl (16px) seamlessly
+  const rx = Math.min(96, Math.max(16, Math.round(16 / sx)));
+  const ry = Math.min(96, Math.max(16, Math.round(16 / sy)));
+  return {
+    transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,
+    borderRadius: `${rx}px / ${ry}px`,
+  };
+}
+
+// ============================================================================
+// 1. Direct Live-Workbench Exit Wrapper (ZERO intermediate loading curtain!)
+//    When returning to HomeHub, HomeHub mounts silently behind the live
+//    Workbench, we measure the exact target NotebookCard rect, and the real
+//    Workbench layer shrinks straight back into that card in one smooth Apple motion.
+// ============================================================================
+
+interface WorkbenchExitStageProps {
+  notebookId: string;
+  children: ReactNode;
+}
+
+export function WorkbenchExitStage({ notebookId, children }: WorkbenchExitStageProps) {
+  const queryClient = useQueryClient();
+  const transition = useAppStore((s) => s.notebookTransition);
+  const setNotebookTransitionTargetRect = useAppStore((s) => s.setNotebookTransitionTargetRect);
+  const setNotebookTransitionStage = useAppStore((s) => s.setNotebookTransitionStage);
+  const completeExitToHome = useAppStore((s) => s.completeExitToHome);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const scrimRef = useRef<HTMLDivElement | null>(null);
+
+  const isExitingThis = Boolean(
+    transition && transition.direction === 'exit' && transition.notebookId === notebookId
+  );
+  const exitKey = isExitingThis && transition ? `${transition.notebookId}:${transition.startedAt}` : null;
+
+  const [exitPhase, setExitPhase] = useState<'idle' | 'preparing' | 'shrinking'>('idle');
+
+  useEffect(() => {
+    if (!exitKey) {
+      setExitPhase('idle');
+      return;
+    }
+
+    const snapshot = useAppStore.getState().notebookTransition;
+    if (!snapshot || snapshot.direction !== 'exit') return;
+
+    let cancelled = false;
+    const timers: number[] = [];
+    const rafs: number[] = [];
+    let stageAnim: Animation | null = null;
+    let scrimAnim: Animation | null = null;
+
+    const waitMs = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const id = window.setTimeout(resolve, ms);
+        timers.push(id);
+      });
+
+    const waitFrames = (count: number) =>
+      new Promise<void>((resolve) => {
+        let left = count;
+        const step = () => {
+          if (cancelled) return;
+          left -= 1;
+          if (left <= 0) {
+            resolve();
+          } else {
+            const id = window.requestAnimationFrame(step);
+            rafs.push(id);
+          }
+        };
+        const id = window.requestAnimationFrame(step);
+        rafs.push(id);
+      });
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    // Avoid redundant network fetch / React re-render of HomeHub mid-flight if cache is already warm
+    if (!queryClient.getQueryData(['notebooks', { archived: false }])) {
+      void queryClient
+        .prefetchQuery({
+          queryKey: ['notebooks', { archived: false }],
+          queryFn: () => listNotebooks({ archived: false }),
+        })
+        .catch(() => undefined);
+    }
+
+    setExitPhase('preparing');
+
+    void (async () => {
+      // Wait 3 frames so HomeHub initial paint + Workbench GPU texture promotion settle BEFORE Frame 0 of flight
+      await waitFrames(3);
+      if (cancelled) return;
+
+      let measured = measureHomeCardRect(snapshot.notebookId);
+      if (!measured && !reducedMotion) {
+        await waitMs(40);
+        if (cancelled) return;
+        measured = measureHomeCardRect(snapshot.notebookId);
+      }
+
+      setNotebookTransitionTargetRect(measured);
+      setNotebookTransitionStage('shrinking');
+      setExitPhase('shrinking');
+
+      const vw = typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : 1280;
+      const vh = typeof window !== 'undefined' ? Math.max(1, window.innerHeight) : 800;
+
+      const durationMs = reducedMotion ? 80 : measured ? 280 : 230;
+      const endTransform =
+        measured && measured.width >= 20 && measured.height >= 20
+          ? computeCardTransform(measured, vw, vh).transform
+          : 'translate3d(0, 0, 0) scale(0.92, 0.92)';
+
+      // Wait 1 frame for static border-radius/shadow paint (ZERO border-radius or box-shadow animation!)
+      await waitFrames(1);
+      if (cancelled) return;
+
+      const stageEl = stageRef.current;
+      const scrimEl = scrimRef.current;
+
+      // Pure GPU compositor-thread WAAPI animation: ONLY transform + opacity (0 CPU repaint per frame!)
+      if (stageEl && typeof stageEl.animate === 'function') {
+        const keyframes: Keyframe[] = reducedMotion
+          ? [
+              { transform: 'translate3d(0, 0, 0) scale(1, 1)', opacity: 1 },
+              { transform: 'translate3d(0, 0, 0) scale(0.985, 0.985)', opacity: 0 },
+            ]
+          : [
+              { transform: 'translate3d(0, 0, 0) scale(1, 1)', opacity: 1, offset: 0 },
+              {
+                // Keep Workbench clearly readable during the initial sweep, then dissolve into the card
+                opacity: 0.92,
+                offset: 0.56,
+              },
+              { transform: endTransform, opacity: 0, offset: 1 },
+            ];
+
+        stageAnim = stageEl.animate(keyframes, {
+          duration: durationMs,
+          easing: 'cubic-bezier(0.2, 0.9, 0.28, 1)',
+          fill: 'forwards',
+        });
+
+        if (scrimEl && typeof scrimEl.animate === 'function') {
+          scrimAnim = scrimEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: Math.max(60, durationMs - 20),
+            easing: 'cubic-bezier(0.2, 0.9, 0.28, 1)',
+            fill: 'forwards',
+          });
+        }
+
+        await Promise.race([
+          stageAnim.finished.catch(() => undefined),
+          waitMs(durationMs + 120),
+        ]);
+      } else {
+        // Fallback for headless test environments (jsdom) without Web Animations API
+        await waitMs(durationMs);
+      }
+
+      if (cancelled) return;
+
+      // Reset Workbench/Chat/Studio stores ONLY after the live Workbench has already faded to opacity 0
+      try {
+        snapshot.onCommitExit?.();
+      } catch {
+        // Never block returning to HomeHub
+      }
+      completeExitToHome(snapshot.notebookId);
+    })();
+
+    return () => {
+      cancelled = true;
+      stageAnim?.cancel();
+      scrimAnim?.cancel();
+      for (const id of timers) window.clearTimeout(id);
+      for (const id of rafs) window.cancelAnimationFrame(id);
+    };
+  }, [
+    exitKey,
+    queryClient,
+    setNotebookTransitionTargetRect,
+    setNotebookTransitionStage,
+    completeExitToHome,
+  ]);
+
+  const isShrinking = isExitingThis && exitPhase === 'shrinking';
+
+  // Keep layout positioning invariant (`absolute inset-0`) between idle and exit to prevent Frame-0 layer rebuild!
+  // During exit, paint static rounded corners + shadow ONCE before WAAPI drives pure GPU transform + opacity.
+  let stageStyle: React.CSSProperties | undefined;
+  if (isExitingThis) {
+    stageStyle = {
+      willChange: 'transform, opacity',
+      contain: 'strict',
+      backfaceVisibility: 'hidden',
+      borderRadius: isShrinking ? '22px' : '0px',
+      boxShadow: isShrinking ? '0 20px 44px -12px rgba(15, 23, 42, 0.24)' : 'none',
+    };
+  }
+
+  return (
+    <>
+      {/* Subtle Apple spatial depth scrim between HomeHub (z-0) and shrinking Workbench (z-30) */}
+      {isExitingThis && (
+        <div
+          ref={scrimRef}
+          aria-hidden="true"
+          data-testid="workbench-exit-scrim"
+          className="pointer-events-none absolute inset-0 z-20 bg-black/[0.12] dark:bg-black/35"
+          style={{ willChange: 'opacity', opacity: 1 }}
+        />
+      )}
+
+      <div
+        ref={stageRef}
+        data-testid="workbench-exit-stage"
+        data-exit-phase={isExitingThis ? exitPhase : 'idle'}
+        className={
+          isExitingThis
+            ? 'workbench-exiting pointer-events-none select-none absolute inset-0 z-30 h-full w-full overflow-hidden bg-canvas'
+            : 'absolute inset-0 z-10 h-full w-full bg-canvas'
+        }
+        style={stageStyle}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
+// ============================================================================
+// 2. Enter Flow ("展卷入案") — Card expands to opaque Xuan-Paper / Songyan-Ink
+//    curtain -> mounts & prefetches Workbench silently -> smooth fade reveal.
+// ============================================================================
+
+type EnterVisualPhase = 'initial' | 'expanded' | 'revealing';
+
+interface EnterTransitionSessionProps {
+  transition: NotebookTransitionState;
   preloadWorkbench?: () => Promise<unknown>;
 }
 
-/**
- * Strict Two-Stage Sequential Notebook Transition:
- *   Stage 1 (`expanding`): HomeHub stays calm and untouched (Workbench NOT mounted yet).
- *     The card surface expands via GPU transform to cover 100% of the viewport as a completely
- *     opaque Xuan-Paper / Songyan-Ink curtain (zero translucency, zero render conflict).
- *   Stage 2 (`mounting`): Only AFTER the opaque curtain covers 100% of the screen,
- *     commit `activeNotebookId` behind the curtain so Workbench mounts & hydrates silently.
- *   Stage 3 (`revealing`): Once prefetched & settled (with a hard timeout cap), fade the
- *     opaque ink curtain away smoothly to reveal the fully ready Workbench.
- */
-export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransitionOverlayProps) {
+function EnterTransitionSession({
+  transition,
+  preloadWorkbench,
+}: EnterTransitionSessionProps) {
   const queryClient = useQueryClient();
-  const transition = useAppStore((s) => s.notebookTransition);
-  const setTransitionHostMounted = useAppStore((s) => s.setTransitionHostMounted);
   const commitNotebookTransitionMount = useAppStore((s) => s.commitNotebookTransitionMount);
   const setNotebookTransitionStage = useAppStore((s) => s.setNotebookTransitionStage);
   const finishNotebookTransition = useAppStore((s) => s.finishNotebookTransition);
 
-  const [visualPhase, setVisualPhase] = useState<VisualPhase>('initial');
+  const [visualPhase, setVisualPhase] = useState<EnterVisualPhase>('initial');
   const [statusLabel, setStatusLabel] = useState('正在铺展书案…');
 
   useEffect(() => {
-    setTransitionHostMounted(true);
-    return () => setTransitionHostMounted(false);
-  }, [setTransitionHostMounted]);
-
-  // Stable key per transition launch so stage transitions ('expanding' -> 'mounting' -> 'revealing')
-  // never restart or cancel the active choreography.
-  const transitionKey = transition ? `${transition.notebookId}:${transition.startedAt}` : null;
-
-  useEffect(() => {
-    if (!transitionKey) return;
     const snapshot = useAppStore.getState().notebookTransition;
-    if (!snapshot) return;
+    if (!snapshot || snapshot.direction !== 'enter') return;
 
     let cancelled = false;
     const timers: number[] = [];
     const rafs: number[] = [];
 
-    const scheduleTimer = (fn: () => void, ms: number) => {
-      const id = window.setTimeout(fn, ms);
-      timers.push(id);
-      return id;
-    };
-
-    const scheduleRaf = (fn: () => void) => {
-      const id = window.requestAnimationFrame(fn);
-      rafs.push(id);
-      return id;
-    };
-
     const waitMs = (ms: number) =>
       new Promise<void>((resolve) => {
-        scheduleTimer(resolve, ms);
+        const id = window.setTimeout(resolve, ms);
+        timers.push(id);
       });
 
     const waitTwoFrames = () =>
       new Promise<void>((resolve) => {
-        scheduleRaf(() => {
-          scheduleRaf(() => resolve());
+        const id1 = window.requestAnimationFrame(() => {
+          const id2 = window.requestAnimationFrame(() => resolve());
+          rafs.push(id2);
         });
+        rafs.push(id1);
       });
 
     const reducedMotion =
@@ -97,20 +332,18 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
     const maxMountWaitMs = 1900;
     const revealMs = reducedMotion ? 90 : 240;
 
-    setStatusLabel('正在铺展书案…');
     if (reducedMotion) {
       setVisualPhase('expanded');
     } else {
-      setVisualPhase('initial');
-      // Kick off GPU expansion / curtain fade-in after initial frame commits
-      scheduleRaf(() => {
-        scheduleRaf(() => {
+      const id1 = window.requestAnimationFrame(() => {
+        const id2 = window.requestAnimationFrame(() => {
           if (!cancelled) setVisualPhase('expanded');
         });
+        rafs.push(id2);
       });
+      rafs.push(id1);
     }
 
-    // Warm up JS bundle + lightweight JSON queries in parallel (zero DOM mounting during Stage 1)
     const prefetchTask = (async () => {
       try {
         const [, , tree] = await Promise.all([
@@ -131,7 +364,6 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
 
         const sources = flattenFiles(tree.zones.sources);
         const notes = flattenFiles(tree.zones.notes);
-        // Prefer fast-loading PDF or Markdown note for initial prefetch so cold Office renders never stall entry
         const firstDoc =
           sources.find((f) => f.file_ext === '.pdf') || notes[0] || sources[0];
         if (!firstDoc) return;
@@ -156,27 +388,21 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
       }
     })();
 
-    // Execute strict sequential pipeline: Stage 1 (expanding) -> Stage 2 (mounting) -> Stage 3 (revealing)
     void (async () => {
-      // Stage 1: Wait until the opaque surface has 100% covered the full screen
       await waitMs(expandMs);
       if (cancelled) return;
 
-      // Stage 2: Now commit activeNotebookId BEHIND the 100% opaque curtain so Workbench mounts silently
       commitNotebookTransitionMount(snapshot.notebookId);
 
-      // Wait for Workbench initial commit + prefetched data (bounded by hard safety timeout)
       await Promise.race([
         Promise.all([waitMs(minMountDwellMs), prefetchTask]),
         waitMs(maxMountWaitMs),
       ]);
       if (cancelled) return;
 
-      // Ensure mounted Workbench has painted at least one stable frame behind the opaque veil
       await waitTwoFrames();
       if (cancelled) return;
 
-      // Stage 3: Smoothly fade out the opaque ink curtain to reveal the ready Workbench
       setNotebookTransitionStage('revealing');
       setVisualPhase('revealing');
 
@@ -191,7 +417,6 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
       for (const id of rafs) window.cancelAnimationFrame(id);
     };
   }, [
-    transitionKey,
     queryClient,
     preloadWorkbench,
     commitNotebookTransitionMount,
@@ -199,26 +424,22 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
     finishNotebookTransition,
   ]);
 
-  if (!transition) return null;
-
   const vw = typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : 1280;
   const vh = typeof window !== 'undefined' ? Math.max(1, window.innerHeight) : 800;
   const rect = transition.originRect;
   const hasOrigin = Boolean(rect && rect.width >= 20 && rect.height >= 20);
+  const isRevealing = visualPhase === 'revealing' || transition.stage === 'revealing';
+  const contentVisible = visualPhase === 'expanded';
 
-  // Layer 1: Solid opaque Xuan-Paper / Songyan-Ink expanding curtain (NEVER translucent during Stage 1/2)
   let surfaceTransform = 'translate3d(0, 0, 0) scale(1, 1)';
   let surfaceRadius = '0px';
   let surfaceOpacity = 1;
 
   if (visualPhase === 'initial') {
     if (hasOrigin && rect) {
-      const dx = rect.left + rect.width / 2 - vw / 2;
-      const dy = rect.top + rect.height / 2 - vh / 2;
-      const sx = Math.min(1, Math.max(0.14, rect.width / vw));
-      const sy = Math.min(1, Math.max(0.14, rect.height / vh));
-      surfaceTransform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-      surfaceRadius = '22px';
+      const cardPose = computeCardTransform(rect, vw, vh);
+      surfaceTransform = cardPose.transform;
+      surfaceRadius = cardPose.borderRadius;
       surfaceOpacity = 1;
     } else {
       surfaceTransform = 'translate3d(0, 0, 0) scale(1, 1)';
@@ -231,12 +452,10 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
     surfaceOpacity = 0;
   }
 
-  const contentVisible = visualPhase === 'expanded';
-  const isRevealing = visualPhase === 'revealing' || transition.stage === 'revealing';
-
   return (
     <div
       data-testid="notebook-transition-overlay"
+      data-direction="enter"
       data-stage={transition.stage}
       data-visual-phase={visualPhase}
       aria-live="polite"
@@ -247,10 +466,10 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
           : 'pointer-events-auto fixed inset-0 z-50 overflow-hidden'
       }
     >
-      {/* Layer 1: 100% Opaque Expanding Ink-Paper Curtain (Pure GPU composited transform, no squashed typography) */}
+      {/* Layer 1: 100% Opaque Expanding Ink-Paper Curtain */}
       <div
         data-testid="notebook-transition-curtain"
-        className="absolute inset-0 bg-canvas ink-paper-backdrop"
+        className="absolute inset-0 overflow-hidden bg-canvas ink-paper-backdrop"
         style={{
           transform: surfaceTransform,
           borderRadius: surfaceRadius,
@@ -264,13 +483,10 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
           boxShadow: visualPhase === 'initial' && hasOrigin ? 'var(--shadow-modal)' : 'none',
         }}
       >
-        {/* Top Accent Ink Hairline */}
         <div
           className="absolute inset-x-0 top-0 h-1"
           style={{ backgroundColor: transition.accentColor || '#285973' }}
         />
-
-        {/* Distant Ink Mountains anchored at bottom */}
         <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-56 w-full opacity-75" />
       </div>
 
@@ -308,5 +524,47 @@ export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransiti
         </div>
       </div>
     </div>
+  );
+}
+
+interface NotebookTransitionOverlayProps {
+  preloadWorkbench?: () => Promise<unknown>;
+}
+
+/**
+ * Host mounted at app root:
+ * - Coordinates the Enter (`expanding -> mounting -> revealing`) loading curtain.
+ * - Registers `transitionHostMounted` so Exit triggers direct live-Workbench shrinking via `WorkbenchExitStage`
+ *   (with ZERO intermediate loading curtain).
+ * - Clears the subtle landed-card highlight smoothly after exit settles.
+ */
+export function NotebookTransitionOverlay({ preloadWorkbench }: NotebookTransitionOverlayProps) {
+  const transition = useAppStore((s) => s.notebookTransition);
+  const recentlyReturnedNotebookId = useAppStore((s) => s.recentlyReturnedNotebookId);
+  const setTransitionHostMounted = useAppStore((s) => s.setTransitionHostMounted);
+  const clearRecentlyReturnedNotebook = useAppStore((s) => s.clearRecentlyReturnedNotebook);
+
+  useEffect(() => {
+    setTransitionHostMounted(true);
+    return () => setTransitionHostMounted(false);
+  }, [setTransitionHostMounted]);
+
+  useEffect(() => {
+    if (!recentlyReturnedNotebookId) return;
+    const timer = window.setTimeout(() => {
+      clearRecentlyReturnedNotebook();
+    }, 460);
+    return () => window.clearTimeout(timer);
+  }, [recentlyReturnedNotebookId, clearRecentlyReturnedNotebook]);
+
+  if (!transition || transition.direction !== 'enter') return null;
+
+  const sessionKey = `${transition.notebookId}:${transition.startedAt}`;
+  return (
+    <EnterTransitionSession
+      key={sessionKey}
+      transition={transition}
+      preloadWorkbench={preloadWorkbench}
+    />
   );
 }

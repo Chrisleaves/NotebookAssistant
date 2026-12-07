@@ -40,6 +40,20 @@
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
+/* Lock pure GPU compositing during Workbench exit shrink (zero backdrop-filter blur / child transition repaints) */
+.workbench-exiting,
+.workbench-exiting * {
+  transition: none !important;
+  animation-play-state: paused !important;
+}
+
+.workbench-exiting .ink-glass,
+.home-under-exit .ink-glass {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: hsl(var(--surface-elevated)) !important;
+}
+
 /* Crisp Apple spring entrance for Context & Dropdown menus */
 @keyframes ink-menu-enter {
   from {

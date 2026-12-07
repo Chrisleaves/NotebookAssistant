@@ -22,7 +22,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/menu';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
-import { NotebookTransitionOverlay } from '@/components/NotebookTransitionOverlay';
+import {
+  NotebookTransitionOverlay,
+  WorkbenchExitStage,
+} from '@/components/NotebookTransitionOverlay';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
 import { TreeNodeRow } from '@/views/Workbench/LeftTreePane/TreeNodeRow';
 import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
@@ -651,6 +654,8 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     expect(content.className).toContain('rounded-xl');
     expect(content.className).toContain('p-1.5');
     expect(content.className).toContain('shadow-modal');
+    expect(content.className).toContain('bg-elevated');
+    expect(content.className).not.toContain('bg-elevated/96');
     expect(item.className).toContain('min-h-[36px]');
     expect(item.className).toContain('text-[14px]');
     expect(item.className).toContain('px-3');
@@ -734,5 +739,157 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
       { timeout: 2500 }
     );
     expect(useAppStore.getState().activeNotebookId).toBe('nb_01JF0A11');
+  });
+
+  it('shrinks the live Workbench directly back into its HomeHub NotebookCard with zero intermediate loading curtain', async () => {
+    const nb: NotebookSummary = {
+      id: 'nb_01JF0A11',
+      title: 'AI 架构调研',
+      description: '宣纸素墨书案测试',
+      icon: 'book-open',
+      accent_color: '#285973',
+      tags: ['架构'],
+      pinned: true,
+      archived: false,
+      storage_mode: 'managed',
+      root_path: 'notebooks/nb_01JF0A11',
+      stats: { source_count: 2, note_count: 1, studio_count: 1 },
+      created_at: '2026-12-06T00:00:00Z',
+      updated_at: '2026-12-07T00:00:00Z',
+    };
+
+    const onBeforeUnmountWorkbench = vi.fn();
+
+    function ExitHarness() {
+      const activeId = useAppStore((s) => s.activeNotebookId);
+      const transition = useAppStore((s) => s.notebookTransition);
+      const goHome = useAppStore((s) => s.goHome);
+      const isExiting = Boolean(activeId && transition?.direction === 'exit');
+      const showHome = !activeId || isExiting;
+      return (
+        <>
+          {showHome && (
+            <NotebookCard
+              notebook={nb}
+              onOpen={() => {}}
+              onTogglePin={() => {}}
+              onEdit={() => {}}
+              onToggleArchive={() => {}}
+              onDelete={() => {}}
+            />
+          )}
+          {activeId && (
+            <WorkbenchExitStage notebookId={activeId}>
+              <div data-testid="mock-workbench-view">
+                <button
+                  type="button"
+                  data-testid="trigger-return-home"
+                  onClick={() =>
+                    goHome({
+                      notebookId: nb.id,
+                      title: nb.title,
+                      accentColor: nb.accent_color,
+                      onBeforeUnmountWorkbench,
+                    })
+                  }
+                >
+                  返回大厅
+                </button>
+              </div>
+            </WorkbenchExitStage>
+          )}
+          <NotebookTransitionOverlay />
+        </>
+      );
+    }
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.getAttribute?.('data-testid') === 'notebook-card-nb_01JF0A11') {
+        return {
+          top: 140,
+          left: 96,
+          width: 320,
+          height: 210,
+          right: 416,
+          bottom: 350,
+          x: 96,
+          y: 140,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return {
+        top: 0,
+        left: 0,
+        width: 0,
+        height: 0,
+        right: 0,
+        bottom: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    useAppStore.setState({ activeNotebookId: 'nb_01JF0A11', notebookTransition: null });
+
+    const qc = makeQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <ExitHarness />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByTestId('mock-workbench-view')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('trigger-return-home'));
+
+    // ZERO intermediate loading screen curtain during exit!
+    expect(screen.queryByTestId('notebook-transition-overlay')).not.toBeInTheDocument();
+    // Live Workbench stays intact on top while HomeHub mounts silently behind it
+    expect(useAppStore.getState().activeNotebookId).toBe('nb_01JF0A11');
+    expect(onBeforeUnmountWorkbench).not.toHaveBeenCalled();
+    expect(screen.getByTestId('notebook-card-nb_01JF0A11')).toBeInTheDocument();
+    expect(screen.getByTestId('workbench-exit-stage')).toHaveAttribute('data-exit-phase', 'preparing');
+
+    // Enters direct GPU shrink toward the live card rect
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('workbench-exit-stage')).toHaveAttribute('data-exit-phase', 'shrinking');
+        expect(useAppStore.getState().notebookTransition?.originRect).toEqual({
+          top: 140,
+          left: 96,
+          width: 320,
+          height: 210,
+        });
+      },
+      { timeout: 1000 }
+    );
+
+    // Finishes cleanly: resets Workbench stores, unmounts Workbench, and highlights landed card
+    await waitFor(
+      () => {
+        expect(useAppStore.getState().activeNotebookId).toBeNull();
+        expect(useAppStore.getState().notebookTransition).toBeNull();
+        expect(onBeforeUnmountWorkbench).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 1500 }
+    );
+
+    expect(useAppStore.getState().recentlyReturnedNotebookId).toBe('nb_01JF0A11');
+    expect(screen.getByTestId('notebook-card-nb_01JF0A11')).toHaveAttribute(
+      'data-recently-returned',
+      'true'
+    );
+
+    await waitFor(
+      () => {
+        expect(useAppStore.getState().recentlyReturnedNotebookId).toBeNull();
+      },
+      { timeout: 1200 }
+    );
+
+    rectSpy.mockRestore();
   });
 });

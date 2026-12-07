@@ -4,7 +4,7 @@ import * as ContextMenuPrimitive from '@radix-ui/react-context-menu';
 import { cn } from '@/lib/utils';
 
 const menuContentClass =
-  'z-50 min-w-[216px] overflow-hidden rounded-xl border border-border-strong/75 bg-elevated/96 p-1.5 text-foreground shadow-modal backdrop-blur-md ink-menu-surface';
+  'z-50 min-w-[216px] overflow-hidden rounded-xl border border-border-strong/75 bg-elevated p-1.5 text-foreground shadow-modal ink-menu-surface';
 
 const menuItemClass =
   'relative flex min-h-[36px] cursor-pointer select-none items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[14px] leading-snug outline-none transition-colors focus:bg-muted/90 data-[highlighted]:bg-muted/90 data-[disabled]:pointer-events-none data-[disabled]:opacity-45 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';

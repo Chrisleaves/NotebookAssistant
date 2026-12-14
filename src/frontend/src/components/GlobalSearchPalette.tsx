@@ -1,17 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, FileCode2, FileText, Search, Sparkles } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { BookOpen, Search } from 'lucide-react';
 import { globalSearch } from '@/api/endpoints/notebooks';
 import type { GlobalSearchItem } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
+import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { cn, getExtension } from '@/lib/utils';
 
 export function GlobalSearchPalette() {
-  const { searchOpen, setSearchOpen, openNotebook, activeNotebookId } = useAppStore();
-  const { openDocumentTab, resetForNotebook } = useWorkbenchStore();
+  const { searchOpen, activeNotebookId } = useAppStore(
+    useShallow((s) => ({
+      searchOpen: s.searchOpen,
+      activeNotebookId: s.activeNotebookId,
+    }))
+  );
+  const { setSearchOpen, openNotebook } = useAppStore.getState();
+  const { openDocumentTab, resetForNotebook } = useWorkbenchStore.getState();
   const [keyword, setKeyword] = useState('');
   const [debounced, setDebounced] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -29,7 +38,7 @@ export function GlobalSearchPalette() {
 
   const searchQuery = useQuery({
     queryKey: ['global-search', debounced],
-    queryFn: () => globalSearch(debounced, 24),
+    queryFn: ({ signal }) => globalSearch(debounced, 24, signal),
     enabled: searchOpen,
   });
 
@@ -103,14 +112,18 @@ export function GlobalSearchPalette() {
                         active ? 'bg-accent-soft text-foreground' : 'hover:bg-muted/70'
                       )}
                     >
-                      <span className="mt-0.5 shrink-0 text-secondary-foreground">
-                        {item.zone === 'notes' ? (
-                          <FileCode2 className="h-4 w-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
-                        ) : item.zone === 'studio' ? (
-                          <Sparkles className="h-4 w-4 text-warning" strokeWidth={1.6} aria-hidden="true" />
-                        ) : (
-                          <FileText className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-                        )}
+                      <span className="mt-0.5 shrink-0">
+                        <FileTypeBadgeIcon
+                          ext={getExtension(item.title)}
+                          name={item.title}
+                          zone={item.zone}
+                          studioType={
+                            item.zone === 'studio'
+                              ? inferStudioTypeFromPath(item.rel_path, getExtension(item.title))
+                              : null
+                          }
+                          className="h-[1.4rem] w-[1.4rem]"
+                        />
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">

@@ -94,7 +94,8 @@ async def generate_report_outline(
     studio_llm_override: StudioLlmOverrideFn | None = None,
 ) -> dict[str, Any]:
     """Stage 1: Generate a structured ReportOutline mapping sections to scoped source_ids."""
-    docs = [d for sid in source_ids if (d := db.get_document(sid)) is not None]
+    doc_map = db.get_documents_by_ids(source_ids)
+    docs = [doc_map[sid] for sid in dict.fromkeys(source_ids) if sid in doc_map]
     if not docs:
         raise AppError(
             ErrorCode.SOURCE_NOT_FOUND,
@@ -246,7 +247,8 @@ async def generate_report_stream(
         )
         return
 
-    docs = [d for sid in source_ids if (d := db.get_document(sid)) is not None]
+    doc_map = db.get_documents_by_ids(source_ids)
+    docs = [doc_map[sid] for sid in dict.fromkeys(source_ids) if sid in doc_map]
     valid_ids = [d["id"] for d in docs]
     valid_id_set = set(valid_ids)
     total_tokens = sum(int(d["token_count"] or 0) for d in docs)

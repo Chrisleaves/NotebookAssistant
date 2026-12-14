@@ -1,10 +1,15 @@
-"""Zero-bundle high-fidelity PPTX slide renderer with SHA-256 disk cache.
+"""High-fidelity PPTX slide renderer with SHA-256 disk cache and self-contained bundled LibreOffice support.
 
-Auto-detects installed desktop presentation engines in strict priority order:
-  1. Microsoft PowerPoint COM (isolated subprocess, read-only, WithWindow=False)
-  2. WPS Presentation COM (KWPP.Application / WPP.Application)
-  3. LibreOffice headless (soffice --headless --convert-to pdf)
-  4. Graceful fallback (returns pdf_path=None, engine='fallback')
+Engine resolution policy:
+  - When a self-contained bundled LibreOffice runtime is present under `vendor/libreoffice/`
+    (or `NOTEBOOK_BUNDLED_LIBREOFFICE_DIR` / frozen PyInstaller resources), renders exclusively
+    via the bundled headless engine without touching host PowerPoint/WPS/system LibreOffice.
+  - When no bundled runtime is installed (e.g. clean git checkout or unit tests), gracefully
+    falls back to installed desktop engines in priority order:
+      1. Microsoft PowerPoint COM
+      2. WPS Presentation COM
+      3. System LibreOffice headless
+      4. Graceful structured fallback (`pdf_path=None, engine='fallback'`)
 """
 
 from __future__ import annotations
@@ -68,6 +73,9 @@ def cleanup_pptx_render_cache(notebook_root: Path, document_id: str) -> None:
     render_dir = get_pptx_render_dir(notebook_root, document_id)
     if render_dir.exists() and render_dir.is_dir():
         shutil.rmtree(render_dir, ignore_errors=True)
+    key = (str(notebook_root.resolve()), document_id)
+    with _RENDER_LOCKS_GUARD:
+        _RENDER_LOCKS.pop(key, None)
 
 
 def _validate_pdf_file(pdf_path: Path) -> int:
@@ -109,6 +117,20 @@ def get_cached_pptx_pdf(
         engine_raw = str(meta.get("engine") or "")
         if engine_raw not in ("powerpoint", "wps", "libreoffice"):
             return None
+        cached_pages = int(meta.get("page_count") or 0)
+        cached_size = meta.get("pdf_size")
+        cached_mtime = meta.get("pdf_mtime_ns")
+        if cached_pages > 0 and isinstance(cached_size, int) and isinstance(cached_mtime, int):
+            st = pdf_path.stat()
+            if st.st_size == cached_size and st.st_mtime_ns == cached_mtime and st.st_size >= 100:
+                return PptxRenderResult(
+                    pdf_path=pdf_path,
+                    engine=engine_raw,  # type: ignore[arg-type]
+                    cached=True,
+                    sha256=cached_sha,
+                    page_count=cached_pages,
+                )
+
         pages = _validate_pdf_file(pdf_path)
         if pages <= 0:
             return None
@@ -125,8 +147,40 @@ def get_cached_pptx_pdf(
 
 
 # ----------------------------------------------------------------------
-# Engine Detection (Windows Registry / PATH — Zero Bundled Binaries)
+# Engine Detection (Bundled Runtime First, Optional Host Fallback)
 # ----------------------------------------------------------------------
+def detect_bundled_libreoffice_exe() -> Path | None:
+    """Locate self-contained bundled LibreOffice headless binary (no hardcoded user paths)."""
+    candidates: list[Path] = []
+    env_dir = os.environ.get("NOTEBOOK_BUNDLED_LIBREOFFICE_DIR", "").strip().strip('"')
+    if env_dir:
+        base = Path(env_dir)
+        candidates.extend([base / "program" / "soffice.exe", base / "soffice.exe", base / "program" / "soffice"])
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp = Path(meipass)
+        candidates.extend([
+            mp / "libreoffice" / "program" / "soffice.exe",
+            mp / "vendor" / "libreoffice" / "program" / "soffice.exe",
+            mp / "libreoffice" / "program" / "soffice",
+        ])
+
+    backend_root = Path(__file__).resolve().parents[2]
+    project_root = backend_root.parent.parent
+    candidates.extend([
+        backend_root / "vendor" / "libreoffice" / "program" / "soffice.exe",
+        backend_root / "vendor" / "libreoffice" / "program" / "soffice",
+        project_root / "src" / "frontend" / "src-tauri" / "resources" / "libreoffice" / "program" / "soffice.exe",
+        project_root / "src" / "frontend" / "src-tauri" / "resources" / "libreoffice" / "program" / "soffice",
+    ])
+
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
 def _reg_progid_exists(prog_id: str) -> bool:
     if sys.platform != "win32":
         return False
@@ -609,35 +663,48 @@ def ensure_pptx_rendered_pdf(
         meta_path = render_dir / "meta.json"
 
         attempts: list[tuple[RenderEngine, object]] = []
-        if detect_powerpoint_com():
-            attempts.append(
-                (
-                    "powerpoint",
-                    lambda target_pdf: render_with_powerpoint(
-                        pptx_path, target_pdf, timeout_sec=timeout_sec
-                    ),
-                )
-            )
-        wps_prog = detect_wps_com()
-        if wps_prog:
-            attempts.append(
-                (
-                    "wps",
-                    lambda target_pdf, p=wps_prog: render_with_wps(
-                        pptx_path, target_pdf, prog_id=p, timeout_sec=timeout_sec
-                    ),
-                )
-            )
-        soffice = detect_libreoffice_exe()
-        if soffice is not None:
+        bundled_soffice = detect_bundled_libreoffice_exe()
+        if bundled_soffice is not None:
+            # Self-contained Scheme B mode: use bundled headless runtime exclusively,
+            # never invoking host PowerPoint/WPS COM or system LibreOffice.
             attempts.append(
                 (
                     "libreoffice",
-                    lambda target_pdf, exe=soffice: render_with_libreoffice(
+                    lambda target_pdf, exe=bundled_soffice: render_with_libreoffice(
                         pptx_path, target_pdf, soffice_exe=exe, timeout_sec=timeout_sec
                     ),
                 )
             )
+        else:
+            if detect_powerpoint_com():
+                attempts.append(
+                    (
+                        "powerpoint",
+                        lambda target_pdf: render_with_powerpoint(
+                            pptx_path, target_pdf, timeout_sec=timeout_sec
+                        ),
+                    )
+                )
+            wps_prog = detect_wps_com()
+            if wps_prog:
+                attempts.append(
+                    (
+                        "wps",
+                        lambda target_pdf, p=wps_prog: render_with_wps(
+                            pptx_path, target_pdf, prog_id=p, timeout_sec=timeout_sec
+                        ),
+                    )
+                )
+            soffice = detect_libreoffice_exe()
+            if soffice is not None:
+                attempts.append(
+                    (
+                        "libreoffice",
+                        lambda target_pdf, exe=soffice: render_with_libreoffice(
+                            pptx_path, target_pdf, soffice_exe=exe, timeout_sec=timeout_sec
+                        ),
+                    )
+                )
 
         for engine_name, runner in attempts:
             tmp_pdf = render_dir / f"slides.tmp.{os.getpid()}.{time.monotonic_ns()}.pdf"
@@ -646,6 +713,7 @@ def ensure_pptx_rendered_pdf(
                 pages = _validate_pdf_file(tmp_pdf) if ok_flag else 0
                 if pages > 0:
                     os.replace(tmp_pdf, final_pdf)
+                    st = final_pdf.stat()
                     atomic_write_json(
                         meta_path,
                         {
@@ -653,6 +721,8 @@ def ensure_pptx_rendered_pdf(
                             "sha256": digest,
                             "engine": engine_name,
                             "page_count": pages,
+                            "pdf_size": int(st.st_size),
+                            "pdf_mtime_ns": int(st.st_mtime_ns),
                             "rendered_at": int(time.time()),
                         },
                     )

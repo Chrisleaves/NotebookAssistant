@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { MessageSquareText, Sparkles } from 'lucide-react';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -8,8 +9,9 @@ interface RightAgentPaneProps {
   notebookId: string;
 }
 
-export function RightAgentPane({ notebookId }: RightAgentPaneProps) {
-  const { rightTab, setRightTab } = useWorkbenchStore();
+export const RightAgentPane = memo(function RightAgentPane({ notebookId }: RightAgentPaneProps) {
+  const rightTab = useWorkbenchStore((s) => s.rightTab);
+  const setRightTab = useWorkbenchStore.getState().setRightTab;
 
   return (
     <aside
@@ -21,7 +23,7 @@ export function RightAgentPane({ notebookId }: RightAgentPaneProps) {
         onValueChange={(v) => setRightTab(v as 'ask' | 'studio')}
         className="flex h-full flex-col"
       >
-        <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-border px-2.5">
+        <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between border-b border-border px-2.5">
           <TabsList className="w-full">
             <TabsTrigger value="ask" className="flex-1">
               <MessageSquareText className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
@@ -34,7 +36,11 @@ export function RightAgentPane({ notebookId }: RightAgentPaneProps) {
           </TabsList>
         </div>
 
-        <TabsContent value="ask" className="min-h-0 flex-1 overflow-hidden">
+        <TabsContent
+          value="ask"
+          forceMount
+          className="min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden"
+        >
           <AskTab notebookId={notebookId} />
         </TabsContent>
         <TabsContent value="studio" className="min-h-0 flex-1 overflow-hidden">
@@ -43,4 +49,4 @@ export function RightAgentPane({ notebookId }: RightAgentPaneProps) {
       </Tabs>
     </aside>
   );
-}
+});

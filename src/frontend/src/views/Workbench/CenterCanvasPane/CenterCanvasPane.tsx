@@ -1,17 +1,58 @@
+import { lazy, memo, Suspense } from 'react';
 import { BookOpen, FileCode2, FileText, Network, Sparkles } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import type { TreeFileNode } from '@/api/types';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
 import { CinnabarSeal, InkMountainBackdrop } from '@/components/InkMotifs';
 import { TabBar } from '@/views/Workbench/CenterCanvasPane/TabBar';
-import { GraphView } from '@/views/Workbench/CenterCanvasPane/GraphView';
-import { MarkdownEditor } from '@/views/Workbench/CenterCanvasPane/MarkdownEditor';
-import { PdfCitationViewer } from '@/views/Workbench/CenterCanvasPane/PdfCitationViewer';
-import { OfficePreviewer } from '@/views/Workbench/CenterCanvasPane/OfficePreviewer';
-import { ReportCanvas } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/ReportCanvas';
-import { DeckSlideEditor } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor';
-import { CardsWall } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/CardsWall';
-import { MindmapView } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/MindmapView';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+
+const GraphView = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/GraphView').then((m) => ({ default: m.GraphView }))
+);
+const MarkdownEditor = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/MarkdownEditor').then((m) => ({
+    default: m.MarkdownEditor,
+  }))
+);
+const PdfCitationViewer = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/PdfCitationViewer').then((m) => ({
+    default: m.PdfCitationViewer,
+  }))
+);
+const OfficePreviewer = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/OfficePreviewer').then((m) => ({
+    default: m.OfficePreviewer,
+  }))
+);
+const ReportCanvas = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/StudioCanvas/ReportCanvas').then((m) => ({
+    default: m.ReportCanvas,
+  }))
+);
+const DeckSlideEditor = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor').then((m) => ({
+    default: m.DeckSlideEditor,
+  }))
+);
+const CardsWall = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/StudioCanvas/CardsWall').then((m) => ({
+    default: m.CardsWall,
+  }))
+);
+const MindmapView = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/StudioCanvas/MindmapView').then((m) => ({
+    default: m.MindmapView,
+  }))
+);
+
+function ViewerFallback() {
+  return (
+    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+      正在加载画布...
+    </div>
+  );
+}
 
 interface CenterCanvasPaneProps {
   notebookId: string;
@@ -116,14 +157,21 @@ function renderTabBody(
   );
 }
 
-export function CenterCanvasPane({
+export const CenterCanvasPane = memo(function CenterCanvasPane({
   notebookId,
   availableNotes,
   availableSources = [],
   onQuickOpenFirstNote,
   onQuickOpenFirstSource,
 }: CenterCanvasPaneProps) {
-  const { tabs, activeTabId, secondaryTabId, openGraphTab } = useWorkbenchStore();
+  const { tabs, activeTabId, secondaryTabId } = useWorkbenchStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      secondaryTabId: s.secondaryTabId,
+    }))
+  );
+  const openGraphTab = useWorkbenchStore.getState().openGraphTab;
 
   const primaryTab = tabs.find((t) => t.id === activeTabId) || null;
   const secondaryTab =
@@ -184,17 +232,23 @@ export function CenterCanvasPane({
       ) : secondaryTab ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="h-full w-1/2 min-w-0 border-r border-border">
-            {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
+            <Suspense fallback={<ViewerFallback />}>
+              {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
+            </Suspense>
           </div>
           <div className="h-full w-1/2 min-w-0">
-            {renderTabBody(notebookId, secondaryTab, availableNotes, availableSources)}
+            <Suspense fallback={<ViewerFallback />}>
+              {renderTabBody(notebookId, secondaryTab, availableNotes, availableSources)}
+            </Suspense>
           </div>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-hidden">
-          {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
+          <Suspense fallback={<ViewerFallback />}>
+            {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
+          </Suspense>
         </div>
       )}
     </main>
   );
-}
+});

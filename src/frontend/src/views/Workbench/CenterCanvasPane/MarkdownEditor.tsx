@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, placeholder as cmPlaceholder } from '@codemirror/view';
@@ -40,9 +40,70 @@ interface MarkdownEditorProps {
 
 type ViewMode = 'edit' | 'split' | 'preview';
 
+const TOKEN_HIGHLIGHT_STYLE = HighlightStyle.define([
+  { tag: tags.heading, color: 'var(--cm-heading)', fontWeight: '700' },
+  { tag: tags.strong, color: 'var(--cm-strong)', fontWeight: '700' },
+  { tag: tags.emphasis, color: 'var(--cm-emphasis)', fontStyle: 'italic' },
+  { tag: tags.link, color: 'var(--cm-link)', textDecoration: 'underline' },
+  { tag: tags.monospace, color: 'var(--cm-code)' },
+  { tag: tags.quote, color: 'var(--cm-quote)', fontStyle: 'italic' },
+  {
+    tag: [tags.processingInstruction, tags.punctuation, tags.meta, tags.list, tags.squareBracket],
+    color: 'var(--cm-meta)',
+  },
+]);
+
+const CM_SYNTAX_HIGHLIGHT = syntaxHighlighting(TOKEN_HIGHLIGHT_STYLE);
+const CM_BASE_KEYMAP = keymap.of([...defaultKeymap, ...historyKeymap]);
+const CM_MARKDOWN_EXT = markdown();
+const CM_LINE_NUMBERS = lineNumbers();
+const CM_HISTORY = history();
+const CM_PLACEHOLDER = cmPlaceholder(
+  '开始编写 Markdown 笔记，输入 [[ 触发双链自动补全，按 Ctrl+S 保存...'
+);
+
+const CM_THEME = EditorView.theme({
+  '&': {
+    height: '100%',
+    fontSize: 'var(--cm-font-size, 16px)',
+    backgroundColor: 'hsl(var(--surface-elevated))',
+    color: 'hsl(var(--text-primary))',
+  },
+  '.cm-scroller': {
+    fontFamily: 'var(--font-mono)',
+    lineHeight: '1.75',
+    padding: '18px 10px',
+  },
+  '.cm-gutters': {
+    backgroundColor: 'hsl(var(--surface-elevated))',
+    color: 'hsl(var(--text-muted))',
+    borderRight: '1px solid hsl(var(--border-subtle))',
+    paddingRight: '6px',
+  },
+  '.cm-activeLineGutter, .cm-activeLine': {
+    backgroundColor: 'hsl(var(--surface-muted) / 0.45)',
+  },
+  '.cm-cursor': {
+    borderLeftColor: 'hsl(var(--accent-primary))',
+  },
+  '&.cm-focused': {
+    outline: 'none',
+  },
+  '.cm-tooltip-autocomplete': {
+    backgroundColor: 'hsl(var(--surface-elevated))',
+    border: '1px solid hsl(var(--border-subtle))',
+    borderRadius: '6px',
+    boxShadow: 'var(--shadow-popover)',
+    color: 'hsl(var(--text-primary))',
+  },
+});
+
+const REMARK_PLUGINS = [remarkGfm];
+const WIKILINK_RE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+
 export function MarkdownEditor({ notebookId, documentId, availableNotes }: MarkdownEditorProps) {
   const queryClient = useQueryClient();
-  const { setTabDirty, openDocumentTab } = useWorkbenchStore();
+  const { setTabDirty, openDocumentTab } = useWorkbenchStore.getState();
 
   const [mode, setMode] = useState<ViewMode>('split');
   const [content, setContent] = useState('');
@@ -111,7 +172,10 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
     [saveMutation]
   );
 
-  // Wikilink [[ autocomplete source
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+
+  // Wikilink [[ autocomplete source backed by ref so tree updates never recreate EditorView
   const noteCompletions = useMemo(
     () =>
       availableNotes.map((n) => ({
@@ -121,108 +185,64 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
       })),
     [availableNotes]
   );
+  const noteCompletionsRef = useRef(noteCompletions);
+  noteCompletionsRef.current = noteCompletions;
 
-  const wikilinkSource = useCallback(
-    (context: CompletionContext): CompletionResult | null => {
-      const match = context.matchBefore(/\[\[[^\]\n]*$/);
-      if (!match) return null;
-      const typed = match.text.slice(2).toLowerCase();
-      const options = noteCompletions
-        .filter((o) => !typed || o.label.toLowerCase().includes(typed))
-        .map((o) => ({
-          label: o.label,
-          detail: o.detail,
-          apply: `${o.label}]]`,
-        }));
-      return {
-        from: match.from + 2,
-        options,
-      };
-    },
-    [noteCompletions]
-  );
+  const wikilinkSource = useCallback((context: CompletionContext): CompletionResult | null => {
+    const match = context.matchBefore(/\[\[[^\]\n]*$/);
+    if (!match) return null;
+    const typed = match.text.slice(2).toLowerCase();
+    const options = noteCompletionsRef.current
+      .filter((o) => !typed || o.label.toLowerCase().includes(typed))
+      .map((o) => ({
+        label: o.label,
+        detail: o.detail,
+        apply: `${o.label}]]`,
+      }));
+    return {
+      from: match.from + 2,
+      options,
+    };
+  }, []);
 
   const noteReady = !noteQuery.isLoading && Boolean(noteQuery.data);
+  const editorVisible = mode !== 'preview';
+  const lastEmittedDocRef = useRef<string | null>(null);
 
-  // Mount CodeMirror 6 instance once note container is rendered
+  // Mount CodeMirror 6 instance once note container is rendered; preserve instance across edit <-> split
   useEffect(() => {
-    if (!noteReady || mode === 'preview' || !editorHostRef.current) return;
-
-    const tokenHighlightStyle = HighlightStyle.define([
-      { tag: tags.heading, color: 'var(--cm-heading)', fontWeight: '700' },
-      { tag: tags.strong, color: 'var(--cm-strong)', fontWeight: '700' },
-      { tag: tags.emphasis, color: 'var(--cm-emphasis)', fontStyle: 'italic' },
-      { tag: tags.link, color: 'var(--cm-link)', textDecoration: 'underline' },
-      { tag: tags.monospace, color: 'var(--cm-code)' },
-      { tag: tags.quote, color: 'var(--cm-quote)', fontStyle: 'italic' },
-      {
-        tag: [tags.processingInstruction, tags.punctuation, tags.meta, tags.list, tags.squareBracket],
-        color: 'var(--cm-meta)',
-      },
-    ]);
-
-    const cmTheme = EditorView.theme({
-      '&': {
-        height: '100%',
-        fontSize: '14.5px',
-        backgroundColor: 'hsl(var(--surface-elevated))',
-        color: 'hsl(var(--text-primary))',
-      },
-      '.cm-scroller': {
-        fontFamily: 'var(--font-mono)',
-        lineHeight: '1.75',
-        padding: '18px 10px',
-      },
-      '.cm-gutters': {
-        backgroundColor: 'hsl(var(--surface-elevated))',
-        color: 'hsl(var(--text-muted))',
-        borderRight: '1px solid hsl(var(--border-subtle))',
-        paddingRight: '6px',
-      },
-      '.cm-activeLineGutter, .cm-activeLine': {
-        backgroundColor: 'hsl(var(--surface-muted) / 0.45)',
-      },
-      '.cm-cursor': {
-        borderLeftColor: 'hsl(var(--accent-primary))',
-      },
-      '&.cm-focused': {
-        outline: 'none',
-      },
-      '.cm-tooltip-autocomplete': {
-        backgroundColor: 'hsl(var(--surface-elevated))',
-        border: '1px solid hsl(var(--border-subtle))',
-        borderRadius: '6px',
-        boxShadow: 'var(--shadow-popover)',
-        color: 'hsl(var(--text-primary))',
-      },
-    });
+    if (!noteReady || !editorVisible || !editorHostRef.current) return;
 
     const saveShortcut = keymap.of([
       {
         key: 'Mod-s',
         run: () => {
-          handleSave(false);
+          handleSaveRef.current(false);
           return true;
         },
       },
     ]);
 
+    lastEmittedDocRef.current = contentRef.current;
+
     const state = EditorState.create({
       doc: contentRef.current,
       extensions: [
-        lineNumbers(),
-        history(),
-        markdown(),
-        syntaxHighlighting(tokenHighlightStyle),
+        CM_LINE_NUMBERS,
+        CM_HISTORY,
+        CM_MARKDOWN_EXT,
+        CM_SYNTAX_HIGHLIGHT,
         EditorView.lineWrapping,
-        cmPlaceholder('开始编写 Markdown 笔记，输入 [[ 触发双链自动补全，按 Ctrl+S 保存...'),
+        CM_PLACEHOLDER,
         autocompletion({ override: [wikilinkSource] }),
         saveShortcut,
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        cmTheme,
+        CM_BASE_KEYMAP,
+        CM_THEME,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            setContent(update.state.doc.toString());
+            const nextDoc = update.state.doc.toString();
+            lastEmittedDocRef.current = nextDoc;
+            setContent(nextDoc);
           }
         }),
       ],
@@ -235,14 +255,14 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
       view.destroy();
       editorViewRef.current = null;
     };
-    // Re-init when note becomes ready, documentId changes, or editor pane mounts
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteReady, documentId, mode, wikilinkSource]);
+  }, [noteReady, documentId, editorVisible, wikilinkSource]);
 
-  // Sync external reload into CM6 doc if needed
+  // Sync external reload into CM6 doc if needed (skip internal keystrokes via lastEmittedDocRef)
   useEffect(() => {
     const view = editorViewRef.current;
     if (!view) return;
+    if (lastEmittedDocRef.current === content) return;
+    lastEmittedDocRef.current = content;
     const currentDoc = view.state.doc.toString();
     if (currentDoc !== content) {
       view.dispatch({
@@ -278,6 +298,18 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
     });
   };
 
+  const deferredContent = useDeferredValue(content);
+
+  // Render [[wikilinks]] cleanly in markdown preview
+  const previewMarkdown = useMemo(
+    () =>
+      deferredContent.replace(
+        WIKILINK_RE,
+        (_m, target, alias) => `**\`[[${alias || target}]]\`**`
+      ),
+    [deferredContent]
+  );
+
   if (noteQuery.isLoading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -289,12 +321,6 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
 
   const outgoing = noteQuery.data?.outgoing_links ?? [];
   const backlinks = noteQuery.data?.backlinks ?? [];
-
-  // Render [[wikilinks]] cleanly in markdown preview
-  const previewMarkdown = content.replace(
-    /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
-    (_m, target, alias) => `**\`[[${alias || target}]]\`**`
-  );
 
   return (
     <div ref={containerRef} className="flex h-full min-w-0 flex-col bg-elevated">
@@ -412,7 +438,7 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
             )}
           >
             <article className="nb-prose mx-auto max-w-[72ch]">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{previewMarkdown}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{previewMarkdown}</ReactMarkdown>
             </article>
           </div>
         )}

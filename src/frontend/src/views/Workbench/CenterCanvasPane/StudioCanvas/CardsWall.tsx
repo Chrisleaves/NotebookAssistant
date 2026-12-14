@@ -46,24 +46,32 @@ type CardViewMode = 'concept' | 'flashcard' | 'compare';
 
 export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallProps) {
   const queryClient = useQueryClient();
-  const { openDocumentTab } = useWorkbenchStore();
+  const openDocumentTab = useWorkbenchStore.getState().openDocumentTab;
   const streamState = useStudioStore(
     (s) => s.cardsStreams[tabId] || (artifactId ? s.cardsStreams[artifactId] : undefined)
   );
-  const { abortActiveJob } = useStudioStore();
+  const abortActiveJob = useStudioStore.getState().abortActiveJob;
+
+  const isStreaming = streamState?.status === 'streaming';
+  const candidateId = streamState?.artifactId || artifactId || tabId;
+  const needsArtifactLookup =
+    !isStreaming &&
+    Boolean(candidateId) &&
+    !candidateId.startsWith('art_') &&
+    !candidateId.startsWith('draft_');
 
   const artifactsListQuery = useQuery({
     queryKey: ['studio-artifacts', notebookId],
     queryFn: () => listStudioArtifacts(notebookId),
+    enabled: needsArtifactLookup,
+    staleTime: 30_000,
   });
 
   const resolvedId = resolveArtifactId(
     artifactsListQuery.data?.items,
-    streamState?.artifactId || artifactId || tabId,
+    candidateId,
     streamState?.relPath || relPath
   );
-
-  const isStreaming = streamState?.status === 'streaming';
 
   const detailQuery = useQuery({
     queryKey: ['studio-artifact', notebookId, resolvedId],

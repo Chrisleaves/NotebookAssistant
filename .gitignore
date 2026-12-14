@@ -10,6 +10,7 @@ venv/
 *.egg-info/
 src/backend/build/
 src/backend/dist/
+src/backend/vendor/libreoffice/
 
 # Node / Frontend / Tauri
 node_modules/
@@ -18,6 +19,7 @@ src/frontend/.vite/
 src/frontend/src-tauri/target/
 src/frontend/src-tauri/gen/schemas/
 src/frontend/src-tauri/binaries/*.exe
+src/frontend/src-tauri/resources/libreoffice/
 *.tsbuildinfo
 
 # Local secrets & runtime env overrides

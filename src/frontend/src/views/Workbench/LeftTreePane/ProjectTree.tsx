@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ChevronDown,
   ChevronRight,
@@ -61,7 +62,7 @@ function collectSourceFiles(nodes: TreeNode[]): TreeFileNode[] {
   return out;
 }
 
-export function ProjectTree({
+export const ProjectTree = memo(function ProjectTree({
   notebookId,
   tree,
   isLoading,
@@ -70,8 +71,15 @@ export function ProjectTree({
   nativeImporting = false,
 }: ProjectTreeProps) {
   const queryClient = useQueryClient();
-  const { syncFromTree, setScope, selectedSourceIds, totalTokens } = useScopeStore();
-  const { activeTabId, openDocumentTab, openGraphTab, closeTab } = useWorkbenchStore();
+  const { selectedSourceIds, totalTokens } = useScopeStore(
+    useShallow((s) => ({
+      selectedSourceIds: s.selectedSourceIds,
+      totalTokens: s.totalTokens,
+    }))
+  );
+  const { syncFromTree, setScope } = useScopeStore.getState();
+  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
+  const { openDocumentTab, openGraphTab, closeTab } = useWorkbenchStore.getState();
 
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
     'sources/specs': true,
@@ -104,26 +112,53 @@ export function ProjectTree({
     syncFromTree(selected, tree.scope_summary);
   }, [tree, syncFromTree]);
 
-  const invalidateTree = () => {
+  const invalidateTree = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
     void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
-  };
+  }, [queryClient, notebookId]);
 
   const scopeMutation = useMutation({
     mutationFn: (ids: string[]) => updateSourceScope(notebookId, ids),
     onSuccess: (res) => {
       setScope(res.selected_source_ids, res.total_tokens, res.recommended_mode);
-      invalidateTree();
+      const selectedSet = new Set(res.selected_source_ids);
+      queryClient.setQueryData<NotebookTreeResponse>(['tree', notebookId], (prev) => {
+        if (!prev) return prev;
+        const mapNodes = (nodes: TreeNode[]): TreeNode[] =>
+          nodes.map((node) =>
+            node.node_type === 'file'
+              ? { ...node, selected_in_scope: selectedSet.has(node.id) }
+              : { ...node, children: mapNodes(node.children) }
+          );
+        return {
+          ...prev,
+          zones: {
+            ...prev.zones,
+            sources: mapNodes(prev.zones.sources),
+          },
+          scope_summary: {
+            ...prev.scope_summary,
+            selected_count: res.selected_source_ids.length,
+            total_tokens: res.total_tokens,
+            recommended_mode: res.recommended_mode,
+          },
+        };
+      });
+      void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
     },
     onError: (err: Error) => pushToast('更新来源作用域失败', 'error', err.message),
   });
 
-  const handleToggleScope = (file: TreeFileNode, checked: boolean) => {
-    const next = checked
-      ? Array.from(new Set([...selectedSourceIds, file.id]))
-      : selectedSourceIds.filter((id) => id !== file.id);
-    scopeMutation.mutate(next);
-  };
+  const handleToggleScope = useCallback(
+    (file: TreeFileNode, checked: boolean) => {
+      const currentSelected = useScopeStore.getState().selectedSourceIds;
+      const next = checked
+        ? Array.from(new Set([...currentSelected, file.id]))
+        : currentSelected.filter((id) => id !== file.id);
+      scopeMutation.mutate(next);
+    },
+    [scopeMutation]
+  );
 
   const handleToggleAllSources = () => {
     const allIds = allSourceFiles.map((f) => f.id);
@@ -227,20 +262,23 @@ export function ProjectTree({
     },
   });
 
-  const handleOpenFile = (file: TreeFileNode) => {
-    const studioType =
-      file.zone === 'studio'
-        ? inferStudioTypeFromPath(file.rel_path, file.file_ext) ?? undefined
-        : undefined;
-    openDocumentTab({
-      documentId: file.id,
-      title: file.name,
-      zone: file.zone,
-      fileExt: file.file_ext,
-      relPath: file.rel_path,
-      studioType,
-    });
-  };
+  const handleOpenFile = useCallback(
+    (file: TreeFileNode) => {
+      const studioType =
+        file.zone === 'studio'
+          ? inferStudioTypeFromPath(file.rel_path, file.file_ext) ?? undefined
+          : undefined;
+      openDocumentTab({
+        documentId: file.id,
+        title: file.name,
+        zone: file.zone,
+        fileExt: file.file_ext,
+        relPath: file.rel_path,
+        studioType,
+      });
+    },
+    [openDocumentTab]
+  );
 
   const handlePromptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -300,6 +338,34 @@ export function ProjectTree({
     }
   };
 
+  const handleToggleExpand = useCallback((rel: string) => {
+    setExpandedDirs((prev) => ({ ...prev, [rel]: !prev[rel] }));
+  }, []);
+
+  const handleReindexRow = useCallback(
+    (file: TreeFileNode) => reindexMutation.mutate({ documentId: file.id }),
+    [reindexMutation]
+  );
+
+  const handleCreateNoteInDir = useCallback((dir: string) => {
+    setPromptValue('');
+    setPromptModal({ kind: 'note', parentDir: dir });
+  }, []);
+
+  const handleCreateFolderInDir = useCallback((dir: string) => {
+    setPromptValue('');
+    setPromptModal({ kind: 'folder', parentDir: dir });
+  }, []);
+
+  const handleRenameRow = useCallback((n: TreeNode) => {
+    setPromptValue(n.name);
+    setPromptModal({ kind: 'rename', node: n });
+  }, []);
+
+  const handleDeleteRow = useCallback((n: TreeNode) => {
+    setDeleteTarget(n);
+  }, []);
+
   const renderNodes = (nodes: TreeNode[], depth = 0) =>
     nodes.map((node) => {
       const isExpanded = Boolean(expandedDirs[node.rel_path]);
@@ -310,25 +376,14 @@ export function ProjectTree({
             depth={depth}
             expanded={isExpanded}
             activeDocumentId={activeTabId}
-            onToggleExpand={(rel) =>
-              setExpandedDirs((prev) => ({ ...prev, [rel]: !prev[rel] }))
-            }
+            onToggleExpand={handleToggleExpand}
             onOpenFile={handleOpenFile}
             onToggleScope={handleToggleScope}
-            onReindex={(file) => reindexMutation.mutate({ documentId: file.id })}
-            onCreateNoteInDir={(dir) => {
-              setPromptValue('');
-              setPromptModal({ kind: 'note', parentDir: dir });
-            }}
-            onCreateFolderInDir={(dir) => {
-              setPromptValue('');
-              setPromptModal({ kind: 'folder', parentDir: dir });
-            }}
-            onRename={(n) => {
-              setPromptValue(n.name);
-              setPromptModal({ kind: 'rename', node: n });
-            }}
-            onDelete={(n) => setDeleteTarget(n)}
+            onReindex={handleReindexRow}
+            onCreateNoteInDir={handleCreateNoteInDir}
+            onCreateFolderInDir={handleCreateFolderInDir}
+            onRename={handleRenameRow}
+            onDelete={handleDeleteRow}
           />
           {node.node_type === 'folder' && isExpanded && node.children.length > 0 && (
             <div role="group">{renderNodes(node.children, depth + 1)}</div>
@@ -361,25 +416,25 @@ export function ProjectTree({
       )}
     >
       {/* Top Action Bar */}
-      <div className="flex h-[40px] shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
-        <span className="min-w-0 truncate whitespace-nowrap text-[12.5px] font-semibold tracking-wide text-secondary-foreground">
+      <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
+        <span className="min-w-0 truncate whitespace-nowrap text-[0.86rem] font-semibold tracking-wide text-secondary-foreground">
           工程目录树
         </span>
-        <div className="flex shrink-0 items-center gap-0">
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-7 w-7"
             onClick={() => void handleImportClick('sources')}
             aria-label="导入原始来源文件"
             title="导入 PDF / Word / PPT / MD 来源"
           >
-            <Upload className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            <Upload className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-7 w-7"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'note', parentDir: 'notes' });
@@ -387,12 +442,12 @@ export function ProjectTree({
             aria-label="新建 Markdown 笔记"
             title="新建 Markdown 笔记"
           >
-            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            <FilePlus2 className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-7 w-7"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'folder', parentDir: 'sources' });
@@ -400,7 +455,7 @@ export function ProjectTree({
             aria-label="新建目录"
             title="在 sources/ 下新建文件夹"
           >
-            <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            <FolderPlus className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
@@ -409,19 +464,19 @@ export function ProjectTree({
             data-testid="tree-graph-btn"
             aria-label="打开关系图谱"
             title="打开双链关系图谱 (Graph View)"
-            className={cn('h-6 w-6', activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
+            className={cn('h-7 w-7', activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
           >
-            <Network className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            <Network className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-7 w-7"
             onClick={onRefresh}
             aria-label="刷新目录树"
             title="刷新目录树"
           >
-            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
+            <RefreshCw className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -442,15 +497,15 @@ export function ProjectTree({
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, sources: !z.sources }))}
-                  className="flex min-w-0 items-center gap-1 text-[12.5px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex min-w-0 items-center gap-1 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.sources ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
                   <span className="truncate whitespace-nowrap">Sources 来源</span>
-                  <span className="shrink-0 font-mono text-[12px] text-muted-foreground tabular-nums">
+                  <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular-nums">
                     ({selectedSourceIds.length}/{allSourceFiles.length})
                   </span>
                 </button>
@@ -458,7 +513,7 @@ export function ProjectTree({
                   <button
                     type="button"
                     onClick={handleToggleAllSources}
-                    className="shrink-0 whitespace-nowrap text-[12px] font-medium text-accent hover:underline cursor-pointer"
+                    className="shrink-0 whitespace-nowrap text-[0.82rem] font-medium text-accent hover:underline cursor-pointer"
                   >
                     {allSourcesChecked ? '全不选' : '全选'}
                   </button>
@@ -488,12 +543,12 @@ export function ProjectTree({
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, notes: !z.notes }))}
-                  className="flex items-center gap-1.5 text-[12.5px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex items-center gap-1.5 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.notes ? (
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   )}
                   <span>Notes 双链笔记</span>
                 </button>
@@ -503,7 +558,7 @@ export function ProjectTree({
                     setPromptValue('');
                     setPromptModal({ kind: 'note', parentDir: 'notes' });
                   }}
-                  className="text-[12px] font-medium text-accent hover:underline cursor-pointer"
+                  className="text-[0.82rem] font-medium text-accent hover:underline cursor-pointer"
                 >
                   + 新建
                 </button>
@@ -525,14 +580,14 @@ export function ProjectTree({
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, studio: !z.studio }))}
-                  className="flex items-center gap-1.5 text-[12.5px] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex items-center gap-1.5 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.studio ? (
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   )}
-                  <Sparkles className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
+                  <Sparkles className="h-4 w-4 text-warning" aria-hidden="true" />
                   <span>Studio 产物</span>
                 </button>
               </div>
@@ -551,10 +606,10 @@ export function ProjectTree({
       </div>
 
       {/* Bottom Drag Hint & Scope Summary Strip */}
-      <div className="shrink-0 border-t border-border bg-elevated/70 px-3 py-2.5 text-[12.5px] text-secondary-foreground">
+      <div className="shrink-0 border-t border-border bg-elevated/70 px-3 py-2.5 text-[0.84rem] text-secondary-foreground">
         <div className="flex items-center justify-between gap-2 whitespace-nowrap tabular-nums">
           <span className="truncate">已选作用域：{selectedSourceIds.length} 份</span>
-          <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
+          <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground">
             {formatTokenCount(totalTokens)} tok
           </span>
         </div>
@@ -562,9 +617,9 @@ export function ProjectTree({
           type="button"
           onClick={() => void handleImportClick('sources')}
           disabled={nativeImporting}
-          className="mt-2 flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-elevated px-2 py-1.5 text-[12.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer disabled:opacity-60"
+          className="mt-2 flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-elevated px-2.5 py-1.5 text-[0.84rem] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer disabled:opacity-60"
         >
-          <Upload className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.7} aria-hidden="true" />
+          <Upload className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.7} aria-hidden="true" />
           <span className="truncate">
             {nativeImporting ? '正在导入并解析...' : '导入 / 拖入文档'}
           </span>
@@ -575,7 +630,7 @@ export function ProjectTree({
       {showDropOverlay && (
         <div
           data-testid="tree-drop-overlay"
-          className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-accent bg-elevated/92 px-4 text-center shadow-popover backdrop-blur-md animate-in fade-in duration-150"
+          className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-accent bg-elevated/90 px-4 text-center shadow-popover backdrop-blur-md animate-in fade-in duration-150"
         >
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
             <Upload className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
@@ -648,4 +703,4 @@ export function ProjectTree({
       </Dialog>
     </aside>
   );
-}
+});

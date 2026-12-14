@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from typing import Any, AsyncIterator
@@ -68,6 +69,44 @@ class ProviderGateway:
 
     def __init__(self, workspace: WorkspaceManager) -> None:
         self.workspace = workspace
+        self._shared_http_client: httpx.AsyncClient | None = None
+        self._shared_http_loop: asyncio.AbstractEventLoop | None = None
+        self._pooled_client_ids: set[int] = set()
+
+    def _get_shared_http_client(self) -> httpx.AsyncClient | None:
+        """Return a keep-alive pooled httpx.AsyncClient bound to the active running event loop."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        if loop.is_closed():
+            return None
+        if (
+            self._shared_http_client is not None
+            and not self._shared_http_client.is_closed
+            and self._shared_http_loop is loop
+        ):
+            return self._shared_http_client
+        self._shared_http_client = httpx.AsyncClient(
+            timeout=60.0,
+            limits=httpx.Limits(
+                max_connections=32,
+                max_keepalive_connections=16,
+                keepalive_expiry=60.0,
+            ),
+            follow_redirects=True,
+        )
+        self._shared_http_loop = loop
+        return self._shared_http_client
+
+    async def aclose(self) -> None:
+        """Close the shared HTTP connection pool during FastAPI lifespan shutdown."""
+        client = self._shared_http_client
+        self._shared_http_client = None
+        self._shared_http_loop = None
+        self._pooled_client_ids.clear()
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     def resolve_target(
         self,
@@ -105,7 +144,10 @@ class ProviderGateway:
                 details={"slot": slot},
             )
 
-        provider = self.workspace.get_provider(provider_id)
+        provider = next(
+            (p for p in (settings.get("providers") or []) if p.get("id") == provider_id),
+            None,
+        )
         if provider is None:
             raise AppError(
                 ErrorCode.PROVIDER_NOT_CONFIGURED,
@@ -168,16 +210,33 @@ class ProviderGateway:
             base_url=base_url,
             api_key=api_key,
         )
-        return openai.AsyncOpenAI(
-            api_key=api_key,
-            base_url=base_url.rstrip("/"),
-            timeout=timeout,
-            max_retries=0,
-            default_headers=extra_headers or None,
-        )
+        shared_http = self._get_shared_http_client()
+        kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "base_url": base_url.rstrip("/"),
+            "timeout": timeout,
+            "max_retries": 0,
+            "default_headers": extra_headers or None,
+        }
+        if shared_http is not None:
+            kwargs["http_client"] = shared_http
+        client = openai.AsyncOpenAI(**kwargs)
+        if shared_http is not None:
+            self._pooled_client_ids.add(id(client))
+        return client
 
     def create_http_client(self, *, timeout: float = 20.0) -> httpx.AsyncClient:
+        shared_http = self._get_shared_http_client()
+        if shared_http is not None:
+            return shared_http
         return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+
+    async def _release_openai_client(self, client: Any) -> None:
+        cid = id(client)
+        if cid in self._pooled_client_ids:
+            self._pooled_client_ids.discard(cid)
+            return
+        await client.close()
 
     async def fetch_models(
         self,
@@ -238,7 +297,7 @@ class ProviderGateway:
         try:
             response: httpx.Response | None = None
             for idx, url in enumerate(candidate_urls):
-                response = await http_client.get(url, headers=headers)
+                response = await http_client.get(url, headers=headers, timeout=20.0)
                 if response.status_code == 404 and idx + 1 < len(candidate_urls):
                     continue
                 break
@@ -322,7 +381,8 @@ class ProviderGateway:
         except Exception as exc:
             raise map_httpx_error(exc, provider_id) from exc
         finally:
-            await http_client.aclose()
+            if http_client is not self._shared_http_client:
+                await http_client.aclose()
 
     async def test_connectivity(
         self,
@@ -419,7 +479,7 @@ class ProviderGateway:
         except Exception as exc:
             raise map_openai_error(exc, provider_id) from exc
         finally:
-            await client.close()
+            await self._release_openai_client(client)
 
     @staticmethod
     def _has_multimodal_images(messages: list[dict[str, Any]]) -> bool:
@@ -538,7 +598,7 @@ class ProviderGateway:
         except Exception as exc:
             raise map_openai_error(exc, target.provider_id) from exc
         finally:
-            await client.close()
+            await self._release_openai_client(client)
 
     async def complete_chat(
         self,
@@ -631,7 +691,7 @@ class ProviderGateway:
         except Exception as exc:
             raise map_openai_error(exc, target.provider_id) from exc
         finally:
-            await client.close()
+            await self._release_openai_client(client)
 
     async def embed_texts(
         self,
@@ -717,4 +777,4 @@ class ProviderGateway:
         except Exception as exc:
             raise map_openai_error(exc, target.provider_id) from exc
         finally:
-            await client.close()
+            await self._release_openai_client(client)

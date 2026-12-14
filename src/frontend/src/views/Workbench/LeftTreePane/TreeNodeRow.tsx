@@ -1,21 +1,21 @@
+import { memo } from 'react';
 import {
   AlertTriangle,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   FileCode2,
-  FileJson,
-  FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
   Loader2,
   Pencil,
-  Presentation,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
 import type { TreeFileNode, TreeFolderNode, TreeNode } from '@/api/types';
+import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
+import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { Checkbox } from '@/components/ui/controls';
 import {
   ContextMenu,
@@ -41,26 +41,21 @@ interface TreeNodeRowProps {
   onDelete: (node: TreeNode) => void;
 }
 
-function FileTypeIcon({ ext, zone }: { ext: string; zone: TreeFileNode['zone'] }) {
-  if (ext === '.pdf') {
-    return <FileText className="h-4 w-4 shrink-0 text-cinnabar" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (ext === '.docx') {
-    return <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (ext === '.pptx') {
-    return <Presentation className="h-4 w-4 shrink-0 text-warning" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (ext === '.md' || zone === 'notes') {
-    return <FileCode2 className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (ext === '.json') {
-    return <FileJson className="h-4 w-4 shrink-0 text-grounding-hybrid" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  return <FileSpreadsheet className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.65} aria-hidden="true" />;
+function FileTypeIcon({ file }: { file: TreeFileNode }) {
+  const studioType =
+    file.zone === 'studio' ? inferStudioTypeFromPath(file.rel_path, file.file_ext) : null;
+  return (
+    <FileTypeBadgeIcon
+      ext={file.file_ext}
+      name={file.name}
+      zone={file.zone}
+      studioType={studioType}
+      className="h-[1.5rem] w-[1.5rem]"
+    />
+  );
 }
 
-export function TreeNodeRow({
+export const TreeNodeRow = memo(function TreeNodeRow({
   node,
   depth,
   expanded,
@@ -85,17 +80,17 @@ export function TreeNodeRow({
             type="button"
             onClick={() => onToggleExpand(folder.rel_path)}
             style={{ paddingLeft }}
-            className="group flex h-[34px] w-full items-center gap-2 rounded-lg px-2 text-left text-[13.5px] text-secondary-foreground hover:bg-muted/80 hover:text-foreground transition-colors cursor-pointer"
+            className="group flex h-[var(--tree-row-height)] w-full items-center gap-2 rounded-lg px-2 text-left text-[0.9rem] text-secondary-foreground hover:bg-muted/80 hover:text-foreground transition-colors cursor-pointer"
           >
             {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.7} aria-hidden="true" />
+              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.7} aria-hidden="true" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             )}
             {expanded ? (
-              <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} aria-hidden="true" />
+              <FolderOpen className="h-[1.15rem] w-[1.15rem] shrink-0 text-muted-foreground" strokeWidth={1.65} aria-hidden="true" />
             ) : (
-              <Folder className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} aria-hidden="true" />
+              <Folder className="h-[1.15rem] w-[1.15rem] shrink-0 text-muted-foreground" strokeWidth={1.65} aria-hidden="true" />
             )}
             <span className="min-w-0 flex-1 truncate font-medium">{folder.name}</span>
           </button>
@@ -143,10 +138,10 @@ export function TreeNodeRow({
           tabIndex={0}
           aria-selected={isActive}
           className={cn(
-            'group relative flex h-[34px] w-full items-center gap-2 rounded-lg pr-2.5 text-[13.5px] transition-colors cursor-pointer select-none',
+            'group relative flex h-[var(--tree-row-height)] w-full items-center gap-2 rounded-lg pr-2.5 text-[0.9rem] transition-colors cursor-pointer select-none',
             isActive
               ? 'bg-accent-soft text-accent font-medium'
-              : 'text-foreground/92 hover:bg-muted/80'
+              : 'text-foreground/90 hover:bg-muted/80'
           )}
         >
           {isActive && (
@@ -172,7 +167,7 @@ export function TreeNodeRow({
             <span className="w-4 shrink-0" aria-hidden="true" />
           )}
 
-          <FileTypeIcon ext={file.file_ext} zone={file.zone} />
+          <FileTypeIcon file={file} />
 
           <span className="min-w-0 flex-1 truncate" title={file.rel_path}>
             {file.name}
@@ -229,4 +224,4 @@ export function TreeNodeRow({
       </ContextMenuContent>
     </ContextMenu>
   );
-}
+});

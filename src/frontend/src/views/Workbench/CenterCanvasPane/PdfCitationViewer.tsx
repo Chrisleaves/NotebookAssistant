@@ -10,7 +10,6 @@ import {
   ListTree,
   Loader2,
   Maximize2,
-  Presentation,
   StickyNote,
   ZoomIn,
   ZoomOut,
@@ -19,7 +18,9 @@ import { fetchSourcePreview } from '@/api/endpoints/tree';
 import { buildAuthorizedUrl } from '@/api/client';
 import type { SourcePreviewResponse, SourceTocNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
+import { observeOnceInView } from '@/lib/lazyObserver';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -230,18 +231,8 @@ const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
-    if (inView || !wrapRef.current || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setInView(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '160px 0px', threshold: 0.01 }
-    );
-    observer.observe(wrapRef.current);
-    return () => observer.disconnect();
+    if (inView || !wrapRef.current) return;
+    return observeOnceInView(wrapRef.current, () => setInView(true), '160px 0px');
   }, [inView]);
 
   useEffect(() => {
@@ -353,7 +344,7 @@ export function PdfCitationViewer({
 
   const previewQuery = useQuery({
     queryKey: ['preview', notebookId, documentId],
-    queryFn: () => fetchSourcePreview(notebookId, documentId),
+    queryFn: () => fetchSourcePreview(notebookId, documentId, { unitsMode: 'page_summary' }),
     gcTime: 120_000,
     enabled: !previewOverride,
   });
@@ -368,6 +359,7 @@ export function PdfCitationViewer({
 
     let cancelled = false;
     let loadedDoc: PDFDocumentProxy | null = null;
+    let activeTask: ReturnType<typeof getDocument> | null = null;
     setPdfLoading(true);
     setPdfError(null);
     setPdfDoc(null);
@@ -386,6 +378,7 @@ export function PdfCitationViewer({
                 httpHeaders: { Authorization: `Bearer ${token}` },
               }
         );
+        activeTask = task;
         const doc = await task.promise;
         if (cancelled) {
           void doc.destroy();
@@ -423,6 +416,9 @@ export function PdfCitationViewer({
     void load();
     return () => {
       cancelled = true;
+      if (activeTask && typeof activeTask.destroy === 'function') {
+        void activeTask.destroy();
+      }
       if (loadedDoc) {
         void loadedDoc.destroy();
       }
@@ -431,13 +427,25 @@ export function PdfCitationViewer({
 
   const pageCount = pdfDoc?.numPages || preview?.page_count || 0;
 
+  const [debouncedViewportWidth, setDebouncedViewportWidth] = useState(viewportWidth);
+  useEffect(() => {
+    if (zoomMode !== 'fit-width' || !pdfDoc) {
+      setDebouncedViewportWidth(viewportWidth);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedViewportWidth(viewportWidth);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [viewportWidth, zoomMode, pdfDoc]);
+
   // Compute responsive Fit-Width scale so narrow windows never clip PDF pages horizontally
   const fitScale = useMemo(() => {
-    const horizontalPadding = viewportWidth < 520 ? 24 : 44;
-    const usableWidth = Math.max(220, viewportWidth - horizontalPadding);
+    const horizontalPadding = debouncedViewportWidth < 520 ? 24 : 44;
+    const usableWidth = Math.max(220, debouncedViewportWidth - horizontalPadding);
     const raw = usableWidth / Math.max(200, basePageSize.width);
     return Number(Math.min(2.2, Math.max(0.35, raw)).toFixed(3));
-  }, [viewportWidth, basePageSize.width]);
+  }, [debouncedViewportWidth, basePageSize.width]);
 
   const effectiveScale = zoomMode === 'fit-width' ? fitScale : manualScale;
 
@@ -557,6 +565,7 @@ export function PdfCitationViewer({
   }, [tocNodes.length, documentId]);
 
   const pageSummaries: PageSummaryItem[] = useMemo(() => {
+    if (!showOutline) return [];
     const units = preview?.units ?? [];
     const byPage = new Map<number, PageSummaryItem>();
     for (const u of units) {
@@ -582,7 +591,7 @@ export function PdfCitationViewer({
       );
     }
     return list;
-  }, [preview?.units, pageCount]);
+  }, [showOutline, preview?.units, pageCount]);
 
   const slideNotesByPage = useMemo(() => {
     const map = new Map<number, string[]>();
@@ -612,15 +621,12 @@ export function PdfCitationViewer({
       className="flex h-full min-w-0 flex-col bg-canvas"
     >
       {/* PDF / Native PPTX Toolbar */}
-      <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border bg-elevated px-3.5 py-1.5 text-[13px]">
+      <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border bg-elevated px-3.5 py-1.5 text-[0.875rem]">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          {isPptxMode && (
-            <Presentation
-              className="h-4 w-4 shrink-0 text-warning"
-              strokeWidth={1.65}
-              aria-hidden="true"
-            />
-          )}
+          <FileTypeBadgeIcon
+            kind={isPptxMode ? 'pptx' : 'pdf'}
+            className="h-[1.45rem] w-[1.45rem]"
+          />
           <span className="min-w-0 truncate font-medium text-foreground">
             {preview?.name || (isPptxMode ? '幻灯片原版预览' : 'PDF 预览')}
           </span>
@@ -888,7 +894,7 @@ export function PdfCitationViewer({
                     scale={effectiveScale}
                     defaultSize={basePageSize}
                     shouldRender={activeRenderPages.has(pageNumber)}
-                    highlight={pageHighlight}
+                    highlight={pageHighlight?.pageNo === pageNumber ? pageHighlight : null}
                     registerPageRef={registerPageRef}
                   />
                 ))}

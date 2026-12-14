@@ -1,14 +1,17 @@
-"""FastAPI application factory, CORS, request tracing, and unified error handling."""
+"""FastAPI application factory, CORS, pure-ASGI middleware, request tracing, and unified error handling."""
 
 from __future__ import annotations
 
+import gzip
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__
 from app.api import chat, events, graph, health, notebooks, settings, studio, tree
@@ -21,6 +24,128 @@ from app.storage.job_bus import JobEventBus
 from app.storage.registry import WorkspaceManager
 
 logger = logging.getLogger(__name__)
+
+_COMPRESSIBLE_CONTENT_TYPES = (
+    b"application/json",
+    b"text/plain",
+    b"text/markdown",
+    b"text/css",
+    b"text/javascript",
+    b"application/javascript",
+    b"image/svg+xml",
+)
+
+
+class RequestIdMiddleware:
+    """Pure-ASGI middleware attaching a unique X-Request-Id header without BaseHTTPMiddleware overhead."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request_id = generate_id("req")
+        scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                headers.append((b"x-request-id", request_id.encode("latin-1")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+class SelectiveGZipMiddleware:
+    """Pure-ASGI GZip middleware compressing text/JSON payloads >=1 KB while bypassing SSE and range/binary streams."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1024, compresslevel: int = 5) -> None:
+        self.app = app
+        self.minimum_size = minimum_size
+        self.compresslevel = compresslevel
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        accept_encoding = ""
+        for k, v in scope.get("headers") or ():
+            if k.lower() == b"accept-encoding":
+                accept_encoding = v.decode("latin-1").lower()
+                break
+        if "gzip" not in accept_encoding:
+            await self.app(scope, receive, send)
+            return
+
+        start_message: Message | None = None
+        buffered_chunks: list[bytes] = []
+        passthrough = False
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal start_message, passthrough
+
+            if passthrough:
+                await send(message)
+                return
+
+            msg_type = message["type"]
+            if msg_type == "http.response.start":
+                status = int(message.get("status", 200))
+                raw_headers = list(message.get("headers") or [])
+                header_map = {k.lower(): v for k, v in raw_headers}
+                content_type = header_map.get(b"content-type", b"").lower()
+                already_encoded = b"content-encoding" in header_map
+                has_range = b"content-range" in header_map or status == 206
+                is_sse = b"text/event-stream" in content_type
+                is_compressible = any(ct in content_type for ct in _COMPRESSIBLE_CONTENT_TYPES)
+
+                if already_encoded or has_range or is_sse or status < 200 or status in (204, 304) or not is_compressible:
+                    passthrough = True
+                    await send(message)
+                    return
+
+                start_message = message
+                return
+
+            if msg_type == "http.response.body":
+                assert start_message is not None
+                body = message.get("body", b"") or b""
+                more_body = bool(message.get("more_body", False))
+
+                if more_body:
+                    # Streaming response: only buffer up to minimum threshold before falling back cleanly
+                    buffered_chunks.append(body)
+                    return
+
+                full_body = b"".join([*buffered_chunks, body]) if buffered_chunks else body
+                buffered_chunks.clear()
+
+                raw_headers = list(start_message.get("headers") or [])
+                if len(full_body) >= self.minimum_size:
+                    compressed = gzip.compress(full_body, compresslevel=self.compresslevel)
+                    if len(compressed) < len(full_body):
+                        new_headers = [
+                            (k, v)
+                            for k, v in raw_headers
+                            if k.lower() != b"content-length"
+                        ]
+                        new_headers.append((b"content-encoding", b"gzip"))
+                        new_headers.append((b"content-length", str(len(compressed)).encode("latin-1")))
+                        if not any(k.lower() == b"vary" for k, _ in new_headers):
+                            new_headers.append((b"vary", b"Accept-Encoding"))
+                        await send({**start_message, "headers": new_headers})
+                        await send({"type": "http.response.body", "body": compressed, "more_body": False})
+                        return
+
+                await send(start_message)
+                await send({"type": "http.response.body", "body": full_body, "more_body": False})
+
+        await self.app(scope, receive, send_wrapper)
 
 
 def create_app(
@@ -35,11 +160,20 @@ def create_app(
     job_bus = JobEventBus()
     gw = gateway or ProviderGateway(workspace)
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            await gw.aclose()
+            workspace.close_all_dbs()
+
     application = FastAPI(
         title="NotebookAssistant Local Engine",
         version=__version__,
         docs_url="/docs" if cfg.dev_mode else None,
         redoc_url="/redoc" if cfg.dev_mode else None,
+        lifespan=lifespan,
     )
 
     application.state.container = AppContainer(
@@ -49,6 +183,9 @@ def create_app(
         job_bus=job_bus,
         gateway=gw,
     )
+
+    application.add_middleware(SelectiveGZipMiddleware, minimum_size=1024, compresslevel=5)
+    application.add_middleware(RequestIdMiddleware)
 
     # Strict local-only CORS whitelist matching 01-API-CONTRACT.md §1.2
     application.add_middleware(
@@ -65,14 +202,6 @@ def create_app(
             "X-Request-Id",
         ],
     )
-
-    @application.middleware("http")
-    async def attach_request_id(request: Request, call_next):
-        request_id = generate_id("req")
-        request.state.request_id = request_id
-        response = await call_next(request)
-        response.headers["X-Request-Id"] = request_id
-        return response
 
     @application.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError):

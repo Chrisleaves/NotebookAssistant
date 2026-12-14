@@ -125,9 +125,11 @@ def serialize_doc_tree(
     source_code: str = "",
     document_name: str = "",
     max_nodes: int = 60,
+    nodes: list[dict[str, Any]] | None = None,
 ) -> str:
     """Serialize doc_tree_nodes into a compact PageIndex-style indented chapter tree."""
-    nodes = db.list_tree_nodes(document_id)
+    if nodes is None:
+        nodes = db.list_tree_nodes(document_id)
     header_prefix = f"[{source_code} | {document_id}]" if source_code else f"[{document_id}]"
     title_label = f"《{document_name}》" if document_name else document_id
     lines = [f"{header_prefix} {title_label} 目录树:"]
@@ -216,12 +218,13 @@ async def navigate_scoped_trees(
     embed_override: EmbedOverrideFn | None = None,
 ) -> TreeNavigationResult:
     """Multi-step PageIndex chapter-tree + FTS5 hybrid navigator strictly inside scoped_source_ids."""
+    doc_map = db.get_documents_by_ids(scoped_source_ids)
     docs: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for doc_id in scoped_source_ids:
         if doc_id in seen_ids:
             continue
-        doc = db.get_document(doc_id)
+        doc = doc_map.get(doc_id)
         if doc is not None:
             seen_ids.add(doc_id)
             docs.append(doc)
@@ -258,14 +261,20 @@ async def navigate_scoped_trees(
 
     # Step 1: Serialize scoped document chapter trees & perform initial FTS5 probe
     trees_sections: list[str] = []
-    all_nodes_with_doc: list[tuple[str, dict[str, Any]]] = []
+    nodes_by_doc: dict[str, list[dict[str, Any]]] = {}
     for d in docs:
+        doc_nodes = db.list_tree_nodes(d["id"])
+        nodes_by_doc[d["id"]] = doc_nodes
         sc = f"S{doc_ordinal[d['id']]}"
         trees_sections.append(
-            serialize_doc_tree(db, d["id"], source_code=sc, document_name=d["name"])
+            serialize_doc_tree(
+                db,
+                d["id"],
+                source_code=sc,
+                document_name=d["name"],
+                nodes=doc_nodes,
+            )
         )
-        for node in db.list_tree_nodes(d["id"]):
-            all_nodes_with_doc.append((d["id"], node))
 
     trees_text = "\n\n".join(trees_sections)
     doc_label = "、".join(f"《{d['name']}》" for d in docs[:3])
@@ -423,12 +432,12 @@ async def navigate_scoped_trees(
 
     # Step 3: Local PageIndex chapter ranking + FTS5 hybrid fallback/enrichment
     if not planned_reads:
-        # Rank chapter nodes across all scoped documents
+        # Rank chapter nodes across all scoped documents once per document
         ranked_global: list[tuple[float, str, dict[str, Any]]] = []
-        for doc_id, node in all_nodes_with_doc:
-            res = rank_tree_nodes_locally([node], query)
-            if res and res[0][0] > 0:
-                ranked_global.append((res[0][0], doc_id, node))
+        for doc_id, doc_nodes in nodes_by_doc.items():
+            for score, node in rank_tree_nodes_locally(doc_nodes, query):
+                if score > 0:
+                    ranked_global.append((score, doc_id, node))
         ranked_global.sort(key=lambda t: (-t[0], int(t[2].get("sort_order") or 0)))
 
         visited_page_spans: set[tuple[str, int, int]] = set()

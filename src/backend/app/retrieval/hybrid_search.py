@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import heapq
 import logging
 import math
 import struct
@@ -16,6 +18,7 @@ from app.storage.job_bus import JobEventBus
 from app.storage.sqlite_db import NotebookDB
 
 logger = logging.getLogger(__name__)
+_SUMPROD = getattr(math, "sumprod", None)
 
 EmbedOverrideFn = Callable[
     [ResolvedModelTarget, list[str]],
@@ -48,16 +51,21 @@ def unpack_vector(blob: bytes, dim: int) -> tuple[float, ...]:
 
 
 def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
-    """Compute cosine similarity in pure Python stdlib without external vector libs."""
+    """Compute cosine similarity in pure Python stdlib using C-accelerated math.sumprod when available."""
     if not a or not b or len(a) != len(b):
         return 0.0
-    dot = 0.0
-    norm_a = 0.0
-    norm_b = 0.0
-    for x, y in zip(a, b):
-        dot += x * y
-        norm_a += x * x
-        norm_b += y * y
+    if _SUMPROD is not None:
+        dot = float(_SUMPROD(a, b))
+        norm_a = float(_SUMPROD(a, a))
+        norm_b = float(_SUMPROD(b, b))
+    else:
+        dot = 0.0
+        norm_a = 0.0
+        norm_b = 0.0
+        for x, y in zip(a, b):
+            dot += x * y
+            norm_a += x * x
+            norm_b += y * y
     denom = math.sqrt(norm_a) * math.sqrt(norm_b)
     if denom <= 1e-12:
         return 0.0
@@ -240,33 +248,63 @@ def vector_search_scoped_units(
     model_id: str,
     top_k: int = 16,
 ) -> list[dict[str, Any]]:
-    """Cosine-similarity vector recall strictly restricted to scoped_source_ids."""
-    if not scoped_source_ids or not query_vector or not model_id:
+    """Two-phase cosine-similarity vector recall strictly restricted to scoped_source_ids."""
+    if not scoped_source_ids or not query_vector or not model_id or top_k <= 0:
         return []
 
-    rows = db.list_unit_embeddings_for_documents(
+    rows = db.list_unit_embedding_blobs_for_documents(
         document_ids=scoped_source_ids,
         model_id=model_id,
     )
     if not rows:
         return []
 
-    q_dim = len(query_vector)
-    scored: list[tuple[float, dict[str, Any]]] = []
-    for row in rows:
-        if row["dim"] != q_dim:
-            continue
-        vec = unpack_vector(row["vector_blob"], row["dim"])
-        if not vec:
-            continue
-        sim = cosine_similarity(query_vector, vec)
-        if sim > 0.0:
-            cleaned = {k: v for k, v in row.items() if k not in ("vector_blob", "dim")}
-            cleaned["vector_score"] = round(sim, 6)
-            scored.append((sim, cleaned))
+    q_tuple = tuple(float(x) for x in query_vector)
+    q_dim = len(q_tuple)
+    q_norm_sq = float(_SUMPROD(q_tuple, q_tuple)) if _SUMPROD is not None else sum(x * x for x in q_tuple)
+    q_norm = math.sqrt(q_norm_sq)
+    if q_norm <= 1e-12:
+        return []
 
-    scored.sort(key=lambda pair: (-pair[0], pair[1]["document_id"], pair[1]["unit_index"]))
-    return [item for _, item in scored[:top_k]]
+    fmt = f"<{q_dim}f"
+    expected_bytes = q_dim * 4
+    unpack = struct.unpack
+    sumprod = _SUMPROD
+    sqrt = math.sqrt
+
+    scored_meta: list[tuple[float, str, int, str]] = []
+    for unit_id, doc_id, unit_idx, dim, blob in rows:
+        if dim != q_dim or len(blob) != expected_bytes:
+            continue
+        vec = unpack(fmt, blob)
+        if sumprod is not None:
+            dot = float(sumprod(q_tuple, vec))
+            v_norm_sq = float(sumprod(vec, vec))
+        else:
+            dot = sum(x * y for x, y in zip(q_tuple, vec))
+            v_norm_sq = sum(y * y for y in vec)
+        v_norm = sqrt(v_norm_sq)
+        if v_norm <= 1e-12:
+            continue
+        sim = dot / (q_norm * v_norm)
+        if sim > 0.0:
+            scored_meta.append((-sim, doc_id, unit_idx, unit_id))
+
+    if not scored_meta:
+        return []
+
+    winners = heapq.nsmallest(top_k, scored_meta)
+    hydrated_by_id = db.list_units_by_ids([uid for _, _, _, uid in winners])
+
+    results: list[dict[str, Any]] = []
+    for neg_sim, _doc_id, _unit_idx, uid in winners:
+        unit = hydrated_by_id.get(uid)
+        if unit is None:
+            continue
+        item = dict(unit)
+        item["vector_score"] = round(-neg_sim, 6)
+        results.append(item)
+    return results
 
 
 def rrf_fuse(
@@ -325,7 +363,9 @@ async def hybrid_search_scoped_units(
     if not scoped_source_ids or not query.strip():
         return HybridSearchResult()
 
-    fts_hits = search_scoped_units(db, query, scoped_source_ids, top_k=top_k)
+    fts_hits = await asyncio.to_thread(
+        search_scoped_units, db, query, scoped_source_ids, top_k=top_k
+    )
 
     target = gateway.try_resolve_embedding_target() if gateway is not None else None
     if target is None:
@@ -409,7 +449,8 @@ async def hybrid_search_scoped_units(
             estimated_cost_usd=q_cost,
         )
 
-        vector_hits = vector_search_scoped_units(
+        vector_hits = await asyncio.to_thread(
+            vector_search_scoped_units,
             db,
             query_vector=q_emb.vectors[0],
             scoped_source_ids=scoped_source_ids,

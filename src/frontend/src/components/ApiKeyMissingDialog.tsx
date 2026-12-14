@@ -12,7 +12,8 @@ import {
 } from '@/components/ui/dialog';
 
 export function ApiKeyMissingDialog() {
-  const { apiKeyAlert, closeApiKeyAlert, openModelSettings } = useAppStore();
+  const apiKeyAlert = useAppStore((s) => s.apiKeyAlert);
+  const { closeApiKeyAlert, openModelSettings } = useAppStore.getState();
   const isOpen = Boolean(apiKeyAlert?.open);
 
   return (

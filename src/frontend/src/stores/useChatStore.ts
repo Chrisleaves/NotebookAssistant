@@ -30,6 +30,7 @@ interface ChatState {
   setActiveSession: (sessionId: string | null) => void;
   setStrictVerify: (enabled: boolean) => void;
   beginStream: (controller: AbortController) => void;
+  appendStreamDeltas: (tokenDelta: string, reasoningDelta: string) => void;
   applySseEvent: (evt: ChatSseEvent) => void;
   endStream: () => void;
   abortStream: () => void;
@@ -65,6 +66,30 @@ export const useChatStore = create<ChatState>((set, get) => ({
         citations: [],
         critic_report: null,
       },
+    }),
+
+  appendStreamDeltas: (tokenDelta, reasoningDelta) =>
+    set((s) => {
+      if (!tokenDelta && !reasoningDelta) return s;
+      const draft: StreamingDraft = s.streamingDraft ?? {
+        id: `draft_${Date.now()}`,
+        content: '',
+        reasoning_content: '',
+        grounding_mode: null,
+        provider_id: null,
+        model_id: null,
+        citations: [],
+        critic_report: null,
+      };
+      return {
+        streamingDraft: {
+          ...draft,
+          content: tokenDelta ? draft.content + tokenDelta : draft.content,
+          reasoning_content: reasoningDelta
+            ? draft.reasoning_content + reasoningDelta
+            : draft.reasoning_content,
+        },
+      };
     }),
 
   applySseEvent: (evt) =>

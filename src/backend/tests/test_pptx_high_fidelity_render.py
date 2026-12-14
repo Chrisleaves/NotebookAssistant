@@ -88,6 +88,7 @@ class TestPptxRendererOrchestration:
             _write_valid_pdf(out_pdf, pages=2)
             return True
 
+        monkeypatch.setattr(pptx_renderer, "detect_bundled_libreoffice_exe", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: True)
         monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", lambda: None)
@@ -126,6 +127,7 @@ class TestPptxRendererOrchestration:
 
         order: list[str] = []
 
+        monkeypatch.setattr(pptx_renderer, "detect_bundled_libreoffice_exe", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: True)
         monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: "KWPP.Application")
         monkeypatch.setattr(
@@ -164,6 +166,53 @@ class TestPptxRendererOrchestration:
         res_fb = ensure_pptx_rendered_pdf(nb_root, "doc_none", pptx_path)
         assert res_fb.engine == "fallback"
         assert res_fb.pdf_path is None
+
+    def test_bundled_libreoffice_takes_exclusive_priority_and_skips_host_com(
+        self, tmp_path: Path, monkeypatch
+    ):
+        nb_root = tmp_path / "nb_bundled"
+        nb_root.mkdir()
+        pptx_path = _make_swatch_pptx(nb_root / "deck.pptx")
+
+        fake_bundled = tmp_path / "vendor" / "libreoffice" / "program" / "soffice.exe"
+        fake_bundled.parent.mkdir(parents=True, exist_ok=True)
+        fake_bundled.write_bytes(b"stub")
+
+        used_exe: list[Path] = []
+
+        def _forbid_host(*_a, **_kw):
+            raise AssertionError("Bundled LibreOffice must never invoke host Office/system tools")
+
+        def fake_lo(src: Path, out_pdf: Path, *, soffice_exe: Path, timeout_sec: float = 45.0):
+            used_exe.append(soffice_exe)
+            _write_valid_pdf(out_pdf, pages=2)
+            return True
+
+        monkeypatch.setattr(pptx_renderer, "detect_bundled_libreoffice_exe", lambda: fake_bundled)
+        monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", _forbid_host)
+        monkeypatch.setattr(pptx_renderer, "detect_wps_com", _forbid_host)
+        monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", _forbid_host)
+        monkeypatch.setattr(pptx_renderer, "render_with_libreoffice", fake_lo)
+
+        res = ensure_pptx_rendered_pdf(nb_root, "doc_bundled", pptx_path)
+        assert res.engine == "libreoffice"
+        assert res.pdf_path is not None and res.pdf_path.is_file()
+        assert res.page_count == 2
+        assert used_exe == [fake_bundled]
+
+    def test_real_bundled_libreoffice_renders_pptx_when_present(self, tmp_path: Path):
+        bundled_exe = pptx_renderer.detect_bundled_libreoffice_exe()
+        if bundled_exe is None:
+            pytest.skip("Bundled LibreOffice runtime not provisioned in this environment")
+
+        nb_root = tmp_path / "nb_real_bundled"
+        nb_root.mkdir()
+        pptx_path = _make_swatch_pptx(nb_root / "smoke.pptx")
+
+        res = ensure_pptx_rendered_pdf(nb_root, "doc_real_smoke", pptx_path)
+        assert res.engine == "libreoffice"
+        assert res.pdf_path is not None and res.pdf_path.is_file()
+        assert res.page_count >= 1
 
 
 class TestRenderedPdfEndpointContract:

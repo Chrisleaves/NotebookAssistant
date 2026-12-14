@@ -11,7 +11,7 @@ from typing import Any
 from pptx import Presentation
 
 from app.core.envelope import AppError, ErrorCode, utc_now_iso
-from app.core.security import resolve_safe_path, sha256_bytes
+from app.core.security import resolve_safe_path, sha256_bytes, sha256_file
 from app.storage.atomic_io import atomic_write_bytes, atomic_write_json, safe_delete_path
 from app.studio.common import sanitize_slug
 
@@ -200,7 +200,7 @@ def save_template_bytes(
 
     idx = 1
     while candidate_path.exists():
-        if candidate_path.is_file() and sha256_bytes(candidate_path.read_bytes()) == incoming_sha:
+        if candidate_path.is_file() and sha256_file(candidate_path) == incoming_sha:
             break
         candidate_name = f"{safe_stem}_{idx}.pptx"
         candidate_path = resolve_safe_path(nb_root, f"{TEMPLATES_REL_DIR}/{candidate_name}")
@@ -254,6 +254,13 @@ def import_template_from_path(
             f"自定义母版仅支持 .pptx 格式（收到: {src.suffix.lower() or '无扩展名'}）",
             status_code=400,
             details={"file_path": file_path, "file_ext": src.suffix.lower()},
+        )
+    if src.stat().st_size > MAX_TEMPLATE_SIZE_BYTES:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "自定义 .pptx 母版文件过大（上限 50 MB）",
+            status_code=400,
+            details={"filename": src.name, "size_bytes": src.stat().st_size},
         )
     return save_template_bytes(
         notebook_root,

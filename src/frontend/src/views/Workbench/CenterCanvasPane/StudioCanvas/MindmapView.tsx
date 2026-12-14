@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -194,24 +194,32 @@ function computeMindmapLayout(
 
 export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapViewProps) {
   const queryClient = useQueryClient();
-  const { openDocumentTab } = useWorkbenchStore();
+  const openDocumentTab = useWorkbenchStore.getState().openDocumentTab;
   const streamState = useStudioStore(
     (s) => s.mindmapStreams[tabId] || (artifactId ? s.mindmapStreams[artifactId] : undefined)
   );
-  const { abortActiveJob } = useStudioStore();
+  const abortActiveJob = useStudioStore.getState().abortActiveJob;
+
+  const isStreaming = streamState?.status === 'streaming';
+  const candidateId = streamState?.artifactId || artifactId || tabId;
+  const needsArtifactLookup =
+    !isStreaming &&
+    Boolean(candidateId) &&
+    !candidateId.startsWith('art_') &&
+    !candidateId.startsWith('draft_');
 
   const artifactsListQuery = useQuery({
     queryKey: ['studio-artifacts', notebookId],
     queryFn: () => listStudioArtifacts(notebookId),
+    enabled: needsArtifactLookup,
+    staleTime: 30_000,
   });
 
   const resolvedId = resolveArtifactId(
     artifactsListQuery.data?.items,
-    streamState?.artifactId || artifactId || tabId,
+    candidateId,
     streamState?.relPath || relPath
   );
-
-  const isStreaming = streamState?.status === 'streaming';
 
   const detailQuery = useQuery({
     queryKey: ['studio-artifact', notebookId, resolvedId],
@@ -237,6 +245,16 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   const draggingRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
     null
   );
+  const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
+  const panRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(panRafRef.current);
+      }
+    };
+  }, []);
 
   const activeArtifactId =
     streamState?.artifactId ||
@@ -494,16 +512,45 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             if (!draggingRef.current) return;
             const dx = e.clientX - draggingRef.current.startX;
             const dy = e.clientY - draggingRef.current.startY;
-            setPan({
+            const nextPan = {
               x: draggingRef.current.panX + dx,
               y: draggingRef.current.panY + dy,
-            });
+            };
+            pendingPanRef.current = nextPan;
+            if (typeof requestAnimationFrame !== 'function') {
+              pendingPanRef.current = null;
+              setPan(nextPan);
+            } else if (panRafRef.current === null) {
+              panRafRef.current = requestAnimationFrame(() => {
+                panRafRef.current = null;
+                if (pendingPanRef.current) {
+                  setPan(pendingPanRef.current);
+                  pendingPanRef.current = null;
+                }
+              });
+            }
           }}
           onMouseUp={() => {
             draggingRef.current = null;
+            if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(panRafRef.current);
+              panRafRef.current = null;
+            }
+            if (pendingPanRef.current) {
+              setPan(pendingPanRef.current);
+              pendingPanRef.current = null;
+            }
           }}
           onMouseLeave={() => {
             draggingRef.current = null;
+            if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(panRafRef.current);
+              panRafRef.current = null;
+            }
+            if (pendingPanRef.current) {
+              setPan(pendingPanRef.current);
+              pendingPanRef.current = null;
+            }
           }}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {

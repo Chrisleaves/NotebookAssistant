@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import {
   AlertCircle,
   BookmarkPlus,
@@ -24,7 +25,7 @@ import {
   streamChatMessage,
 } from '@/api/endpoints/chat';
 import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
-import { ApiError, type ChatMessage, type CitationObject, type CriticReport } from '@/api/types';
+import { ApiError, type ChatMessage, type ChatSession, type CitationObject, type CriticReport } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { useScopeStore } from '@/stores/useScopeStore';
@@ -404,27 +405,93 @@ const MessageList = React.memo(function MessageList({
   );
 });
 
+const EMPTY_SESSIONS: ChatSession[] = [];
+const EMPTY_MESSAGES: ChatMessage[] = [];
+
+const StreamingDraftSection = React.memo(function StreamingDraftSection({
+  embeddingEnabled,
+  onJump,
+  onCopy,
+  onSaveAsNote,
+  bottomRef,
+}: {
+  embeddingEnabled: boolean;
+  onJump: (c: CitationObject) => void;
+  onCopy: (msg: ChatMessage) => void;
+  onSaveAsNote: (msg: ChatMessage) => void;
+  bottomRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const { streamingDraft, streamStage } = useChatStore(
+    useShallow((s) => ({
+      streamingDraft: s.streamingDraft,
+      streamStage: s.streamStage,
+    }))
+  );
+
+  useEffect(() => {
+    if (!streamingDraft && !streamStage) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      bottomRef.current?.scrollIntoView?.({ behavior: 'auto' });
+      return;
+    }
+    const rafId = requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView?.({ behavior: 'auto' });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    streamingDraft,
+    streamingDraft?.content,
+    streamingDraft?.reasoning_content,
+    streamStage,
+    streamStage?.detail,
+    bottomRef,
+  ]);
+
+  if (!streamingDraft) return null;
+  return (
+    <AssistantMessageBubble
+      msg={streamingDraft}
+      streaming
+      streamStageDetail={streamStage?.detail ?? null}
+      embeddingEnabled={embeddingEnabled}
+      isCopied={false}
+      isSaving={false}
+      onJump={onJump}
+      onCopy={onCopy}
+      onSaveAsNote={onSaveAsNote}
+    />
+  );
+});
+
 export function AskTab({ notebookId }: AskTabProps) {
   const queryClient = useQueryClient();
-  const openModelSettings = useAppStore((s) => s.openModelSettings);
-  const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore();
-  const jumpToCitation = useWorkbenchStore((s) => s.jumpToCitation);
-  const openDocumentTab = useWorkbenchStore((s) => s.openDocumentTab);
+  const openModelSettings = useAppStore.getState().openModelSettings;
+  const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore(
+    useShallow((s) => ({
+      selectedSourceIds: s.selectedSourceIds,
+      totalTokens: s.totalTokens,
+      recommendedMode: s.recommendedMode,
+    }))
+  );
+  const { jumpToCitation, openDocumentTab } = useWorkbenchStore.getState();
+  const { activeSessionId, strictVerify, isStreaming, hasStreamingDraft, streamError } = useChatStore(
+    useShallow((s) => ({
+      activeSessionId: s.activeSessionId,
+      strictVerify: s.strictVerify,
+      isStreaming: s.isStreaming,
+      hasStreamingDraft: Boolean(s.streamingDraft),
+      streamError: s.streamError,
+    }))
+  );
   const {
-    activeSessionId,
     setActiveSession,
-    strictVerify,
     setStrictVerify,
-    isStreaming,
-    streamStage,
-    streamingDraft,
-    streamError,
     beginStream,
     applySseEvent,
     endStream,
     abortStream,
     setStreamError,
-  } = useChatStore();
+  } = useChatStore.getState();
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -458,7 +525,7 @@ export function AskTab({ notebookId }: AskTabProps) {
     onError: (err: Error) => pushToast('同步向量索引失败', 'error', err.message),
   });
 
-  const sessions = sessionsQuery.data?.items ?? [];
+  const sessions = sessionsQuery.data?.items ?? EMPTY_SESSIONS;
 
   // Auto-select first session
   useEffect(() => {
@@ -479,11 +546,11 @@ export function AskTab({ notebookId }: AskTabProps) {
     enabled: Boolean(activeSessionId),
   });
 
-  const messages = messagesQuery.data?.items ?? [];
+  const messages = messagesQuery.data?.items ?? EMPTY_MESSAGES;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView?.({ behavior: 'smooth' });
-  }, [messages.length, streamingDraft?.content, streamStage?.detail]);
+  }, [messages.length]);
 
   const createSessionMutation = useMutation({
     mutationFn: () => createChatSession(notebookId, '新对话'),
@@ -556,6 +623,36 @@ export function AskTab({ notebookId }: AskTabProps) {
       options?.onAccepted?.();
 
       let hadStreamError = false;
+      let pendingToken = '';
+      let pendingReasoning = '';
+      let rafId: number | null = null;
+
+      const flushPendingDeltas = () => {
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (pendingToken || pendingReasoning) {
+          const tokenBatch = pendingToken;
+          const reasoningBatch = pendingReasoning;
+          pendingToken = '';
+          pendingReasoning = '';
+          useChatStore.getState().appendStreamDeltas(tokenBatch, reasoningBatch);
+        }
+      };
+
+      const scheduleFlush = () => {
+        if (typeof requestAnimationFrame !== 'function') {
+          flushPendingDeltas();
+          return;
+        }
+        if (rafId !== null) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          flushPendingDeltas();
+        });
+      };
+
       try {
         await streamChatMessage(
           notebookId,
@@ -567,6 +664,17 @@ export function AskTab({ notebookId }: AskTabProps) {
             model_override: null,
           },
           (evt) => {
+            if (evt.event === 'token') {
+              pendingToken += evt.data.delta;
+              scheduleFlush();
+              return;
+            }
+            if (evt.event === 'reasoning') {
+              pendingReasoning += evt.data.delta;
+              scheduleFlush();
+              return;
+            }
+            flushPendingDeltas();
             if (evt.event === 'error') {
               hadStreamError = true;
               triggerApiKeyAlertIfMatched({
@@ -578,9 +686,12 @@ export function AskTab({ notebookId }: AskTabProps) {
           },
           controller.signal
         );
-        await queryClient.invalidateQueries({ queryKey: ['messages', notebookId, sessionId] });
-        await queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
-        await queryClient.invalidateQueries({ queryKey: ['usage'] });
+        flushPendingDeltas();
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['messages', notebookId, sessionId] }),
+          queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] }),
+          queryClient.invalidateQueries({ queryKey: ['usage'] }),
+        ]);
         if (hadStreamError) {
           const draft = useChatStore.getState().streamingDraft;
           if (!draft || (!draft.content && !draft.reasoning_content)) {
@@ -590,6 +701,7 @@ export function AskTab({ notebookId }: AskTabProps) {
           endStream();
         }
       } catch (err) {
+        flushPendingDeltas();
         if ((err as { name?: string })?.name === 'AbortError') {
           pushToast('已中止本次流式生成', 'info');
           endStream();
@@ -657,12 +769,12 @@ export function AskTab({ notebookId }: AskTabProps) {
   return (
     <div className="flex h-full flex-col">
       {/* Session Selector Header */}
-      <div className="flex h-[40px] shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+      <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between gap-2 border-b border-border px-3">
         <select
           aria-label="切换对话会话"
           value={activeSessionId || ''}
           onChange={(e) => setActiveSession(e.target.value)}
-          className="h-8 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 text-[13px] leading-none text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 text-[0.86rem] leading-none text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
@@ -697,7 +809,7 @@ export function AskTab({ notebookId }: AskTabProps) {
 
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3.5">
-        {messages.length === 0 && !streamingDraft && (
+        {messages.length === 0 && !hasStreamingDraft && (
           <div className="rounded-2xl border border-dashed border-border bg-elevated/70 p-5 text-center space-y-3">
             <ShieldCheck
               className="mx-auto h-7 w-7 text-grounding-zeroloss"
@@ -741,19 +853,13 @@ export function AskTab({ notebookId }: AskTabProps) {
           onSaveAsNote={handleSaveAsNote}
         />
 
-        {streamingDraft && (
-          <AssistantMessageBubble
-            msg={streamingDraft}
-            streaming
-            streamStageDetail={streamStage?.detail ?? null}
-            embeddingEnabled={embeddingEnabled}
-            isCopied={false}
-            isSaving={false}
-            onJump={jumpToCitation}
-            onCopy={handleCopy}
-            onSaveAsNote={handleSaveAsNote}
-          />
-        )}
+        <StreamingDraftSection
+          embeddingEnabled={embeddingEnabled}
+          onJump={jumpToCitation}
+          onCopy={handleCopy}
+          onSaveAsNote={handleSaveAsNote}
+          bottomRef={bottomRef}
+        />
 
         {streamError && (
           <div

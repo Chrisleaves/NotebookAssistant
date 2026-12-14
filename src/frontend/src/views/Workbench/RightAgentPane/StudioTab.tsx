@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import {
   BookmarkPlus,
   Download,
@@ -36,7 +37,7 @@ import type {
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
-import { DECK_THEMES } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/DeckSlideEditor';
+import { DECK_THEMES } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/deckThemes';
 import { PptxTemplateSelector } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/PptxTemplateSelector';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -135,11 +136,16 @@ function parseValidatedRange(
 
 export function StudioTab({ notebookId }: StudioTabProps) {
   const queryClient = useQueryClient();
-  const { selectedSourceIds } = useScopeStore();
-  const { openDocumentTab, replaceTabIdentity, closeTab, setActiveTab } = useWorkbenchStore();
+  const selectedSourceIds = useScopeStore((s) => s.selectedSourceIds);
+  const { openDocumentTab, replaceTabIdentity, closeTab, setActiveTab } =
+    useWorkbenchStore.getState();
+  const { activeJob, preferredPptxTemplateId } = useStudioStore(
+    useShallow((s) => ({
+      activeJob: s.activeJob,
+      preferredPptxTemplateId: s.preferredPptxTemplateId,
+    }))
+  );
   const {
-    activeJob,
-    preferredPptxTemplateId,
     setPreferredPptxTemplateId,
     initReportOutline,
     startDeckStream,
@@ -158,7 +164,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     finishMindmapStream,
     failMindmapStream,
     abortActiveJob,
-  } = useStudioStore();
+  } = useStudioStore.getState();
 
   const [filterType, setFilterType] = useState<'all' | StudioArtifactType>('all');
   const [openModal, setOpenModal] = useState<LauncherKind | null>(null);
@@ -201,11 +207,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     return fallbackSuffix;
   };
 
-  const invalidateAfterStudioChange = () => {
+  const invalidateAfterStudioChange = (includeUsage = false) => {
     void queryClient.invalidateQueries({ queryKey: ['studio-artifacts', notebookId] });
     void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
     void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
-    void queryClient.invalidateQueries({ queryKey: ['usage'] });
+    if (includeUsage) {
+      void queryClient.invalidateQueries({ queryKey: ['usage'] });
+    }
   };
 
   // Stage 1 Report Outline mutation
@@ -338,7 +346,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               fileExt: '.json',
               studioType: 'deck',
             });
-            invalidateAfterStudioChange();
+            invalidateAfterStudioChange(true);
             pushToast('PPT 演示文稿已生成，可直接微调或导出 .pptx', 'success');
           }
         },
@@ -441,7 +449,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 fileExt: '.json',
                 studioType: 'mindmap',
               });
-              invalidateAfterStudioChange();
+              invalidateAfterStudioChange(true);
               pushToast('思维导图已生成并落盘', 'success');
             }
           },
@@ -513,7 +521,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               fileExt: '.json',
               studioType: 'cards',
             });
-            invalidateAfterStudioChange();
+            invalidateAfterStudioChange(true);
             pushToast('知识卡片已生成并落盘', 'success');
           }
         },

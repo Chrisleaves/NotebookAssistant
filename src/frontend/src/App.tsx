@@ -1,14 +1,13 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import { listNotebooks } from '@/api/endpoints/notebooks';
 import { fetchHealth, fetchSettings } from '@/api/endpoints/settings';
 import { getBackendConfig } from '@/api/tauriBridge';
 import { signalAppReady } from '@/splash';
-import { applyThemeToDom, useAppStore } from '@/stores/useAppStore';
+import { applyFontScaleToDom, applyThemeToDom, useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
-import { AppSettingsModal } from '@/components/AppSettingsModal/AppSettingsModal';
-import { ModelSettingsModal } from '@/components/ModelSettingsModal/ModelSettingsModal';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
 import {
   NotebookTransitionOverlay,
@@ -17,6 +16,17 @@ import {
 import { GlobalSearchPalette } from '@/components/GlobalSearchPalette';
 import { TooltipProvider } from '@/components/ui/controls';
 import { Toaster } from '@/components/ui/toast';
+
+const AppSettingsModal = lazy(() =>
+  import('@/components/AppSettingsModal/AppSettingsModal').then((m) => ({
+    default: m.AppSettingsModal,
+  }))
+);
+const ModelSettingsModal = lazy(() =>
+  import('@/components/ModelSettingsModal/ModelSettingsModal').then((m) => ({
+    default: m.ModelSettingsModal,
+  }))
+);
 
 // 工作台（PDF.js / CodeMirror / Markdown 渲染）体积较大，拆为独立代码块；
 // 开屏期间预加载，进入笔记本时无需再等待。
@@ -35,9 +45,25 @@ const queryClient = new QueryClient({
 });
 
 function AppShell() {
-  const { activeNotebookId, notebookTransition, theme, setTheme, setSearchOpen, setBackendMeta } =
-    useAppStore();
-  const { setStrictVerify } = useChatStore();
+  const {
+    activeNotebookId,
+    isExitingToHome,
+    theme,
+    fontScale,
+    appSettingsOpen,
+    modelSettingsOpen,
+  } = useAppStore(
+    useShallow((s) => ({
+      activeNotebookId: s.activeNotebookId,
+      isExitingToHome: Boolean(s.activeNotebookId && s.notebookTransition?.direction === 'exit'),
+      theme: s.theme,
+      fontScale: s.fontScale,
+      appSettingsOpen: s.appSettingsOpen,
+      modelSettingsOpen: s.modelSettingsOpen,
+    }))
+  );
+  const { setTheme, setFontScale, setSearchOpen, setBackendMeta } = useAppStore.getState();
+  const { setStrictVerify } = useChatStore.getState();
 
   // Apply initial theme and listen to OS theme changes when set to 'system'
   useEffect(() => {
@@ -48,6 +74,11 @@ function AppShell() {
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
   }, [theme]);
+
+  // Apply root font & icon scale tier
+  useEffect(() => {
+    applyFontScaleToDom(fontScale);
+  }, [fontScale]);
 
   // Global Ctrl+K shortcut for GlobalSearchPalette
   useEffect(() => {
@@ -71,12 +102,19 @@ function AppShell() {
         if (!active) return;
         setBackendMeta({ status: 'ready', useMock: cfg.use_mock, version: health.version });
 
-        const settings = await fetchSettings();
+        const settings = await queryClient.fetchQuery({
+          queryKey: ['settings'],
+          queryFn: fetchSettings,
+          staleTime: 5 * 60_000,
+        });
         if (!active) return;
         setStrictVerify(settings.grounding_defaults.strict_verify_default);
-        // Only adopt server theme if user hasn't explicitly toggled locally
+        // Only adopt server theme / font_scale if user hasn't explicitly toggled locally
         if (!window.localStorage.getItem('na_theme') && settings.theme) {
           setTheme(settings.theme);
+        }
+        if (!window.localStorage.getItem('na_font_scale') && settings.font_scale) {
+          setFontScale(settings.font_scale);
         }
       } catch {
         if (!active) return;
@@ -84,26 +122,45 @@ function AppShell() {
       }
     }
 
-    // 开屏期间并行完成：后端握手 + 首屏大厅数据预取 + 工作台代码块预加载。
-    // 任一环节失败都不阻塞（allSettled），全部落定后通知开屏退场。
+    // 开屏期间仅等待轻量的后端握手与大厅首屏列表，避免重型工作台 chunk 阻塞首帧退场；
+    // 工作台代码块随后在浏览器空闲时预加载。
     void Promise.allSettled([
       bootstrap(),
       queryClient.prefetchQuery({
         queryKey: ['notebooks', { archived: false }],
         queryFn: () => listNotebooks({ archived: false }),
       }),
-      loadWorkbench(),
     ]).then(() => {
       if (active) signalAppReady();
     });
+
+    const idleWin = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | null = null;
+    let fallbackTimer: number | null = null;
+    if (typeof idleWin.requestIdleCallback === 'function') {
+      idleId = idleWin.requestIdleCallback(() => {
+        if (active) void loadWorkbench();
+      }, { timeout: 1500 });
+    } else {
+      fallbackTimer = window.setTimeout(() => {
+        if (active) void loadWorkbench();
+      }, 800);
+    }
+
     return () => {
       active = false;
+      if (idleId !== null && typeof idleWin.cancelIdleCallback === 'function') {
+        idleWin.cancelIdleCallback(idleId);
+      }
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+      }
     };
   }, [setBackendMeta, setStrictVerify, setTheme]);
 
-  const isExitingToHome = Boolean(
-    activeNotebookId && notebookTransition?.direction === 'exit'
-  );
   const showHomeHub = !activeNotebookId || isExitingToHome;
 
   return (
@@ -129,8 +186,16 @@ function AppShell() {
       )}
       <NotebookTransitionOverlay preloadWorkbench={loadWorkbench} />
       <ApiKeyMissingDialog />
-      <AppSettingsModal />
-      <ModelSettingsModal />
+      {appSettingsOpen && (
+        <Suspense fallback={null}>
+          <AppSettingsModal />
+        </Suspense>
+      )}
+      {modelSettingsOpen && (
+        <Suspense fallback={null}>
+          <ModelSettingsModal />
+        </Suspense>
+      )}
       <GlobalSearchPalette />
       <Toaster />
     </div>

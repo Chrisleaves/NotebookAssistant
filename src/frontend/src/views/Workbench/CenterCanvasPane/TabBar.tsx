@@ -1,60 +1,43 @@
-import {
-  Columns2,
-  FileCode2,
-  FileJson,
-  FileText,
-  GitBranch,
-  Layers,
-  Network,
-  Presentation,
-  X,
-} from 'lucide-react';
+import { Columns2, Network, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
+import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { cn } from '@/lib/utils';
 
 function TabIcon({ tab }: { tab: WorkbenchTab }) {
   if (tab.kind === 'graph' || tab.id === '__graph__') {
-    return <Network className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />;
+    return <Network className="h-[1.15rem] w-[1.15rem] shrink-0 text-accent" strokeWidth={1.7} aria-hidden="true" />;
   }
-  if (tab.zone === 'studio' || tab.studioType) {
-    const kind = tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt);
-    if (kind === 'deck') {
-      return <Presentation className="h-4 w-4 shrink-0 text-warning" strokeWidth={1.65} aria-hidden="true" />;
-    }
-    if (kind === 'cards') {
-      return <Layers className="h-4 w-4 shrink-0 text-grounding-zeroloss" strokeWidth={1.65} aria-hidden="true" />;
-    }
-    if (kind === 'mindmap') {
-      return <GitBranch className="h-4 w-4 shrink-0 text-grounding-hybrid" strokeWidth={1.65} aria-hidden="true" />;
-    }
-    if (kind === 'report') {
-      return <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />;
-    }
-  }
-  if (tab.fileExt === '.pdf') {
-    return <FileText className="h-4 w-4 shrink-0 text-cinnabar" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (tab.fileExt === '.docx') {
-    return <FileText className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (tab.fileExt === '.pptx') {
-    return <Presentation className="h-4 w-4 shrink-0 text-warning" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  if (tab.fileExt === '.json') {
-    return <FileJson className="h-4 w-4 shrink-0 text-grounding-hybrid" strokeWidth={1.65} aria-hidden="true" />;
-  }
-  return <FileCode2 className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />;
+  const studioKind =
+    tab.zone === 'studio' || tab.studioType
+      ? tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt)
+      : null;
+  return (
+    <FileTypeBadgeIcon
+      ext={tab.fileExt}
+      name={tab.title}
+      zone={tab.zone}
+      studioType={studioKind}
+      className="h-[1.35rem] w-[1.35rem]"
+    />
+  );
 }
 
 export function TabBar() {
-  const { tabs, activeTabId, secondaryTabId, setActiveTab, closeTab, toggleSplitView } =
-    useWorkbenchStore();
+  const { tabs, activeTabId, secondaryTabId } = useWorkbenchStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      activeTabId: s.activeTabId,
+      secondaryTabId: s.secondaryTabId,
+    }))
+  );
+  const { setActiveTab, closeTab, toggleSplitView } = useWorkbenchStore.getState();
 
   if (tabs.length === 0) return null;
 
   return (
-    <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-border bg-sidebar/85 select-none">
+    <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between border-b border-border bg-sidebar/85 select-none">
       <div
         role="tablist"
         aria-label="已打开的文档标签"
@@ -73,7 +56,7 @@ export function TabBar() {
                 if (e.button === 1) closeTab(tab.id);
               }}
               className={cn(
-                'group relative flex h-full max-w-[230px] shrink-0 items-center gap-2 border-r border-border px-3 text-[13.5px] transition-colors cursor-pointer',
+                'group relative flex h-full max-w-[260px] shrink-0 items-center gap-2 border-r border-border px-3 text-[0.875rem] transition-colors cursor-pointer',
                 isActive
                   ? 'bg-elevated text-foreground font-medium'
                   : isSecondary

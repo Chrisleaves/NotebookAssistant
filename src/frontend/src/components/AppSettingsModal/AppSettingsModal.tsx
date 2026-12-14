@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import {
   FolderOpen,
   Loader2,
@@ -9,10 +10,11 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  Type,
 } from 'lucide-react';
 import { fetchSettings, updateSettings } from '@/api/endpoints/settings';
 import { isTauriRuntime, pickDirectory } from '@/api/tauriBridge';
-import type { GroundingDefaults, ThemeMode } from '@/api/types';
+import type { FontScaleMode, GroundingDefaults, ThemeMode } from '@/api/types';
 import { useAppStore, type AppSettingsTabKey } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
 import {
@@ -32,14 +34,33 @@ import { cn } from '@/lib/utils';
 interface AppSettingsDraft {
   workspace_root: string;
   theme: ThemeMode;
+  font_scale: FontScaleMode;
   grounding_defaults: GroundingDefaults;
 }
 
+const FONT_SCALE_OPTIONS: Array<{
+  id: FontScaleMode;
+  label: string;
+  desc: string;
+  previewClass: string;
+}> = [
+  { id: 'standard', label: '标准', desc: '15px 紧凑', previewClass: 'text-[13px]' },
+  { id: 'comfortable', label: '舒适大号', desc: '16.5px 推荐', previewClass: 'text-[15px]' },
+  { id: 'large', label: '特大号', desc: '18px 护眼', previewClass: 'text-[17px]' },
+];
+
 export function AppSettingsModal() {
   const queryClient = useQueryClient();
-  const { appSettingsOpen, setAppSettingsOpen, appSettingsInitialTab, theme, setTheme } =
-    useAppStore();
-  const { setStrictVerify } = useChatStore();
+  const { appSettingsOpen, appSettingsInitialTab, theme, fontScale } = useAppStore(
+    useShallow((s) => ({
+      appSettingsOpen: s.appSettingsOpen,
+      appSettingsInitialTab: s.appSettingsInitialTab,
+      theme: s.theme,
+      fontScale: s.fontScale,
+    }))
+  );
+  const { setAppSettingsOpen, setTheme, setFontScale } = useAppStore.getState();
+  const setStrictVerify = useChatStore.getState().setStrictVerify;
   const [activeTab, setActiveTab] = useState<AppSettingsTabKey>(appSettingsInitialTab);
   const [draft, setDraft] = useState<AppSettingsDraft | null>(null);
 
@@ -60,6 +81,7 @@ export function AppSettingsModal() {
       setDraft({
         workspace_root: settingsQuery.data.workspace_root,
         theme,
+        font_scale: fontScale,
         grounding_defaults: structuredClone(settingsQuery.data.grounding_defaults),
       });
     }
@@ -70,9 +92,13 @@ export function AppSettingsModal() {
     onSuccess: (updated) => {
       queryClient.setQueryData(['settings'], updated);
       setStrictVerify(updated.grounding_defaults.strict_verify_default);
+      if (updated.font_scale) {
+        setFontScale(updated.font_scale);
+      }
       setDraft({
         workspace_root: updated.workspace_root,
         theme: updated.theme,
+        font_scale: updated.font_scale ?? fontScale,
         grounding_defaults: structuredClone(updated.grounding_defaults),
       });
       void queryClient.invalidateQueries({ queryKey: ['tree'] });
@@ -88,6 +114,11 @@ export function AppSettingsModal() {
   const handleThemeChange = (nextTheme: ThemeMode) => {
     setTheme(nextTheme);
     setDraft((prev) => (prev ? { ...prev, theme: nextTheme } : prev));
+  };
+
+  const handleFontScaleChange = (nextScale: FontScaleMode) => {
+    setFontScale(nextScale);
+    setDraft((prev) => (prev ? { ...prev, font_scale: nextScale } : prev));
   };
 
   const handlePickWorkspaceDir = async () => {
@@ -109,6 +140,7 @@ export function AppSettingsModal() {
     saveMutation.mutate({
       workspace_root: draft.workspace_root.trim() || './local_workspace',
       theme: draft.theme,
+      font_scale: draft.font_scale,
       grounding_defaults: draft.grounding_defaults,
     });
   };
@@ -184,6 +216,49 @@ export function AppSettingsModal() {
                           >
                             <Icon className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
                             {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-canvas/60 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[0.92rem] font-semibold text-foreground">
+                        <Type className="h-4 w-4 text-accent" strokeWidth={1.7} aria-hidden="true" />
+                        字号与图标缩放
+                      </div>
+                      <span className="text-[0.78rem] text-muted-foreground">
+                        同步缩放全局字体、目录树与工具栏图标
+                      </span>
+                    </div>
+                    <div
+                      className="grid grid-cols-3 gap-2.5"
+                      role="radiogroup"
+                      aria-label="字号与图标缩放档位"
+                      data-testid="app-font-scale-group"
+                    >
+                      {FONT_SCALE_OPTIONS.map((opt) => {
+                        const active = fontScale === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            data-testid={`font-scale-${opt.id}`}
+                            onClick={() => handleFontScaleChange(opt.id)}
+                            className={cn(
+                              'flex flex-col items-center justify-center gap-1 rounded-lg border px-3 py-2.5 transition-all cursor-pointer',
+                              active
+                                ? 'border-accent bg-accent-soft text-accent shadow-subtle'
+                                : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+                            )}
+                          >
+                            <span className={cn('font-semibold leading-none', opt.previewClass)}>
+                              Aa · {opt.label}
+                            </span>
+                            <span className="text-[0.76rem] opacity-80">{opt.desc}</span>
                           </button>
                         );
                       })}

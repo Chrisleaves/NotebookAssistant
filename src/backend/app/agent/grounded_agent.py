@@ -342,12 +342,13 @@ async def run_grounded_chat_stream(
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """Execute the grounded chat pipeline (Zero-Loss / PageIndex Tree-Hybrid + optional Critic loop)."""
     # Resolve valid scoped docs and determine grounding mode
+    doc_map = db.get_documents_by_ids(scoped_source_ids)
     scoped_docs: list[dict[str, Any]] = []
     seen_doc_ids: set[str] = set()
     for did in scoped_source_ids:
         if did in seen_doc_ids:
             continue
-        doc = db.get_document(did)
+        doc = doc_map.get(did)
         if doc is not None:
             seen_doc_ids.add(did)
             scoped_docs.append(doc)
@@ -419,7 +420,7 @@ async def run_grounded_chat_stream(
         return
 
     # Quick check whether scoped docs contain any extracted text units (or image pages for multimodal models)
-    has_text_units = bool(db.list_units_for_documents(valid_ids))
+    has_text_units = db.has_any_units(valid_ids)
     has_scanned_pages = any(bool(d.get("scanned_pages")) for d in scoped_docs)
 
     if not has_text_units and not (has_scanned_pages and notebook_root is not None):
@@ -622,7 +623,7 @@ async def run_grounded_chat_stream(
         )
 
     # Fetch previous messages (excluding the just-inserted current user query if already saved)
-    prior_messages = db.list_messages(session_id)
+    prior_messages = db.list_recent_messages(session_id, limit=7)
     if prior_messages and prior_messages[-1]["role"] == "user" and prior_messages[-1]["content"] == query:
         prior_messages = prior_messages[:-1]
 

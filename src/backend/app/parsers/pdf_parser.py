@@ -12,6 +12,7 @@ from app.core.token_counter import count_tokens
 from app.parsers.base import ParsedDocument, ParsedUnit, TreeNodeDto
 
 _WHITESPACE_RE = re.compile(r"[ \t]+")
+_ALL_WS_RE = re.compile(r"\s+")
 
 
 def _clean_text(text: str) -> str:
@@ -79,33 +80,34 @@ def _build_pdf_toc_tree(
         nodes.append(node)
         stack.append((level, node))
 
-    # Compute page_end for each node using next sibling/higher-level heading
-    for i, node in enumerate(nodes):
-        for j in range(i + 1, len(nodes)):
-            if nodes[j].level <= node.level:
-                node.page_end = max(node.page_start, nodes[j].page_start)
-                break
+    # Compute page_end in O(T) via monotonic stack tracking open heading nodes
+    end_stack: list[TreeNodeDto] = []
+    for node in nodes:
+        while end_stack and end_stack[-1].level >= node.level:
+            prev = end_stack.pop()
+            prev.page_end = max(prev.page_start, node.page_start)
+        end_stack.append(node)
 
-    # Build page -> breadcrumb heading_path map
-    node_by_id = {n.id: n for n in nodes}
-
-    def breadcrumb(n: TreeNodeDto) -> str:
-        chain: list[str] = []
-        cur: TreeNodeDto | None = n
-        while cur is not None:
-            chain.append(cur.title)
-            cur = node_by_id.get(cur.parent_id) if cur.parent_id else None
-        return " > ".join(reversed(chain))
-
-    page_headings: dict[int, str] = {}
-    for p in range(1, max(1, page_count) + 1):
-        matching = [n for n in nodes if n.page_start <= p <= n.page_end]
-        if matching:
-            # Prefer deepest & latest node covering this page
-            chosen = max(matching, key=lambda n: (n.page_start, n.level, n.sort_order))
-            page_headings[p] = breadcrumb(chosen)
+    # Build breadcrumb strings once in O(T) and map page -> deepest/latest heading in O(T + P)
+    breadcrumb_by_id: dict[str, str] = {}
+    for n in nodes:
+        if n.parent_id and n.parent_id in breadcrumb_by_id:
+            breadcrumb_by_id[n.id] = f"{breadcrumb_by_id[n.parent_id]} > {n.title}"
         else:
-            page_headings[p] = doc_title
+            breadcrumb_by_id[n.id] = n.title
+
+    best_per_page: dict[int, tuple[int, int, int, str]] = {}
+    for n in nodes:
+        key_tuple = (n.page_start, n.level, n.sort_order, breadcrumb_by_id[n.id])
+        for p in range(n.page_start, min(max(1, page_count), n.page_end) + 1):
+            prev_best = best_per_page.get(p)
+            if prev_best is None or key_tuple[:3] > prev_best[:3]:
+                best_per_page[p] = key_tuple
+
+    page_headings: dict[int, str] = {
+        p: best_per_page[p][3] if p in best_per_page else doc_title
+        for p in range(1, max(1, page_count) + 1)
+    }
 
     return nodes, page_headings
 
@@ -183,7 +185,7 @@ def parse_pdf(path: Path, *, document_id: str) -> ParsedDocument:
                 if not cleaned:
                     continue
 
-                page_char_count += len(re.sub(r"\s+", "", cleaned))
+                page_char_count += len(_ALL_WS_RE.sub("", cleaned))
                 block_seq += 1
                 tok = count_tokens(cleaned)
                 total_tokens += tok
@@ -209,16 +211,24 @@ def parse_pdf(path: Path, *, document_id: str) -> ParsedDocument:
             if page_char_count < 30 and image_area_ratio > 0.35:
                 scanned_pages.append(page_no)
 
-        # Populate tree node token estimates & first-line summaries
+        # Populate tree node token estimates & first-line summaries in O(U + T)
+        first_unit_by_page: dict[int, str] = {}
+        for u in units:
+            if u.page_no not in first_unit_by_page:
+                first_unit_by_page[u.page_no] = u.content[:160].replace("\n", " ")
+
+        prefix_tok = [0] * (page_count + 2)
+        for p in range(1, page_count + 1):
+            prefix_tok[p] = prefix_tok[p - 1] + page_tokens.get(p, 0)
+
         for node in tree_nodes:
-            node.token_count = sum(
-                page_tokens.get(p, 0) for p in range(node.page_start, node.page_end + 1)
-            )
-            first_unit = next(
-                (u for u in units if node.page_start <= u.page_no <= node.page_end), None
-            )
-            if first_unit:
-                node.summary = first_unit.content[:160].replace("\n", " ")
+            p_s = max(1, min(page_count, node.page_start))
+            p_e = max(p_s, min(page_count, node.page_end))
+            node.token_count = prefix_tok[p_e] - prefix_tok[p_s - 1]
+            for p in range(p_s, p_e + 1):
+                if p in first_unit_by_page:
+                    node.summary = first_unit_by_page[p]
+                    break
 
         return ParsedDocument(
             page_count=page_count,

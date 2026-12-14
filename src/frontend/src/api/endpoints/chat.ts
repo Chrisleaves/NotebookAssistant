@@ -1,7 +1,7 @@
 import { apiRequest } from '@/api/client';
 import { streamSse } from '@/api/sse';
 import { getBackendConfig } from '@/api/tauriBridge';
-import { mockAdapter } from '@/api/mockAdapter';
+import { getMockAdapter } from '@/api/loadMockAdapter';
 import type {
   ChatMessage,
   ChatSession,
@@ -13,7 +13,7 @@ import type {
 
 export async function listChatSessions(notebookId: string): Promise<{ items: ChatSession[] }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.listSessions(notebookId);
+  if (cfg.use_mock) return (await getMockAdapter()).listSessions(notebookId);
   return apiRequest<{ items: ChatSession[] }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sessions`
   );
@@ -21,7 +21,7 @@ export async function listChatSessions(notebookId: string): Promise<{ items: Cha
 
 export async function createChatSession(notebookId: string, title?: string): Promise<ChatSession> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.createSession(notebookId, title);
+  if (cfg.use_mock) return (await getMockAdapter()).createSession(notebookId, title);
   return apiRequest<ChatSession>(`/api/v1/notebooks/${encodeURIComponent(notebookId)}/sessions`, {
     method: 'POST',
     body: title ? { title } : {},
@@ -33,7 +33,7 @@ export async function deleteChatSession(
   sessionId: string
 ): Promise<{ deleted?: boolean }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.deleteSession(notebookId, sessionId);
+  if (cfg.use_mock) return (await getMockAdapter()).deleteSession(notebookId, sessionId);
   return apiRequest<{ deleted?: boolean }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sessions/${encodeURIComponent(sessionId)}`,
     { method: 'DELETE' }
@@ -45,7 +45,7 @@ export async function fetchSessionMessages(
   sessionId: string
 ): Promise<{ items: ChatMessage[] }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getSessionMessages(notebookId, sessionId);
+  if (cfg.use_mock) return (await getMockAdapter()).getSessionMessages(notebookId, sessionId);
   return apiRequest<{ items: ChatMessage[] }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sessions/${encodeURIComponent(sessionId)}/messages`
   );
@@ -57,7 +57,7 @@ export async function saveMessageAsNote(
   payload: SaveMessageAsNoteRequest = {}
 ): Promise<SaveMessageAsNoteResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.saveMessageAsNote(notebookId, messageId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).saveMessageAsNote(notebookId, messageId, payload);
   return apiRequest<SaveMessageAsNoteResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/messages/${encodeURIComponent(messageId)}/save-as-note`,
     {
@@ -76,7 +76,7 @@ export async function streamChatMessage(
 ): Promise<void> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) {
-    return mockAdapter.streamChat(notebookId, sessionId, payload, onEvent, signal);
+    return (await getMockAdapter()).streamChat(notebookId, sessionId, payload, onEvent, signal);
   }
   const url = `${cfg.base_url.replace(/\/$/, '')}/api/v1/notebooks/${encodeURIComponent(
     notebookId

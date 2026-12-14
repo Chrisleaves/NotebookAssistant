@@ -21,6 +21,7 @@ async function invokeTauri<T>(command: string, args?: Record<string, unknown>): 
 }
 
 let cachedConfig: BackendConnectionConfig | null = null;
+let inflightConfigPromise: Promise<BackendConnectionConfig> | null = null;
 
 /**
  * 唯一后端连接参数入口（1:1 遵循 Design/01-API-CONTRACT.md §1.1）
@@ -30,6 +31,7 @@ let cachedConfig: BackendConnectionConfig | null = null;
  */
 export async function getBackendConfig(): Promise<BackendConnectionConfig> {
   if (cachedConfig) return cachedConfig;
+  if (inflightConfigPromise) return inflightConfigPromise;
 
   const useMock = import.meta.env.VITE_USE_MOCK === '1';
   if (useMock) {
@@ -42,32 +44,39 @@ export async function getBackendConfig(): Promise<BackendConnectionConfig> {
     return cachedConfig;
   }
 
-  if (isTauriRuntime()) {
-    try {
-      const ipc = await invokeTauri<{ base_url: string; token: string; dev_mode: boolean }>(
-        'get_backend_connection'
-      );
-      cachedConfig = {
-        ...ipc,
-        use_mock: false,
-      };
-      return cachedConfig;
-    } catch {
-      // Fallback to dev env vars if running Tauri dev without sidecar command wired yet
+  inflightConfigPromise = (async () => {
+    if (isTauriRuntime()) {
+      try {
+        const ipc = await invokeTauri<{ base_url: string; token: string; dev_mode: boolean }>(
+          'get_backend_connection'
+        );
+        cachedConfig = {
+          ...ipc,
+          use_mock: false,
+        };
+        return cachedConfig;
+      } catch {
+        // Fallback to dev env vars if running Tauri dev without sidecar command wired yet
+      }
     }
-  }
 
-  cachedConfig = {
-    base_url: import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:18765',
-    token: import.meta.env.VITE_API_TOKEN || 'dev-local-token',
-    dev_mode: Boolean(import.meta.env.DEV),
-    use_mock: false,
-  };
-  return cachedConfig;
+    cachedConfig = {
+      base_url: import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:18765',
+      token: import.meta.env.VITE_API_TOKEN || 'dev-local-token',
+      dev_mode: Boolean(import.meta.env.DEV),
+      use_mock: false,
+    };
+    return cachedConfig;
+  })().finally(() => {
+    inflightConfigPromise = null;
+  });
+
+  return inflightConfigPromise;
 }
 
 export function resetBackendConfigCache(): void {
   cachedConfig = null;
+  inflightConfigPromise = null;
 }
 
 /**

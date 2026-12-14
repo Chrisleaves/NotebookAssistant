@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -65,7 +65,7 @@ export function ReportCanvas({
   availableSources = [],
 }: ReportCanvasProps) {
   const queryClient = useQueryClient();
-  const { openDocumentTab, replaceTabIdentity } = useWorkbenchStore();
+  const { openDocumentTab, replaceTabIdentity } = useWorkbenchStore.getState();
   const draft = useStudioStore((s) => s.reportDrafts[tabId] || (artifactId ? s.reportDrafts[artifactId] : undefined));
   const {
     updateReportOutline,
@@ -78,7 +78,7 @@ export function ReportCanvas({
     failReportStream,
     returnReportToOutline,
     abortActiveJob,
-  } = useStudioStore();
+  } = useStudioStore.getState();
 
   const { ref: containerRef, width: containerWidth } = useContainerWidth(760);
   const [tocToggle, setTocToggle] = useState<boolean | null>(null);
@@ -86,15 +86,24 @@ export function ReportCanvas({
   const [criticOpen, setCriticOpen] = useState(false);
   const [exportedPath, setExportedPath] = useState<{ rel: string; abs: string } | null>(null);
 
+  const candidateId = draft?.artifactId || artifactId || tabId;
+  const isPersistedDraft = !draft || draft.phase === 'ready';
+  const needsArtifactLookup =
+    isPersistedDraft &&
+    Boolean(candidateId) &&
+    !candidateId.startsWith('art_') &&
+    !candidateId.startsWith('draft_');
+
   const artifactsListQuery = useQuery({
     queryKey: ['studio-artifacts', notebookId],
     queryFn: () => listStudioArtifacts(notebookId),
+    enabled: needsArtifactLookup,
+    staleTime: 30_000,
   });
 
-  const isPersistedDraft = !draft || draft.phase === 'ready';
   const resolvedId = resolveArtifactId(
     artifactsListQuery.data?.items,
-    draft?.artifactId || artifactId || tabId,
+    candidateId,
     draft?.relPath || relPath
   );
 
@@ -169,6 +178,33 @@ export function ReportCanvas({
     const controller = new AbortController();
     startReportStream(draft.tabId, controller);
 
+    let pendingToken = '';
+    let rafId: number | null = null;
+
+    const flushPendingTokens = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (pendingToken) {
+        const batch = pendingToken;
+        pendingToken = '';
+        appendReportToken(draft.tabId, batch);
+      }
+    };
+
+    const scheduleTokenFlush = () => {
+      if (typeof requestAnimationFrame !== 'function') {
+        flushPendingTokens();
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        flushPendingTokens();
+      });
+    };
+
     try {
       await streamReportGenerate(
         notebookId,
@@ -179,10 +215,14 @@ export function ReportCanvas({
           strict_verify: draft.strictVerify,
         },
         (evt) => {
+          if (evt.event === 'token') {
+            pendingToken += evt.data.delta;
+            scheduleTokenFlush();
+            return;
+          }
+          flushPendingTokens();
           if (evt.event === 'status') {
             setReportStage(draft.tabId, evt.data.detail, evt.data.progress);
-          } else if (evt.event === 'token') {
-            appendReportToken(draft.tabId, evt.data.delta);
           } else if (evt.event === 'citations') {
             setReportCitations(draft.tabId, evt.data.items);
           } else if (evt.event === 'critic') {
@@ -213,7 +253,9 @@ export function ReportCanvas({
         },
         controller.signal
       );
+      flushPendingTokens();
     } catch (err) {
+      flushPendingTokens();
       if ((err as { name?: string })?.name === 'AbortError') {
         failReportStream(draft.tabId, '已手动中止报告撰写');
         pushToast('已中止深度报告生成', 'info');
@@ -230,12 +272,14 @@ export function ReportCanvas({
   // Derive stage-2 values unconditionally BEFORE any early return so React Hooks
   // execute in the exact same order across Stage 1 (outline) -> Stage 2 (streaming) transitions.
   const isStreaming = draft?.phase === 'streaming';
-  const markdownContent =
+  const rawMarkdownContent =
     draft && (draft.streamedContent || isStreaming)
       ? draft.streamedContent
       : typeof detailQuery.data?.content === 'string'
         ? detailQuery.data.content
         : '';
+  const deferredMarkdownContent = useDeferredValue(rawMarkdownContent);
+  const markdownContent = isStreaming ? deferredMarkdownContent : rawMarkdownContent;
 
   const citations: CitationObject[] = useMemo(() => {
     const raw =

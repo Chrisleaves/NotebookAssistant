@@ -1,7 +1,8 @@
-"""Atomic file writes (temp + fsync + os.replace) and safe recycle-bin deletion."""
+"""Atomic file writes (temp + fsync + os.replace), streaming copies, and safe recycle-bin deletion."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -12,15 +13,16 @@ from typing import Any
 from send2trash import send2trash
 
 
-def atomic_write_bytes(target: Path, data: bytes) -> None:
-    """Atomically write bytes to target using a same-directory temp file + fsync + os.replace."""
+def atomic_write_bytes(target: Path, data: bytes, *, sync: bool = True) -> None:
+    """Atomically write bytes to target using a same-directory temp file + optional fsync + os.replace."""
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.parent / f"{target.name}.tmp.{uuid.uuid4().hex}"
     try:
         with tmp_path.open("wb") as f:
             f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp_path, target)
     except Exception:
         try:
@@ -31,13 +33,79 @@ def atomic_write_bytes(target: Path, data: bytes) -> None:
         raise
 
 
-def atomic_write_text(target: Path, text: str, encoding: str = "utf-8") -> None:
-    atomic_write_bytes(target, text.encode(encoding))
+def atomic_copy_stream(
+    src_path: Path,
+    target: Path,
+    *,
+    chunk_size: int = 65536,
+    sync: bool = True,
+) -> tuple[str, int]:
+    """Stream-copy src_path to target atomically while computing (sha256_hex, size_bytes)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f"{target.name}.tmp.{uuid.uuid4().hex}"
+    hasher = hashlib.sha256()
+    total_size = 0
+    try:
+        with src_path.open("rb") as src_fh, tmp_path.open("wb") as dst_fh:
+            while chunk := src_fh.read(chunk_size):
+                hasher.update(chunk)
+                dst_fh.write(chunk)
+                total_size += len(chunk)
+            if sync:
+                dst_fh.flush()
+                os.fsync(dst_fh.fileno())
+        os.replace(tmp_path, target)
+        return hasher.hexdigest(), total_size
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 
-def atomic_write_json(target: Path, payload: Any) -> None:
+async def atomic_write_upload(
+    upload_file: Any,
+    target: Path,
+    *,
+    chunk_size: int = 65536,
+    sync: bool = True,
+) -> tuple[str, int]:
+    """Stream an async UploadFile into target atomically, returning (sha256_hex, size_bytes)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f"{target.name}.tmp.{uuid.uuid4().hex}"
+    hasher = hashlib.sha256()
+    total_size = 0
+    try:
+        with tmp_path.open("wb") as dst_fh:
+            while chunk := await upload_file.read(chunk_size):
+                hasher.update(chunk)
+                dst_fh.write(chunk)
+                total_size += len(chunk)
+            if sync:
+                dst_fh.flush()
+                os.fsync(dst_fh.fileno())
+        os.replace(tmp_path, target)
+        return hasher.hexdigest(), total_size
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_text(
+    target: Path, text: str, encoding: str = "utf-8", *, sync: bool = True
+) -> None:
+    atomic_write_bytes(target, text.encode(encoding), sync=sync)
+
+
+def atomic_write_json(target: Path, payload: Any, *, sync: bool = True) -> None:
     serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    atomic_write_text(target, serialized, encoding="utf-8")
+    atomic_write_text(target, serialized, encoding="utf-8", sync=sync)
 
 
 def safe_delete_path(target: Path, *, permanent: bool = False) -> bool:

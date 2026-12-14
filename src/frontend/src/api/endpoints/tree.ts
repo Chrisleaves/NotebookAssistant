@@ -1,6 +1,6 @@
 import { apiRequest } from '@/api/client';
 import { getBackendConfig } from '@/api/tauriBridge';
-import { mockAdapter } from '@/api/mockAdapter';
+import { getMockAdapter } from '@/api/loadMockAdapter';
 import type {
   CreateNoteRequest,
   EmbeddingSyncRequest,
@@ -19,7 +19,7 @@ import type {
 
 export async function fetchNotebookTree(notebookId: string): Promise<NotebookTreeResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getTree(notebookId);
+  if (cfg.use_mock) return (await getMockAdapter()).getTree(notebookId);
   return apiRequest<NotebookTreeResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/tree`
   );
@@ -30,7 +30,7 @@ export async function updateSourceScope(
   sourceIds: string[]
 ): Promise<UpdateScopeResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.updateScope(notebookId, sourceIds);
+  if (cfg.use_mock) return (await getMockAdapter()).updateScope(notebookId, sourceIds);
   return apiRequest<UpdateScopeResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/scope`,
     {
@@ -45,7 +45,7 @@ export async function importSourcesNative(
   payload: ImportSourcesRequest
 ): Promise<ImportSourcesResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.importSources(notebookId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).importSources(notebookId, payload);
   return apiRequest<ImportSourcesResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sources/import`,
     {
@@ -65,7 +65,7 @@ export async function uploadSourcesBrowser(
   targetDir = 'sources'
 ): Promise<ImportSourcesResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.uploadSources(notebookId, files, targetDir);
+  if (cfg.use_mock) return (await getMockAdapter()).uploadSources(notebookId, files, targetDir);
   const formData = new FormData();
   formData.append('target_dir', targetDir);
   for (const file of files) {
@@ -86,7 +86,7 @@ export async function reindexSource(
   payload: ReindexSourceRequest
 ): Promise<ReindexSourceResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.reindexSource(notebookId, documentId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).reindexSource(notebookId, documentId, payload);
   return apiRequest<ReindexSourceResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sources/${encodeURIComponent(documentId)}/reindex`,
     {
@@ -98,12 +98,14 @@ export async function reindexSource(
 
 export async function fetchSourcePreview(
   notebookId: string,
-  documentId: string
+  documentId: string,
+  options?: { unitsMode?: 'full' | 'page_summary' | 'none' }
 ): Promise<SourcePreviewResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getSourcePreview(notebookId, documentId);
+  if (cfg.use_mock) return (await getMockAdapter()).getSourcePreview(notebookId, documentId);
+  const qs = options?.unitsMode ? `?units_mode=${encodeURIComponent(options.unitsMode)}` : '';
   return apiRequest<SourcePreviewResponse>(
-    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sources/${encodeURIComponent(documentId)}/preview`
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/sources/${encodeURIComponent(documentId)}/preview${qs}`
   );
 }
 
@@ -112,7 +114,7 @@ export async function fetchNoteDetail(
   documentId: string
 ): Promise<NoteDetailResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getNote(notebookId, documentId);
+  if (cfg.use_mock) return (await getMockAdapter()).getNote(notebookId, documentId);
   return apiRequest<NoteDetailResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/notes/${encodeURIComponent(documentId)}`
   );
@@ -123,7 +125,7 @@ export async function createNote(
   payload: CreateNoteRequest
 ): Promise<NoteDetailResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.createNote(notebookId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).createNote(notebookId, payload);
   return apiRequest<NoteDetailResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/notes`,
     {
@@ -139,7 +141,7 @@ export async function saveNoteContent(
   payload: UpdateNoteRequest
 ): Promise<NoteDetailResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.updateNote(notebookId, documentId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).updateNote(notebookId, documentId, payload);
   return apiRequest<NoteDetailResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/notes/${encodeURIComponent(documentId)}`,
     {
@@ -154,7 +156,7 @@ export async function createFolder(
   relPath: string
 ): Promise<{ rel_path: string }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.createFolder(notebookId, relPath);
+  if (cfg.use_mock) return (await getMockAdapter()).createFolder(notebookId, relPath);
   return apiRequest<{ rel_path: string }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/folders`,
     {
@@ -170,7 +172,7 @@ export async function renameTreeNode(
   newRelPath: string
 ): Promise<{ rel_path: string }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.renameNode(notebookId, oldRelPath, newRelPath);
+  if (cfg.use_mock) return (await getMockAdapter()).renameNode(notebookId, oldRelPath, newRelPath);
   return apiRequest<{ rel_path: string }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/nodes/rename`,
     {
@@ -186,7 +188,7 @@ export async function deleteTreeNode(
   permanent = false
 ): Promise<{ deleted?: boolean }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.deleteNode(notebookId, relPath);
+  if (cfg.use_mock) return (await getMockAdapter()).deleteNode(notebookId, relPath);
   return apiRequest<{ deleted?: boolean }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/nodes`,
     {
@@ -205,7 +207,7 @@ export async function fetchNotebookGraph(
   }
 ): Promise<GraphResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getGraph(notebookId, params);
+  if (cfg.use_mock) return (await getMockAdapter()).getGraph(notebookId, params);
   const qs = new URLSearchParams();
   if (params?.include_sources !== undefined) qs.set('include_sources', String(params.include_sources));
   if (params?.include_studio !== undefined) qs.set('include_studio', String(params.include_studio));
@@ -223,7 +225,7 @@ export async function syncNotebookEmbeddings(
   payload: EmbeddingSyncRequest = {}
 ): Promise<EmbeddingSyncResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.syncEmbeddings(notebookId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).syncEmbeddings(notebookId, payload);
   return apiRequest<EmbeddingSyncResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/embeddings/sync`,
     {

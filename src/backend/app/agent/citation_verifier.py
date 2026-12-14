@@ -131,6 +131,19 @@ class StreamingCitationRewriter:
         if not delta:
             return ""
 
+        if not self._in_bracket and "[" not in delta:
+            if self._recent_adjacent_indices and not delta.strip(" \t"):
+                self._pending_sep += delta
+                return ""
+            if self._pending_sep:
+                chunk_out = self._pending_sep + delta
+                self._pending_sep = ""
+            else:
+                chunk_out = delta
+            self._recent_adjacent_indices.clear()
+            self._accumulated_output.append(chunk_out)
+            return chunk_out
+
         out: list[str] = []
         for ch in delta:
             if not self._in_bracket:

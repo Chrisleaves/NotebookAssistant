@@ -1,6 +1,8 @@
-import { BookOpen, FileText, Presentation } from 'lucide-react';
+import { memo } from 'react';
+import { BookOpen } from 'lucide-react';
 import type { StudioArtifactSummary, StudioArtifactType, StudioCitation } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { cn, getExtension } from '@/lib/utils';
 
 export function inferStudioTypeFromPath(relPath: string, fileExt?: string): StudioArtifactType | null {
@@ -43,12 +45,12 @@ interface StudioCitationChipProps {
   className?: string;
 }
 
-export function StudioCitationChip({
+export const StudioCitationChip = memo(function StudioCitationChip({
   citation,
   compact = false,
   className,
 }: StudioCitationChipProps) {
-  const { jumpToCitation } = useWorkbenchStore();
+  const jumpToCitation = useWorkbenchStore.getState().jumpToCitation;
   const ext = citation.file_ext || getExtension(citation.document_name);
 
   return (
@@ -68,18 +70,13 @@ export function StudioCitationChip({
       )}
     >
       <span className="font-mono font-semibold text-accent tabular-nums">[{citation.index}]</span>
-      {!compact &&
-        (ext === '.pptx' ? (
-          <Presentation className="h-3 w-3 shrink-0 text-warning" aria-hidden="true" />
-        ) : (
-          <FileText
-            className={cn(
-              'h-3 w-3 shrink-0',
-              ext === '.pdf' ? 'text-cinnabar' : 'text-accent'
-            )}
-            aria-hidden="true"
-          />
-        ))}
+      {!compact && (
+        <FileTypeBadgeIcon
+          ext={ext}
+          name={citation.document_name}
+          className="h-[1.15rem] w-[1.15rem]"
+        />
+      )}
       <span className={cn('truncate', compact ? 'max-w-[100px]' : 'max-w-[150px]')}>
         {citation.document_name}
       </span>
@@ -89,4 +86,4 @@ export function StudioCitationChip({
       <BookOpen className="h-3 w-3 shrink-0 opacity-65" aria-hidden="true" />
     </button>
   );
-}
+});

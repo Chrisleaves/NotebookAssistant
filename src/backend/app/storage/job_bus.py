@@ -49,12 +49,28 @@ def _enqueue_payload(queue: asyncio.Queue[dict[str, Any]], payload: dict[str, An
 class JobEventBus:
     """Tracks background jobs and broadcasts SSE events scoped by notebook_id (thread-safe)."""
 
+    MAX_STORED_JOBS = 256
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._jobs: dict[str, JobRecord] = {}
         self._subscribers: dict[
             str, dict[asyncio.Queue[dict[str, Any]], asyncio.AbstractEventLoop | None]
         ] = defaultdict(dict)
+
+    def _prune_completed_locked(self) -> None:
+        """Evict oldest finished jobs when total entries exceed MAX_STORED_JOBS."""
+        if len(self._jobs) <= self.MAX_STORED_JOBS:
+            return
+        to_remove: list[str] = []
+        excess = len(self._jobs) - self.MAX_STORED_JOBS
+        for jid, rec in self._jobs.items():
+            if rec.status not in ("queued", "running"):
+                to_remove.append(jid)
+                if len(to_remove) >= excess:
+                    break
+        for jid in to_remove:
+            self._jobs.pop(jid, None)
 
     def create_job(self, notebook_id: str, job_type: str, message: str = "") -> JobRecord:
         record = JobRecord(
@@ -67,6 +83,7 @@ class JobEventBus:
         )
         with self._lock:
             self._jobs[record.job_id] = record
+            self._prune_completed_locked()
         return record
 
     def update_job(
@@ -91,6 +108,7 @@ class JobEventBus:
             if result is not None:
                 record.result = result
             record.updated_at = utc_now_iso()
+            self._prune_completed_locked()
             return record
 
     def get_job(self, notebook_id: str, job_id: str) -> JobRecord | None:

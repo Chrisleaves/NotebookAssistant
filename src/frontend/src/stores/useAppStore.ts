@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ThemeMode } from '@/api/types';
+import type { FontScaleMode, ThemeMode } from '@/api/types';
 
 export type AppSettingsTabKey = 'general' | 'grounding';
 export type ModelSettingsTabKey = 'models' | 'slots' | 'usage';
@@ -59,6 +59,7 @@ export interface GoHomeTransitionMeta {
 interface AppState {
   activeNotebookId: string | null;
   theme: ThemeMode;
+  fontScale: FontScaleMode;
   appSettingsOpen: boolean;
   appSettingsInitialTab: AppSettingsTabKey;
   modelSettingsOpen: boolean;
@@ -82,6 +83,7 @@ interface AppState {
   finishNotebookTransition: () => void;
   clearRecentlyReturnedNotebook: () => void;
   setTheme: (theme: ThemeMode) => void;
+  setFontScale: (fontScale: FontScaleMode) => void;
   openAppSettings: (tab?: AppSettingsTabKey) => void;
   setAppSettingsOpen: (open: boolean) => void;
   openModelSettings: (tab?: ModelSettingsTabKey) => void;
@@ -111,6 +113,11 @@ export function applyThemeToDom(theme: ThemeMode): void {
   document.documentElement.classList.toggle('dark', resolvedDark);
 }
 
+export function applyFontScaleToDom(fontScale: FontScaleMode): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('data-font-scale', fontScale);
+}
+
 const initialStoredTheme = (): ThemeMode => {
   if (typeof window === 'undefined') return 'light';
   const saved = window.localStorage.getItem('na_theme');
@@ -118,9 +125,17 @@ const initialStoredTheme = (): ThemeMode => {
   return 'light';
 };
 
+const initialStoredFontScale = (): FontScaleMode => {
+  if (typeof window === 'undefined') return 'comfortable';
+  const saved = window.localStorage.getItem('na_font_scale');
+  if (saved === 'standard' || saved === 'comfortable' || saved === 'large') return saved;
+  return 'comfortable';
+};
+
 export const useAppStore = create<AppState>((set) => ({
   activeNotebookId: null,
   theme: initialStoredTheme(),
+  fontScale: initialStoredFontScale(),
   appSettingsOpen: false,
   appSettingsInitialTab: 'general',
   modelSettingsOpen: false,
@@ -268,6 +283,14 @@ export const useAppStore = create<AppState>((set) => ({
     }
     applyThemeToDom(theme);
     set({ theme });
+  },
+
+  setFontScale: (fontScale) => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('na_font_scale', fontScale);
+    }
+    applyFontScaleToDom(fontScale);
+    set({ fontScale });
   },
 
   openAppSettings: (tab = 'general') =>

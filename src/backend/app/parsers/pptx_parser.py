@@ -30,6 +30,9 @@ from app.storage.atomic_io import atomic_write_bytes, atomic_write_json
 logger = logging.getLogger(__name__)
 
 _MIN_EXTRACTED_IMAGE_DIM = 16
+_MAX_EXTRACTED_IMAGE_SIDE = 1920
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_WHITESPACE_RE = re.compile(r"\s+")
 # Standalone hex color swatches occasionally left off-canvas / in slide masters (e.g. "#3BABA6", "#2C71B6")
 _ISOLATED_HEX_COLOR_RE = re.compile(r"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
 
@@ -129,24 +132,36 @@ def _extract_slide_background_blobs(slide) -> list[bytes]:
 def _decode_and_normalize_png(blob: bytes) -> tuple[bytes, int, int] | None:
     """Decode any embedded slide image via Pillow and convert cleanly to PNG.
 
-    Safely handles PNG/JPEG/GIF/WEBP as well as EMF/WMF/TIFF/BMP fallback conversion.
-    Returns None when the image cannot be decoded or is a tiny decorative spacer.
+    Passes through native PNG blobs <=1920px without re-encoding, scales oversized images down,
+    and compresses converted images with optimize=True. Returns None for tiny spacer images.
     """
     if not blob:
         return None
     try:
         with Image.open(io.BytesIO(blob)) as img:
-            img.load()
             width, height = img.size
             if width < _MIN_EXTRACTED_IMAGE_DIM or height < _MIN_EXTRACTED_IMAGE_DIM:
                 return None
+
+            if blob.startswith(_PNG_MAGIC) and max(width, height) <= _MAX_EXTRACTED_IMAGE_SIDE:
+                # Verify header integrity lazily without costly pixel re-compression
+                img.verify()
+                return blob, int(width), int(height)
+
+            img.load()
+            if max(width, height) > _MAX_EXTRACTED_IMAGE_SIDE:
+                img.thumbnail(
+                    (_MAX_EXTRACTED_IMAGE_SIDE, _MAX_EXTRACTED_IMAGE_SIDE),
+                    Image.Resampling.LANCZOS,
+                )
+                width, height = img.size
 
             has_alpha = img.mode in ("RGBA", "LA") or (
                 img.mode == "P" and "transparency" in img.info
             )
             converted = img.convert("RGBA" if has_alpha else "RGB")
             buf = io.BytesIO()
-            converted.save(buf, format="PNG")
+            converted.save(buf, format="PNG", optimize=True, compress_level=6)
             return buf.getvalue(), int(width), int(height)
     except Exception as exc:
         logger.debug("Skipped undecodable PPTX embedded image (%d bytes): %s", len(blob), exc)
@@ -213,7 +228,8 @@ def parse_pptx(
 ) -> ParsedDocument:
     """Parse an electronic .pptx deck into per-slide text, tables, speaker notes, and extracted images."""
     try:
-        header = path.read_bytes()[:8]
+        with path.open("rb") as fh:
+            header = fh.read(8)
     except Exception as exc:
         raise AppError(
             ErrorCode.FILE_PARSE_FAILED,
@@ -253,6 +269,8 @@ def parse_pptx(
     tree_nodes: list[TreeNodeDto] = []
     scanned_pages: list[int] = []
     media_images: list[ExtractedMediaDto] = []
+    # Whole-document SHA-256 media dedup map: digest -> (saved_filename, width, height) or None if skipped
+    doc_blob_cache: dict[str, tuple[str, int, int] | None] = {}
     unit_counter = 0
     total_tokens = 0
 
@@ -268,7 +286,7 @@ def parse_pptx(
         body_parts: list[str] = []
         table_markdowns: list[str] = []
         image_area = 0.0
-        slide_image_blobs: list[bytes] = []
+        slide_image_blobs: list[tuple[str, bytes]] = []
         seen_blob_hashes: set[str] = set()
 
         def _collect_blob(raw_blob: bytes | None) -> None:
@@ -278,7 +296,7 @@ def parse_pptx(
             if digest in seen_blob_hashes:
                 return
             seen_blob_hashes.add(digest)
-            slide_image_blobs.append(raw_blob)
+            slide_image_blobs.append((digest, raw_blob))
 
         # Slide background images first (if embedded)
         for bg_blob in _extract_slide_background_blobs(slide):
@@ -305,17 +323,34 @@ def parse_pptx(
                 if lines:
                     body_parts.append("\n".join(lines))
 
-        # Persist extracted images for this slide if output directory is configured
+        # Persist extracted images for this slide, reusing identical assets across slides
         if media_output_dir is not None and slide_image_blobs:
             img_seq = 0
-            for raw_blob in slide_image_blobs:
+            for digest, raw_blob in slide_image_blobs:
+                cached_media = doc_blob_cache.get(digest)
+                if digest in doc_blob_cache:
+                    if cached_media is None:
+                        continue
+                    shared_filename, width, height = cached_media
+                    media_images.append(
+                        ExtractedMediaDto(
+                            page_no=slide_no,
+                            filename=shared_filename,
+                            width=width,
+                            height=height,
+                        )
+                    )
+                    continue
+
                 decoded = _decode_and_normalize_png(raw_blob)
                 if decoded is None:
+                    doc_blob_cache[digest] = None
                     continue
                 png_bytes, width, height = decoded
                 img_seq += 1
                 filename = f"slide_{slide_no}_img_{img_seq}.png"
                 atomic_write_bytes(media_output_dir / filename, png_bytes)
+                doc_blob_cache[digest] = (filename, width, height)
                 media_images.append(
                     ExtractedMediaDto(
                         page_no=slide_no,
@@ -391,7 +426,7 @@ def parse_pptx(
             unit_counter += 1
 
         # Detect image-heavy / diagram slide with sparse text (silently recorded for multimodal chat)
-        non_ws_chars = len(re.sub(r"\s+", "", slide_text + " ".join(table_markdowns)))
+        non_ws_chars = len(_WHITESPACE_RE.sub("", slide_text + " ".join(table_markdowns)))
         image_ratio = min(1.0, image_area / slide_area)
         if non_ws_chars < 30 and image_ratio > 0.35:
             scanned_pages.append(slide_no)

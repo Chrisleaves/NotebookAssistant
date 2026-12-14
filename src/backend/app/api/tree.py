@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import os
 import re
 import shutil
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -21,7 +23,6 @@ from app.core.security import (
     infer_zone,
     normalize_rel_path,
     resolve_safe_path,
-    sha256_bytes,
     sha256_file,
     validate_supported_extension,
 )
@@ -42,7 +43,12 @@ from app.parsers.pptx_renderer import (
 )
 from app.parsers.vision_fallback import run_vision_fallback
 from app.retrieval.hybrid_search import build_embedding_status, sync_notebook_embeddings
-from app.storage.atomic_io import atomic_write_bytes, atomic_write_text, safe_delete_path
+from app.storage.atomic_io import (
+    atomic_copy_stream,
+    atomic_write_text,
+    atomic_write_upload,
+    safe_delete_path,
+)
 
 router = APIRouter(
     prefix="/api/v1/notebooks/{notebook_id}",
@@ -163,7 +169,6 @@ def _build_zone_tree(
             )
         elif child.is_file():
             doc = docs_by_rel.get(rel_posix)
-            stat = child.stat()
             if doc is not None:
                 files.append(
                     {
@@ -184,6 +189,7 @@ def _build_zone_tree(
                     }
                 )
             else:
+                stat = child.stat()
                 files.append(
                     {
                         "id": f"fs_{rel_posix.replace('/', '_')}",
@@ -254,7 +260,7 @@ def _build_note_response(nb_root: Path, db, doc: dict[str, Any]) -> dict[str, An
 # Tree & Scope
 # ----------------------------------------------------------------------
 @router.get("/tree")
-async def get_project_tree(
+def get_project_tree(
     notebook_id: str,
     request: Request,
     container: AppContainer = Depends(get_container),
@@ -373,7 +379,7 @@ async def sync_embeddings(
 
 
 @router.patch("/scope")
-async def update_scope(
+def update_scope(
     notebook_id: str,
     payload: UpdateScopeRequest,
     request: Request,
@@ -396,6 +402,33 @@ async def update_scope(
 # ----------------------------------------------------------------------
 # Source Import, Upload, Reindex, Preview, Raw
 # ----------------------------------------------------------------------
+def _prepare_native_import_sync(
+    src_path: Path,
+    nb_root: Path,
+    target_dir_abs: Path,
+    copy_into_notebook: bool,
+) -> tuple[Path, str, str, bool, int, int]:
+    """Stream-hash and copy (if needed) an imported file off the asyncio event loop."""
+    digest = sha256_file(src_path)
+    if copy_into_notebook:
+        dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, src_path.name, digest)
+        rel_posix = dest_path.relative_to(nb_root).as_posix()
+        if not dest_path.exists():
+            atomic_copy_stream(src_path, dest_path)
+    else:
+        if not src_path.is_relative_to(nb_root):
+            dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, src_path.name, digest)
+            rel_posix = dest_path.relative_to(nb_root).as_posix()
+            if not dest_path.exists():
+                atomic_copy_stream(src_path, dest_path)
+        else:
+            dest_path = src_path
+            rel_posix = dest_path.relative_to(nb_root).as_posix()
+            is_dup = False
+    stat = dest_path.stat()
+    return dest_path, rel_posix, digest, is_dup, int(stat.st_size), int(stat.st_mtime_ns)
+
+
 @router.post("/sources/import")
 async def import_sources(
     notebook_id: str,
@@ -426,28 +459,17 @@ async def import_sources(
                 details={"file_path": raw_fp},
             )
         ext = validate_supported_extension(src_path.name)
-        file_bytes = src_path.read_bytes()
-        digest = sha256_bytes(file_bytes)
+        dest_path, rel_posix, digest, is_dup, size_bytes, mtime_ns = await asyncio.to_thread(
+            _prepare_native_import_sync,
+            src_path,
+            nb_root,
+            target_dir_abs,
+            payload.copy_into_notebook,
+        )
+        if is_dup and db.get_document_by_rel_path(rel_posix) is not None:
+            skipped.append({"file_path": raw_fp, "rel_path": rel_posix, "reason": "duplicate"})
+            continue
 
-        if payload.copy_into_notebook:
-            dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, src_path.name, digest)
-            rel_posix = dest_path.relative_to(nb_root).as_posix()
-            if is_dup and db.get_document_by_rel_path(rel_posix) is not None:
-                skipped.append({"file_path": raw_fp, "rel_path": rel_posix, "reason": "duplicate"})
-                continue
-            if not dest_path.exists():
-                atomic_write_bytes(dest_path, file_bytes)
-        else:
-            if not src_path.is_relative_to(nb_root):
-                dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, src_path.name, digest)
-                rel_posix = dest_path.relative_to(nb_root).as_posix()
-                if not dest_path.exists():
-                    atomic_write_bytes(dest_path, file_bytes)
-            else:
-                dest_path = src_path
-                rel_posix = dest_path.relative_to(nb_root).as_posix()
-
-        stat = dest_path.stat()
         doc = db.upsert_document_placeholder(
             doc_id=generate_id("doc"),
             rel_path=rel_posix,
@@ -455,8 +477,8 @@ async def import_sources(
             name=dest_path.name,
             file_ext=ext,
             sha256=digest,
-            size_bytes=stat.st_size,
-            mtime_ns=stat.st_mtime_ns,
+            size_bytes=size_bytes,
+            mtime_ns=mtime_ns,
             index_status="indexing",
             selected_in_scope=1,
         )
@@ -527,17 +549,22 @@ async def upload_sources(
     for upload in files:
         safe_name = Path(upload.filename or "untitled").name
         ext = validate_supported_extension(safe_name)
-        data = await upload.read()
-        digest = sha256_bytes(data)
+        tmp_upload_path = target_dir_abs / f".upload.tmp.{uuid.uuid4().hex}"
+        try:
+            digest, _size_written = await atomic_write_upload(upload, tmp_upload_path)
+            dest_path, is_dup = await asyncio.to_thread(
+                _pick_non_colliding_path, target_dir_abs, safe_name, digest
+            )
+            rel_posix = dest_path.relative_to(nb_root).as_posix()
+            if is_dup and db.get_document_by_rel_path(rel_posix) is not None:
+                skipped.append({"filename": safe_name, "rel_path": rel_posix, "reason": "duplicate"})
+                continue
 
-        dest_path, is_dup = _pick_non_colliding_path(target_dir_abs, safe_name, digest)
-        rel_posix = dest_path.relative_to(nb_root).as_posix()
-        if is_dup and db.get_document_by_rel_path(rel_posix) is not None:
-            skipped.append({"filename": safe_name, "rel_path": rel_posix, "reason": "duplicate"})
-            continue
+            if not dest_path.exists():
+                os.replace(tmp_upload_path, dest_path)
+        finally:
+            tmp_upload_path.unlink(missing_ok=True)
 
-        if not dest_path.exists():
-            atomic_write_bytes(dest_path, data)
         stat = dest_path.stat()
         doc = db.upsert_document_placeholder(
             doc_id=generate_id("doc"),
@@ -707,6 +734,7 @@ async def preview_source(
     notebook_id: str,
     document_id: str,
     request: Request,
+    units_mode: Literal["full", "page_summary", "none"] = Query(default="full"),
     container: AppContainer = Depends(get_container),
 ):
     _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
@@ -719,7 +747,12 @@ async def preview_source(
             details={"document_id": document_id},
         )
 
-    units = db.list_units(document_id)
+    if units_mode == "none":
+        units: list[dict[str, Any]] = []
+    elif units_mode == "page_summary":
+        units = db.list_page_summary_units(document_id)
+    else:
+        units = db.list_units(document_id)
     formatted_units = [
         {
             "unit_id": u["id"],
@@ -850,7 +883,9 @@ async def get_rendered_pptx_pdf(
 
     render_dir = get_pptx_render_dir(nb_root, document_id).resolve()
     expected_sha = doc.get("sha256") or None
-    cached = get_cached_pptx_pdf(nb_root, document_id, expected_sha256=expected_sha)
+    cached = await asyncio.to_thread(
+        get_cached_pptx_pdf, nb_root, document_id, expected_sha256=expected_sha
+    )
     pdf_path = cached.pdf_path if cached is not None else None
 
     if pdf_path is None:
@@ -907,11 +942,12 @@ async def get_rendered_pptx_pdf(
         path=resolved_pdf,
         media_type="application/pdf",
         filename=f"{Path(doc['name']).stem}.pdf",
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 
 @router.get("/sources/{document_id}/media/{filename:path}")
-async def get_source_media(
+def get_source_media(
     notebook_id: str,
     document_id: str,
     filename: str,
@@ -966,11 +1002,12 @@ async def get_source_media(
         path=abs_media,
         media_type=_media_type_for_ext(abs_media.suffix),
         filename=filename,
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 
 
 @router.get("/sources/{document_id}/raw")
-async def raw_source_stream(
+def raw_source_stream(
     notebook_id: str,
     document_id: str,
     container: AppContainer = Depends(get_container),
@@ -1003,7 +1040,7 @@ async def raw_source_stream(
 # Markdown Notes CRUD
 # ----------------------------------------------------------------------
 @router.get("/notes/{document_id}")
-async def get_note(
+def get_note(
     notebook_id: str,
     document_id: str,
     request: Request,
@@ -1022,7 +1059,7 @@ async def get_note(
 
 
 @router.post("/notes")
-async def create_note(
+def create_note(
     notebook_id: str,
     payload: CreateNoteRequest,
     request: Request,
@@ -1070,7 +1107,7 @@ async def create_note(
 
 
 @router.put("/notes/{document_id}")
-async def update_note(
+def update_note(
     notebook_id: str,
     document_id: str,
     payload: UpdateNoteRequest,
@@ -1120,7 +1157,7 @@ async def update_note(
 # Folders & Tree Node Rename / Delete
 # ----------------------------------------------------------------------
 @router.post("/folders")
-async def create_folder(
+def create_folder(
     notebook_id: str,
     payload: CreateFolderRequest,
     request: Request,
@@ -1144,7 +1181,7 @@ async def create_folder(
 
 
 @router.patch("/nodes/rename")
-async def rename_node(
+def rename_node(
     notebook_id: str,
     payload: RenameNodeRequest,
     request: Request,
@@ -1195,7 +1232,7 @@ async def rename_node(
 
 
 @router.delete("/nodes")
-async def delete_node(
+def delete_node(
     notebook_id: str,
     request: Request,
     payload: DeleteNodeRequest = Body(...),
@@ -1219,11 +1256,23 @@ async def delete_node(
             details={"rel_path": rel_norm},
         )
 
+    candidate_shas = db.get_document_shas_by_prefix(rel_norm)
     safe_delete_path(abs_target, permanent=payload.permanent)
     removed_ids = db.delete_documents_by_prefix(rel_norm)
     for did in removed_ids:
         cleanup_pptx_media_cache(nb_root, did)
         cleanup_pptx_render_cache(nb_root, did)
+
+    dot_nb_root = (nb_root / ".notebook").resolve()
+    for sha in candidate_shas:
+        for rel_img in db.cleanup_orphan_vision_cache(sha):
+            cand_img = (nb_root / rel_img).resolve()
+            if cand_img.is_relative_to(dot_nb_root) and cand_img.is_file():
+                try:
+                    cand_img.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     container.workspace.touch_notebook(notebook_id)
 
     return ok(

@@ -83,6 +83,7 @@ export interface HealthData {
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type FontScaleMode = 'standard' | 'comfortable' | 'large';
 
 export interface GroundingDefaults {
   zero_loss_token_limit: number;
@@ -117,6 +118,7 @@ export interface ProviderConfig {
 export interface SettingsData {
   workspace_root: string;
   theme: ThemeMode;
+  font_scale?: FontScaleMode;
   grounding_defaults: GroundingDefaults;
   model_slots: ModelSlots;
   providers: ProviderConfig[];
@@ -125,6 +127,7 @@ export interface SettingsData {
 export interface SettingsUpdatePayload {
   workspace_root?: string;
   theme?: ThemeMode;
+  font_scale?: FontScaleMode;
   grounding_defaults?: Partial<GroundingDefaults>;
   model_slots?: Partial<ModelSlots>;
   providers?: Array<Omit<ProviderConfig, 'has_api_key' | 'masked_key'>>;

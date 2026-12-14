@@ -1,4 +1,5 @@
 import { Cpu, Moon, Plus, Search, Settings, Sun, Wifi, WifiOff } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '@/stores/useAppStore';
 import { BrandLogo } from '@/components/BrandLogo';
 import { CinnabarSeal } from '@/components/InkMotifs';
@@ -10,27 +11,26 @@ interface HomeHeaderProps {
 }
 
 export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
-  const {
-    theme,
-    setTheme,
-    openAppSettings,
-    openModelSettings,
-    setSearchOpen,
-    backendStatus,
-    useMock,
-  } = useAppStore();
+  const { theme, backendStatus, useMock } = useAppStore(
+    useShallow((s) => ({
+      theme: s.theme,
+      backendStatus: s.backendStatus,
+      useMock: s.useMock,
+    }))
+  );
+  const { setTheme, openAppSettings, openModelSettings, setSearchOpen } = useAppStore.getState();
 
   const toggleQuickTheme = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
   };
 
   return (
-    <header className="ink-glass sticky top-0 z-20 flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-border px-5">
+    <header className="ink-glass sticky top-0 z-20 flex h-[calc(var(--topbar-height)+4px)] shrink-0 items-center justify-between gap-4 border-b border-border px-5">
       {/* Brand */}
       <div className="flex shrink-0 items-center gap-2.5">
         <BrandLogo className="h-8 w-8 shrink-0 shadow-subtle rounded-lg" />
         <div className="flex items-center gap-2 whitespace-nowrap">
-          <span className="text-[16px] font-semibold tracking-tight text-foreground">
+          <span className="text-[1.06rem] font-semibold tracking-tight text-foreground">
             NotebookAssistant
           </span>
           <CinnabarSeal char="墨" size="xs" className="hidden sm:inline-flex" />
@@ -60,7 +60,7 @@ export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        className="flex h-9 min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-xl border border-border bg-canvas/80 px-3.5 text-[13.5px] text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
+        className="flex h-9 min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-xl border border-border bg-canvas/80 px-3.5 text-[0.88rem] text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
       >
         <span className="flex items-center gap-2 truncate">
           <Search className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />

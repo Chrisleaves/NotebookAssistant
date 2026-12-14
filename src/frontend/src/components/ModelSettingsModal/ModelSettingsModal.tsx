@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import { BarChart3, Cpu, KeyRound, Layers, Loader2 } from 'lucide-react';
 import {
   deleteProviderSecret,
@@ -52,12 +53,14 @@ function stripSecretFields(providers: ProviderConfig[]) {
 
 export function ModelSettingsModal() {
   const queryClient = useQueryClient();
-  const {
-    modelSettingsOpen,
-    setModelSettingsOpen,
-    modelSettingsInitialTab,
-    activeNotebookId,
-  } = useAppStore();
+  const { modelSettingsOpen, modelSettingsInitialTab, activeNotebookId } = useAppStore(
+    useShallow((s) => ({
+      modelSettingsOpen: s.modelSettingsOpen,
+      modelSettingsInitialTab: s.modelSettingsInitialTab,
+      activeNotebookId: s.activeNotebookId,
+    }))
+  );
+  const setModelSettingsOpen = useAppStore.getState().setModelSettingsOpen;
 
   const [activeTab, setActiveTab] = useState<ModelSettingsTabKey>(modelSettingsInitialTab);
   const [viewState, setViewState] = useState<ModelsViewState>({ mode: 'list' });

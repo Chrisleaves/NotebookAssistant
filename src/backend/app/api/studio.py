@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from app.studio.report_pipeline import (
     generate_report_stream,
 )
 from app.studio.templates import (
+    MAX_TEMPLATE_SIZE_BYTES,
     delete_template,
     import_template_from_path,
     list_templates,
@@ -159,7 +161,7 @@ def _sse_response(generator) -> StreamingResponse:
 # Common Artifact Endpoints
 # ----------------------------------------------------------------------
 @router.get("/artifacts")
-async def list_studio_artifacts(
+def list_studio_artifacts(
     notebook_id: str,
     request: Request,
     type: str | None = Query(default=None),
@@ -178,7 +180,7 @@ async def list_studio_artifacts(
 
 
 @router.get("/artifacts/{artifact_id}")
-async def get_studio_artifact(
+def get_studio_artifact(
     notebook_id: str,
     artifact_id: str,
     request: Request,
@@ -206,7 +208,7 @@ async def get_studio_artifact(
 
 
 @router.delete("/artifacts/{artifact_id}")
-async def delete_studio_artifact(
+def delete_studio_artifact(
     notebook_id: str,
     artifact_id: str,
     request: Request,
@@ -234,7 +236,7 @@ async def delete_studio_artifact(
 
 
 @router.post("/artifacts/{artifact_id}/promote-to-note")
-async def promote_artifact_to_note(
+def promote_artifact_to_note(
     notebook_id: str,
     artifact_id: str,
     request: Request,
@@ -449,7 +451,7 @@ async def stream_generate_deck(
 
 
 @router.put("/decks/{artifact_id}")
-async def update_deck(
+def update_deck(
     notebook_id: str,
     artifact_id: str,
     request: Request,
@@ -532,7 +534,7 @@ async def export_deck_pptx(
 # 2-b. Custom PPTX Master Templates (studio/templates/)
 # ----------------------------------------------------------------------
 @router.get("/templates")
-async def list_pptx_templates(
+def list_pptx_templates(
     notebook_id: str,
     request: Request,
     container: AppContainer = Depends(get_container),
@@ -552,8 +554,21 @@ async def upload_pptx_template(
 ):
     _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
     safe_name = Path(file.filename or "template.pptx").name
-    data = await file.read()
-    saved = save_template_bytes(
+    chunks: list[bytes] = []
+    total_len = 0
+    while chunk := await file.read(65536):
+        total_len += len(chunk)
+        if total_len > MAX_TEMPLATE_SIZE_BYTES:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                "自定义 .pptx 母版文件过大（上限 50 MB）",
+                status_code=400,
+                details={"filename": safe_name, "size_bytes": total_len},
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    saved = await asyncio.to_thread(
+        save_template_bytes,
         nb_root,
         data=data,
         original_filename=safe_name,
@@ -564,7 +579,7 @@ async def upload_pptx_template(
 
 
 @router.post("/templates/import")
-async def import_pptx_template(
+def import_pptx_template(
     notebook_id: str,
     payload: ImportTemplateRequest,
     request: Request,
@@ -581,7 +596,7 @@ async def import_pptx_template(
 
 
 @router.delete("/templates/{template_id}")
-async def remove_pptx_template(
+def remove_pptx_template(
     notebook_id: str,
     template_id: str,
     request: Request,

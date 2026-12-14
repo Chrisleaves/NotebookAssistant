@@ -65,7 +65,7 @@ export const ChatComposer = React.memo(function ChatComposer({
   return (
     <div className="shrink-0 border-t border-border bg-elevated/95 p-3 space-y-2.5">
       {/* Transparent Grounding Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas/85 px-3 py-2 text-[12.5px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas/85 px-3 py-2 text-[0.82rem]">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="whitespace-nowrap text-secondary-foreground tabular-nums">
             已勾选 <strong className="text-foreground">{selectedCount}</strong> 份来源 · 约{' '}

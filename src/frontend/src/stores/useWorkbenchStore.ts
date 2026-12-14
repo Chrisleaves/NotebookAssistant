@@ -78,8 +78,8 @@ export function toFullCitation(citation: CitationObject | StudioCitation): Citat
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set) => ({
-  leftWidth: 268,
-  rightWidth: 396,
+  leftWidth: 288,
+  rightWidth: 416,
   leftCollapsed: false,
   rightCollapsed: false,
   rightTab: 'ask',

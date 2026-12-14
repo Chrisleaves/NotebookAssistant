@@ -92,11 +92,33 @@
   --cm-quote: #4e555e;
   --cm-meta: #636a73;
 
-  /* --- Layer 3: Component Tokens --- */
-  --topbar-height: 46px;
-  --tabbar-height: 40px;
-  --tree-row-height: 34px;
+  /* --- Layer 3: Component Tokens (Default: comfortable scale) --- */
+  --topbar-height: 52px;
+  --tabbar-height: 44px;
+  --tree-row-height: 42px;
+  --cm-font-size: 16px;
   --scrim-bg: rgba(24, 28, 32, 0.36);
+}
+
+html[data-font-scale='standard'] {
+  --topbar-height: 48px;
+  --tabbar-height: 42px;
+  --tree-row-height: 38px;
+  --cm-font-size: 15px;
+}
+
+html[data-font-scale='comfortable'] {
+  --topbar-height: 52px;
+  --tabbar-height: 44px;
+  --tree-row-height: 42px;
+  --cm-font-size: 16px;
+}
+
+html[data-font-scale='large'] {
+  --topbar-height: 56px;
+  --tabbar-height: 48px;
+  --tree-row-height: 46px;
+  --cm-font-size: 17.5px;
 }
 
 .dark {

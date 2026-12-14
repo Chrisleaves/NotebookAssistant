@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,9 @@ DEFAULT_GROUNDING: dict[str, Any] = {
     "vision_render_dpi": 150,
 }
 
+VALID_FONT_SCALES: tuple[str, ...] = ("standard", "comfortable", "large")
+DEFAULT_FONT_SCALE = "comfortable"
+
 DEFAULT_MODEL_SLOTS: dict[str, Any] = {
     "chat": {"provider_id": "deepseek", "model": "deepseek-chat"},
     "reasoning": {"provider_id": "deepseek", "model": "deepseek-reasoner"},
@@ -74,12 +79,21 @@ def _display_workspace_path(path: Path) -> str:
         return resolved.as_posix()
 
 
+_LAST_OPENED_THROTTLE_SEC = 60.0
+
+
 class WorkspaceManager:
     """Manages <WorkspaceRoot>/.app/ files and per-notebook directory lifecycle."""
 
     def __init__(self, workspace_root: Path, secret_store: SecretStore) -> None:
         self.workspace_root = workspace_root.resolve()
         self.secret_store = secret_store
+        self._lock = threading.RLock()
+        self._db_cache: dict[Path, NotebookDB] = {}
+        self._settings_cache: tuple[Path, tuple[int, int], dict[str, Any]] | None = None
+        self._registry_cache: tuple[Path, tuple[int, int], dict[str, Any]] | None = None
+        self._last_opened_write_ts: dict[str, float] = {}
+        self._initialized_root: Path | None = None
         self.ensure_initialized()
 
     @property
@@ -103,45 +117,118 @@ class WorkspaceManager:
         return self.workspace_root / "notebooks"
 
     def ensure_initialized(self) -> None:
-        self.app_dir.mkdir(parents=True, exist_ok=True)
-        (self.app_dir / "logs").mkdir(parents=True, exist_ok=True)
-        self.notebooks_dir.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            if (
+                self._initialized_root == self.workspace_root
+                and self.registry_path.exists()
+                and self.settings_path.exists()
+            ):
+                return
 
-        if not self.registry_path.exists():
-            atomic_write_json(
-                self.registry_path,
-                {
-                    "schema_version": 1,
-                    "updated_at": utc_now_iso(),
-                    "notebooks": [],
-                },
-            )
+            self.app_dir.mkdir(parents=True, exist_ok=True)
+            (self.app_dir / "logs").mkdir(parents=True, exist_ok=True)
+            self.notebooks_dir.mkdir(parents=True, exist_ok=True)
 
-        if not self.settings_path.exists():
-            atomic_write_json(
-                self.settings_path,
-                {
-                    "schema_version": 1,
-                    "workspace_root": _display_workspace_path(self.workspace_root),
-                    "theme": "system",
-                    "grounding_defaults": copy.deepcopy(DEFAULT_GROUNDING),
-                    "model_slots": copy.deepcopy(DEFAULT_MODEL_SLOTS),
-                    "providers": copy.deepcopy(BUILTIN_PROVIDERS),
-                },
-            )
+            if not self.registry_path.exists():
+                atomic_write_json(
+                    self.registry_path,
+                    {
+                        "schema_version": 1,
+                        "updated_at": utc_now_iso(),
+                        "notebooks": [],
+                    },
+                )
+                self._registry_cache = None
+
+            if not self.settings_path.exists():
+                atomic_write_json(
+                    self.settings_path,
+                    {
+                        "schema_version": 1,
+                        "workspace_root": _display_workspace_path(self.workspace_root),
+                        "theme": "system",
+                        "font_scale": DEFAULT_FONT_SCALE,
+                        "grounding_defaults": copy.deepcopy(DEFAULT_GROUNDING),
+                        "model_slots": copy.deepcopy(DEFAULT_MODEL_SLOTS),
+                        "providers": copy.deepcopy(BUILTIN_PROVIDERS),
+                    },
+                )
+                self._settings_cache = None
+
+            self._initialized_root = self.workspace_root
 
     def _read_json(self, path: Path) -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8"))
+
+    def _read_json_cached(self, path: Path, kind: str) -> dict[str, Any]:
+        """Stat-validated JSON read returning a defensive deep copy to keep callers isolated."""
+        with self._lock:
+            st = path.stat()
+            sig = (int(st.st_mtime_ns), int(st.st_size))
+            resolved = path.resolve()
+            cached = self._settings_cache if kind == "settings" else self._registry_cache
+            if cached is not None and cached[0] == resolved and cached[1] == sig:
+                return copy.deepcopy(cached[2])
+
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+            entry = (resolved, sig, parsed)
+            if kind == "settings":
+                self._settings_cache = entry
+            else:
+                self._registry_cache = entry
+            return copy.deepcopy(parsed)
+
+    def _write_settings(self, payload: dict[str, Any]) -> None:
+        with self._lock:
+            atomic_write_json(self.settings_path, payload)
+            st = self.settings_path.stat()
+            self._settings_cache = (
+                self.settings_path.resolve(),
+                (int(st.st_mtime_ns), int(st.st_size)),
+                copy.deepcopy(payload),
+            )
+
+    def get_db_for_root(self, nb_root: Path) -> NotebookDB:
+        resolved = nb_root.resolve()
+        with self._lock:
+            db = self._db_cache.get(resolved)
+            if db is None:
+                db = NotebookDB(resolved)
+                self._db_cache[resolved] = db
+        if db.db_path.exists():
+            db.ensure_indexes()
+        return db
+
+    def _get_db_for_root(self, nb_root: Path) -> NotebookDB:
+        return self.get_db_for_root(nb_root)
+
+    def close_notebook_db(self, nb_root: Path) -> None:
+        """Close and evict pooled SQLite connections for a single notebook root."""
+        resolved = nb_root.resolve()
+        with self._lock:
+            db = self._db_cache.pop(resolved, None)
+        if db is not None:
+            db.close_all()
+
+    def close_all_dbs(self) -> None:
+        """Close and evict all pooled NotebookDB instances across the workspace."""
+        with self._lock:
+            dbs = list(self._db_cache.values())
+            self._db_cache.clear()
+        for db in dbs:
+            db.close_all()
 
     # ------------------------------------------------------------------
     # Settings & Providers
     # ------------------------------------------------------------------
     def get_settings_raw(self) -> dict[str, Any]:
         self.ensure_initialized()
-        data = self._read_json(self.settings_path)
+        data = self._read_json_cached(self.settings_path, "settings")
         data.setdefault("schema_version", 1)
         data["workspace_root"] = _display_workspace_path(self.workspace_root)
         data.setdefault("theme", "system")
+        if data.get("font_scale") not in VALID_FONT_SCALES:
+            data["font_scale"] = DEFAULT_FONT_SCALE
         gd = copy.deepcopy(DEFAULT_GROUNDING)
         gd.update(data.get("grounding_defaults") or {})
         data["grounding_defaults"] = gd
@@ -171,7 +258,7 @@ class WorkspaceManager:
             migrated = True
 
         if migrated:
-            atomic_write_json(self.settings_path, data)
+            self._write_settings(data)
         return data
 
     def get_settings_view(self) -> dict[str, Any]:
@@ -197,6 +284,7 @@ class WorkspaceManager:
         return {
             "workspace_root": raw["workspace_root"],
             "theme": raw["theme"],
+            "font_scale": raw.get("font_scale", DEFAULT_FONT_SCALE),
             "grounding_defaults": raw["grounding_defaults"],
             "model_slots": raw["model_slots"],
             "providers": providers_view,
@@ -212,6 +300,11 @@ class WorkspaceManager:
                 candidate = (PROJECT_ROOT / candidate).resolve()
             else:
                 candidate = candidate.resolve()
+            if candidate != self.workspace_root:
+                self.close_all_dbs()
+                self._settings_cache = None
+                self._registry_cache = None
+                self._initialized_root = None
             self.workspace_root = candidate
             self.ensure_initialized()
             raw = self.get_settings_raw()
@@ -219,6 +312,16 @@ class WorkspaceManager:
 
         if "theme" in patch and patch["theme"] is not None:
             raw["theme"] = patch["theme"]
+
+        if "font_scale" in patch and patch["font_scale"] is not None:
+            fs = str(patch["font_scale"]).strip()
+            if fs not in VALID_FONT_SCALES:
+                raise AppError(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"无效的字号档位 font_scale: {fs}（仅支持 standard / comfortable / large）",
+                    status_code=400,
+                )
+            raw["font_scale"] = fs
 
         if "grounding_defaults" in patch and patch["grounding_defaults"] is not None:
             raw["grounding_defaults"].update(patch["grounding_defaults"])
@@ -251,7 +354,7 @@ class WorkspaceManager:
                 )
             raw["providers"] = updated_providers
 
-        atomic_write_json(self.settings_path, raw)
+        self._write_settings(raw)
         return self.get_settings_view()
 
     def get_provider(self, provider_id: str) -> dict[str, Any] | None:
@@ -279,7 +382,7 @@ class WorkspaceManager:
                 seen.add(cleaned)
                 deduped.append(cleaned)
         provider["models"] = deduped
-        atomic_write_json(self.settings_path, raw)
+        self._write_settings(raw)
         return deduped
 
     def set_provider_secret(self, provider_id: str, api_key: str) -> dict[str, Any]:
@@ -302,7 +405,7 @@ class WorkspaceManager:
             )
         masked = self.secret_store.set_provider_key(provider_id, cleaned)
         provider["masked_key"] = masked
-        atomic_write_json(self.settings_path, raw)
+        self._write_settings(raw)
         return {
             "provider_id": provider_id,
             "has_api_key": True,
@@ -321,7 +424,7 @@ class WorkspaceManager:
             )
         self.secret_store.delete_provider_key(provider_id)
         provider["masked_key"] = None
-        atomic_write_json(self.settings_path, raw)
+        self._write_settings(raw)
         return {
             "provider_id": provider_id,
             "has_api_key": False,
@@ -340,11 +443,18 @@ class WorkspaceManager:
     # ------------------------------------------------------------------
     def _read_registry(self) -> dict[str, Any]:
         self.ensure_initialized()
-        return self._read_json(self.registry_path)
+        return self._read_json_cached(self.registry_path, "registry")
 
     def _write_registry(self, registry: dict[str, Any]) -> None:
         registry["updated_at"] = utc_now_iso()
-        atomic_write_json(self.registry_path, registry)
+        with self._lock:
+            atomic_write_json(self.registry_path, registry)
+            st = self.registry_path.stat()
+            self._registry_cache = (
+                self.registry_path.resolve(),
+                (int(st.st_mtime_ns), int(st.st_size)),
+                copy.deepcopy(registry),
+            )
 
     def resolve_notebook_root(self, entry: dict[str, Any]) -> Path:
         if entry.get("storage_mode") == "mounted":
@@ -363,6 +473,16 @@ class WorkspaceManager:
             details={"notebook_id": notebook_id},
         )
 
+    def list_notebook_entries(self, *, archived: bool | None = False) -> list[dict[str, Any]]:
+        """Return lightweight registry entries without opening per-notebook SQLite databases."""
+        registry = self._read_registry()
+        out: list[dict[str, Any]] = []
+        for nb in registry.get("notebooks", []):
+            if archived is not None and bool(nb.get("archived", False)) != archived:
+                continue
+            out.append(nb)
+        return out
+
     def get_notebook_db(self, notebook_id: str) -> tuple[dict[str, Any], Path, NotebookDB]:
         entry = self.get_notebook_entry(notebook_id)
         nb_root = self.resolve_notebook_root(entry)
@@ -373,7 +493,7 @@ class WorkspaceManager:
                 status_code=404,
                 details={"notebook_id": notebook_id},
             )
-        db = NotebookDB(nb_root)
+        db = self._get_db_for_root(nb_root)
         if not db.db_path.exists():
             db.initialize()
         return entry, nb_root, db
@@ -403,7 +523,6 @@ class WorkspaceManager:
                     continue
             items.append(self._enrich_notebook_card(nb))
 
-        items.sort(key=lambda x: (not x["pinned"], x["updated_at"]), reverse=False)
         # Keep pinned first, then newest updated_at first
         items.sort(key=lambda x: x["updated_at"], reverse=True)
         items.sort(key=lambda x: not x["pinned"])
@@ -411,11 +530,15 @@ class WorkspaceManager:
 
     def _enrich_notebook_card(self, nb: dict[str, Any]) -> dict[str, Any]:
         nb_root = self.resolve_notebook_root(nb)
-        stats = NotebookDB(nb_root).get_stats() if nb_root.exists() else {
-            "source_count": 0,
-            "note_count": 0,
-            "studio_count": 0,
-        }
+        stats = (
+            self._get_db_for_root(nb_root).get_stats()
+            if nb_root.exists()
+            else {
+                "source_count": 0,
+                "note_count": 0,
+                "studio_count": 0,
+            }
+        )
         return {
             "id": nb["id"],
             "title": nb["title"],
@@ -506,7 +629,7 @@ class WorkspaceManager:
             },
         )
 
-        db = NotebookDB(nb_root)
+        db = self._get_db_for_root(nb_root)
         db.initialize()
 
         entry = {
@@ -535,16 +658,21 @@ class WorkspaceManager:
         limit = int(settings["grounding_defaults"].get("zero_loss_token_limit", 48000))
         scope = db.get_scope_summary(zero_loss_token_limit=limit)
 
-        # Refresh last_opened_at in meta.json
+        # Refresh last_opened_at in meta.json (throttled and non-fsynced so read GETs never block)
+        now_mono = time.monotonic()
         meta_path = nb_root / ".notebook" / "meta.json"
-        atomic_write_json(
-            meta_path,
-            {
-                "notebook_id": notebook_id,
-                "schema_version": 1,
-                "last_opened_at": utc_now_iso(),
-            },
-        )
+        last_ts = self._last_opened_write_ts.get(notebook_id, 0.0)
+        if not meta_path.exists() or (now_mono - last_ts) >= _LAST_OPENED_THROTTLE_SEC:
+            self._last_opened_write_ts[notebook_id] = now_mono
+            atomic_write_json(
+                meta_path,
+                {
+                    "notebook_id": notebook_id,
+                    "schema_version": 1,
+                    "last_opened_at": utc_now_iso(),
+                },
+                sync=False,
+            )
 
         card = self._enrich_notebook_card(entry)
         card["selected_source_ids"] = scope["selected_source_ids"]
@@ -611,8 +739,10 @@ class WorkspaceManager:
         self._write_registry(registry)
 
         files_deleted = False
+        nb_root = self.resolve_notebook_root(target)
+        # Always close pooled SQLite connections before removing or trashing directory on Windows
+        self.close_notebook_db(nb_root)
         if delete_files and target.get("storage_mode") == "managed":
-            nb_root = self.resolve_notebook_root(target)
             files_deleted = safe_delete_path(nb_root, permanent=False)
 
         return {

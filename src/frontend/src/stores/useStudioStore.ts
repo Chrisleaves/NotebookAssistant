@@ -24,6 +24,8 @@ export interface ReportDraftState {
   strictVerify: boolean;
   sections: ReportOutlineSection[];
   streamedContent: string;
+  headingCount: number;
+  headingTail: string;
   citations: CitationObject[];
   criticReport: CriticReport | null;
   stageDetail: string;
@@ -236,6 +238,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           strictVerify,
           sections,
           streamedContent: '',
+          headingCount: 0,
+          headingTail: '\n',
           citations: [],
           criticReport: null,
           stageDetail: '大纲已生成，请审阅并调整章节结构后开始撰写',
@@ -276,6 +280,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             ...prev,
             phase: 'streaming',
             streamedContent: '',
+            headingCount: 0,
+            headingTail: '\n',
             citations: [],
             criticReport: null,
             error: undefined,
@@ -289,9 +295,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   appendReportToken: (tabId, delta) =>
     set((s) => {
       const prev = s.reportDrafts[tabId];
-      if (!prev) return s;
+      if (!prev || !delta) return s;
+      const tail = prev.headingTail ?? (prev.streamedContent ? `\n${prev.streamedContent}`.slice(-3) : '\n');
+      const windowStr = tail + delta;
+      const re = /\n##(?=\s)/g;
+      let addedHeadings = 0;
+      while (re.exec(windowStr) !== null) {
+        addedHeadings += 1;
+      }
       const nextContent = prev.streamedContent + delta;
-      const headingMatches = nextContent.match(/^##\s+/gm)?.length ?? 0;
+      const headingMatches = (prev.headingCount ?? 0) + addedHeadings;
+      const nextTail = windowStr.slice(-3);
       const total = Math.max(1, prev.sections.length);
       const progress = Math.min(0.92, Math.max(prev.progress, headingMatches / (total + 1)));
       return {
@@ -304,6 +318,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           [tabId]: {
             ...prev,
             streamedContent: nextContent,
+            headingCount: headingMatches,
+            headingTail: nextTail,
             progress,
           },
         },

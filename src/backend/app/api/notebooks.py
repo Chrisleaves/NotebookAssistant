@@ -14,7 +14,6 @@ from app.core.security import SUPPORTED_SOURCE_EXTS, infer_zone, sha256_file
 from app.parsers.indexer import run_batch_index_job
 from app.retrieval.fts_search import search_notebook_all
 from app.retrieval.hybrid_search import build_embedding_status
-from app.storage.sqlite_db import NotebookDB
 
 router = APIRouter(
     prefix="/api/v1",
@@ -43,7 +42,7 @@ class UpdateNotebookRequest(BaseModel):
 
 
 @router.get("/notebooks")
-async def list_notebooks(
+def list_notebooks(
     request: Request,
     q: str = Query(default=""),
     tag: str = Query(default=""),
@@ -52,6 +51,36 @@ async def list_notebooks(
 ):
     items = container.workspace.list_notebooks(q=q, tag=tag, archived=archived)
     return ok({"items": items}, request_id=get_request_id(request))
+
+
+def _scan_mount_dir(nb_root: Path, db: Any) -> list[tuple[str, str]]:
+    to_index: list[tuple[str, str]] = []
+    for file_path in sorted(nb_root.rglob("*")):
+        if not file_path.is_file():
+            continue
+        rel_parts = file_path.relative_to(nb_root).parts
+        if any(p.startswith(".") for p in rel_parts):
+            continue
+        ext = file_path.suffix.lower()
+        if ext not in SUPPORTED_SOURCE_EXTS:
+            continue
+        rel_posix = "/".join(rel_parts)
+        zone = infer_zone(rel_posix, allow_root_as_sources=True)
+        stat = file_path.stat()
+        doc = db.upsert_document_placeholder(
+            doc_id=generate_id("doc"),
+            rel_path=rel_posix,
+            zone=zone,
+            name=file_path.name,
+            file_ext=ext,
+            sha256=sha256_file(file_path),
+            size_bytes=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            index_status="indexing",
+            selected_in_scope=1,
+        )
+        to_index.append((doc["id"], rel_posix))
+    return to_index
 
 
 @router.post("/notebooks")
@@ -69,34 +98,9 @@ async def create_notebook(
         mount_path=payload.mount_path,
     )
 
-    # If mounting an existing folder, scan supported files and index in background
+    # If mounting an existing folder, scan supported files off the event loop and index in background
     if payload.mount_path:
-        to_index: list[tuple[str, str]] = []
-        for file_path in sorted(nb_root.rglob("*")):
-            if not file_path.is_file():
-                continue
-            rel_parts = file_path.relative_to(nb_root).parts
-            if any(p.startswith(".") for p in rel_parts):
-                continue
-            ext = file_path.suffix.lower()
-            if ext not in SUPPORTED_SOURCE_EXTS:
-                continue
-            rel_posix = "/".join(rel_parts)
-            zone = infer_zone(rel_posix, allow_root_as_sources=True)
-            stat = file_path.stat()
-            doc = db.upsert_document_placeholder(
-                doc_id=generate_id("doc"),
-                rel_path=rel_posix,
-                zone=zone,
-                name=file_path.name,
-                file_ext=ext,
-                sha256=sha256_file(file_path),
-                size_bytes=stat.st_size,
-                mtime_ns=stat.st_mtime_ns,
-                index_status="indexing",
-                selected_in_scope=1,
-            )
-            to_index.append((doc["id"], rel_posix))
+        to_index = await asyncio.to_thread(_scan_mount_dir, nb_root, db)
 
         if to_index:
             job = container.job_bus.create_job(
@@ -121,7 +125,7 @@ async def create_notebook(
 
 
 @router.get("/notebooks/{notebook_id}")
-async def get_notebook_detail(
+def get_notebook_detail(
     notebook_id: str,
     request: Request,
     container: AppContainer = Depends(get_container),
@@ -133,7 +137,7 @@ async def get_notebook_detail(
 
 
 @router.patch("/notebooks/{notebook_id}")
-async def update_notebook(
+def update_notebook(
     notebook_id: str,
     payload: UpdateNotebookRequest,
     request: Request,
@@ -145,7 +149,7 @@ async def update_notebook(
 
 
 @router.delete("/notebooks/{notebook_id}")
-async def delete_notebook(
+def delete_notebook(
     notebook_id: str,
     request: Request,
     delete_files: bool = Query(default=False),
@@ -156,7 +160,7 @@ async def delete_notebook(
 
 
 @router.get("/search/global")
-async def global_search(
+def global_search(
     request: Request,
     q: str = Query(default=""),
     limit: int = Query(default=30, ge=1, le=100),
@@ -166,19 +170,18 @@ async def global_search(
         return ok({"items": []}, request_id=get_request_id(request))
 
     aggregated: list[dict] = []
-    notebooks = container.workspace.list_notebooks(archived=False)
-    for nb in notebooks:
-        entry = container.workspace.get_notebook_entry(nb["id"])
+    entries = container.workspace.list_notebook_entries(archived=False)
+    for entry in entries:
         nb_root = container.workspace.resolve_notebook_root(entry)
         if not nb_root.exists():
             continue
-        db = NotebookDB(nb_root)
-        hits = search_notebook_all(db, q, limit=limit)
+        db = container.workspace.get_db_for_root(nb_root)
+        hits = search_notebook_all(db, q, limit=limit - len(aggregated))
         for h in hits:
             aggregated.append(
                 {
-                    "notebook_id": nb["id"],
-                    "notebook_title": nb["title"],
+                    "notebook_id": entry["id"],
+                    "notebook_title": entry["title"],
                     "document_id": h["document_id"],
                     "zone": h["zone"],
                     "rel_path": h["rel_path"],

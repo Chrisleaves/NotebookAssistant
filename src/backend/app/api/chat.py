@@ -53,7 +53,7 @@ def _sse_frame(event_name: str, payload: dict[str, Any]) -> str:
 
 
 @router.get("/sessions")
-async def list_sessions(
+def list_sessions(
     notebook_id: str,
     request: Request,
     container: AppContainer = Depends(get_container),
@@ -63,7 +63,7 @@ async def list_sessions(
 
 
 @router.post("/sessions")
-async def create_session(
+def create_session(
     notebook_id: str,
     payload: CreateSessionRequest,
     request: Request,
@@ -77,7 +77,7 @@ async def create_session(
 
 
 @router.get("/sessions/{session_id}/messages")
-async def list_session_messages(
+def list_session_messages(
     notebook_id: str,
     session_id: str,
     request: Request,
@@ -95,7 +95,7 @@ async def list_session_messages(
 
 
 @router.delete("/sessions/{session_id}")
-async def delete_session(
+def delete_session(
     notebook_id: str,
     session_id: str,
     request: Request,
@@ -193,7 +193,7 @@ async def chat_stream(
 
 
 @router.post("/messages/{message_id}/save-as-note")
-async def save_message_as_note(
+def save_message_as_note(
     notebook_id: str,
     message_id: str,
     payload: SaveAsNoteRequest,

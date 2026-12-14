@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
 from app.core.envelope import utc_now_iso
+
+EXTRA_INDEXES_SQL = """
+CREATE INDEX IF NOT EXISTS idx_units_doc_idx ON source_units(document_id, unit_index);
+CREATE INDEX IF NOT EXISTS idx_unit_embeddings_model ON unit_embeddings(model_id, unit_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_studio_type_updated ON studio_artifacts(artifact_type, updated_at DESC);
+"""
 
 SCHEMA_SQL = """
 -- 1. Schema version control
@@ -57,6 +66,7 @@ CREATE TABLE IF NOT EXISTS source_units (
     token_count  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_units_doc_page ON source_units(document_id, page_no, unit_index);
+CREATE INDEX IF NOT EXISTS idx_units_doc_idx ON source_units(document_id, unit_index);
 
 -- 4. SQLite FTS5 full-text search virtual table
 CREATE VIRTUAL TABLE IF NOT EXISTS source_units_fts USING fts5(
@@ -114,6 +124,7 @@ CREATE TABLE IF NOT EXISTS unit_embeddings (
     created_at  TEXT NOT NULL,
     PRIMARY KEY (unit_id, model_id)
 );
+CREATE INDEX IF NOT EXISTS idx_unit_embeddings_model ON unit_embeddings(model_id, unit_id);
 
 -- 9. Chat sessions and messages
 CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -122,6 +133,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS chat_messages (
     id                     TEXT PRIMARY KEY,
@@ -154,6 +166,7 @@ CREATE TABLE IF NOT EXISTS studio_artifacts (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_studio_type_updated ON studio_artifacts(artifact_type, updated_at DESC);
 
 -- 11. Token and cost tracking logs
 CREATE TABLE IF NOT EXISTS token_usage_logs (
@@ -175,14 +188,40 @@ def _apply_pragmas(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA synchronous = NORMAL;")
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute("PRAGMA temp_store = MEMORY;")
+    conn.execute("PRAGMA cache_size = -16000;")
+
+
+def _close_conns_finalizer(
+    lock: threading.Lock,
+    conns: set[sqlite3.Connection],
+) -> None:
+    with lock:
+        snapshot = list(conns)
+        conns.clear()
+    for conn in snapshot:
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 class NotebookDB:
-    """Thread-safe short-lived connection wrapper around <notebook_root>/.notebook/index.sqlite."""
+    """Thread-safe pooled connection wrapper around <notebook_root>/.notebook/index.sqlite."""
 
     def __init__(self, notebook_root: Path) -> None:
         self.notebook_root = notebook_root.resolve()
         self.db_path = self.notebook_root / ".notebook" / "index.sqlite"
+        self._local = threading.local()
+        self._conn_lock = threading.Lock()
+        self._all_conns: set[sqlite3.Connection] = set()
+        self._indexes_ensured = False
+        self._finalizer = weakref.finalize(
+            self,
+            _close_conns_finalizer,
+            self._conn_lock,
+            self._all_conns,
+        )
 
     def initialize(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,9 +229,33 @@ class NotebookDB:
             conn.executescript(SCHEMA_SQL)
             # Re-apply pragmas after executescript (which issues implicit commit)
             _apply_pragmas(conn)
+            self._indexes_ensured = True
 
-    @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def ensure_indexes(self) -> None:
+        """Create any newly added performance indexes idempotently on pre-existing DBs."""
+        if self._indexes_ensured or not self.db_path.exists():
+            return
+        with self._conn_lock:
+            if self._indexes_ensured:
+                return
+            self._indexes_ensured = True
+        try:
+            with self.connect() as conn:
+                conn.executescript(EXTRA_INDEXES_SQL)
+                _apply_pragmas(conn)
+        except sqlite3.OperationalError:
+            # Database has not had SCHEMA_SQL executed yet
+            self._indexes_ensured = False
+
+    def _get_conn(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        existing: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if existing is not None:
+            with self._conn_lock:
+                if existing in self._all_conns:
+                    return existing
+            self._local.conn = None
+
         conn = sqlite3.connect(
             str(self.db_path),
             timeout=5.0,
@@ -200,23 +263,77 @@ class NotebookDB:
             check_same_thread=False,
         )
         conn.row_factory = sqlite3.Row
+        _apply_pragmas(conn)
+        with self._conn_lock:
+            self._all_conns.add(conn)
+        self._local.conn = conn
+        return conn
+
+    def close_all(self) -> None:
+        """Run PRAGMA optimize and close all pooled SQLite connections across threads."""
+        with self._conn_lock:
+            snapshot = list(self._all_conns)
+            self._all_conns.clear()
+        self._local = threading.local()
+        for conn in snapshot:
+            try:
+                if not conn.in_transaction:
+                    conn.execute("PRAGMA optimize;")
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn = self._get_conn()
         try:
-            _apply_pragmas(conn)
             yield conn
-        finally:
-            conn.close()
+        except Exception:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+            raise
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        with self.connect() as conn:
+        conn = self._get_conn()
+        nested = bool(conn.in_transaction)
+        sp_name = ""
+        if nested:
+            depth = getattr(self._local, "tx_depth", 0) + 1
+            self._local.tx_depth = depth
+            sp_name = f"na_sp_{depth}"
+            conn.execute(f"SAVEPOINT {sp_name}")
+        else:
+            self._local.tx_depth = 0
             conn.execute("BEGIN IMMEDIATE")
-            try:
-                yield conn
+        try:
+            yield conn
+            if nested:
+                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            elif conn.in_transaction:
                 conn.execute("COMMIT")
-            except Exception:
-                if conn.in_transaction:
+        except Exception:
+            if nested:
+                try:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                except Exception:
+                    pass
+            elif conn.in_transaction:
+                try:
                     conn.execute("ROLLBACK")
-                raise
+                except Exception:
+                    pass
+            raise
+        finally:
+            if nested:
+                self._local.tx_depth = max(0, getattr(self._local, "tx_depth", 1) - 1)
 
     # ------------------------------------------------------------------
     # Stats & Scope helpers
@@ -363,65 +480,78 @@ class NotebookDB:
                 ),
             )
 
-            for u in units:
-                bbox_json = json.dumps(u["bbox"]) if u.get("bbox") is not None else None
-                conn.execute(
+            if units:
+                unit_rows = []
+                fts_rows = []
+                for u in units:
+                    bbox_json = json.dumps(u["bbox"]) if u.get("bbox") is not None else None
+                    unit_rows.append(
+                        (
+                            u["id"],
+                            document_id,
+                            u["anchor_code"],
+                            u["unit_index"],
+                            u["unit_type"],
+                            u["page_no"],
+                            u["heading_path"],
+                            bbox_json,
+                            u["content"],
+                            u["token_count"],
+                        )
+                    )
+                    fts_rows.append((u["id"], document_id, u["heading_path"], u["content"]))
+                conn.executemany(
                     """
                     INSERT INTO source_units (
                         id, document_id, anchor_code, unit_index, unit_type,
                         page_no, heading_path, bbox_json, content, token_count
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (
-                        u["id"],
-                        document_id,
-                        u["anchor_code"],
-                        u["unit_index"],
-                        u["unit_type"],
-                        u["page_no"],
-                        u["heading_path"],
-                        bbox_json,
-                        u["content"],
-                        u["token_count"],
-                    ),
+                    unit_rows,
                 )
-                conn.execute(
+                conn.executemany(
                     """
                     INSERT INTO source_units_fts (unit_id, document_id, heading_path, content)
                     VALUES (?, ?, ?, ?)
                     """,
-                    (u["id"], document_id, u["heading_path"], u["content"]),
+                    fts_rows,
                 )
 
-            for node in tree_nodes:
-                conn.execute(
+            if tree_nodes:
+                conn.executemany(
                     """
                     INSERT INTO doc_tree_nodes (
                         id, document_id, parent_id, title, level,
                         page_start, page_end, summary, token_count, sort_order
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (
-                        node["id"],
-                        document_id,
-                        node.get("parent_id"),
-                        node["title"],
-                        node["level"],
-                        node["page_start"],
-                        node["page_end"],
-                        node.get("summary", ""),
-                        node.get("token_count", 0),
-                        node.get("sort_order", 0),
-                    ),
+                    [
+                        (
+                            node["id"],
+                            document_id,
+                            node.get("parent_id"),
+                            node["title"],
+                            node["level"],
+                            node["page_start"],
+                            node["page_end"],
+                            node.get("summary", ""),
+                            node.get("token_count", 0),
+                            node.get("sort_order", 0),
+                        )
+                        for node in tree_nodes
+                    ],
                 )
 
-            for wl in wikilinks:
-                conn.execute(
+            if wikilinks:
+                conn.executemany(
                     """
                     INSERT INTO wikilinks (source_doc_id, target_raw, target_doc_id, context_snippet)
                     VALUES (?, ?, NULL, ?)
                     """,
-                    (document_id, wl["target_raw"], wl.get("context_snippet", "")),
+                    [
+                        (document_id, wl["target_raw"], wl.get("context_snippet", ""))
+                        for wl in wikilinks
+                    ],
                 )
 
             self._resolve_wikilinks_in_conn(conn)
@@ -444,6 +574,16 @@ class NotebookDB:
             conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
             self._resolve_wikilinks_in_conn(conn)
 
+    def get_document_shas_by_prefix(self, rel_path: str) -> list[str]:
+        """Collect distinct SHA-256 hashes for rel_path or folder prefix rel_path/."""
+        prefix_like = f"{rel_path}/%"
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT sha256 FROM documents WHERE (rel_path = ? OR rel_path LIKE ?) AND sha256 != ''",
+                (rel_path, prefix_like),
+            ).fetchall()
+        return [str(r["sha256"]) for r in rows if r["sha256"]]
+
     def delete_documents_by_prefix(self, rel_path: str) -> list[str]:
         """Delete exact rel_path or all child documents under folder prefix rel_path/."""
         prefix_like = f"{rel_path}/%"
@@ -453,10 +593,10 @@ class NotebookDB:
                 (rel_path, prefix_like),
             ).fetchall()
             doc_ids = [r["id"] for r in rows]
-            for doc_id in doc_ids:
-                conn.execute("DELETE FROM source_units_fts WHERE document_id = ?", (doc_id,))
-                conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             if doc_ids:
+                placeholders = ",".join("?" for _ in doc_ids)
+                conn.execute(f"DELETE FROM source_units_fts WHERE document_id IN ({placeholders})", doc_ids)
+                conn.execute(f"DELETE FROM documents WHERE id IN ({placeholders})", doc_ids)
                 self._resolve_wikilinks_in_conn(conn)
         return doc_ids
 
@@ -490,6 +630,31 @@ class NotebookDB:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
         return self._doc_row_to_dict(row) if row else None
+
+    def get_documents_by_ids(self, document_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Batch fetch documents by ID preserving an id -> doc dict mapping."""
+        unique_ids = list(dict.fromkeys(did for did in document_ids if did))
+        if not unique_ids:
+            return {}
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM documents WHERE id IN ({placeholders})",
+                unique_ids,
+            ).fetchall()
+        return {r["id"]: self._doc_row_to_dict(r) for r in rows}
+
+    def has_any_units(self, document_ids: list[str]) -> bool:
+        """Fast existence check avoiding full unit hydration/JSON parsing."""
+        if not document_ids:
+            return False
+        placeholders = ",".join("?" for _ in document_ids)
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT 1 FROM source_units WHERE document_id IN ({placeholders}) LIMIT 1",
+                document_ids,
+            ).fetchone()
+        return row is not None
 
     def get_document_by_rel_path(self, rel_path: str) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -637,9 +802,11 @@ class NotebookDB:
                     """,
                     [document_id, *sorted(processed_set)],
                 ).fetchall()
-                for r in old_rows:
-                    conn.execute("DELETE FROM source_units_fts WHERE unit_id = ?", (r["id"],))
-                    conn.execute("DELETE FROM source_units WHERE id = ?", (r["id"],))
+                old_ids = [r["id"] for r in old_rows]
+                if old_ids:
+                    id_ph = ",".join("?" for _ in old_ids)
+                    conn.execute(f"DELETE FROM source_units_fts WHERE unit_id IN ({id_ph})", old_ids)
+                    conn.execute(f"DELETE FROM source_units WHERE id IN ({id_ph})", old_ids)
 
             max_idx_row = conn.execute(
                 "SELECT COALESCE(MAX(unit_index), -1) AS max_idx FROM source_units WHERE document_id = ?",
@@ -647,38 +814,47 @@ class NotebookDB:
             ).fetchone()
             next_idx = int(max_idx_row["max_idx"]) + 1
 
-            for u in vision_units:
-                unit_id = u["id"]
-                conn.execute("DELETE FROM source_units_fts WHERE unit_id = ?", (unit_id,))
-                conn.execute("DELETE FROM source_units WHERE id = ?", (unit_id,))
-                bbox_json = json.dumps(u["bbox"]) if u.get("bbox") is not None else None
-                conn.execute(
+            if vision_units:
+                new_ids = [u["id"] for u in vision_units]
+                nid_ph = ",".join("?" for _ in new_ids)
+                conn.execute(f"DELETE FROM source_units_fts WHERE unit_id IN ({nid_ph})", new_ids)
+                conn.execute(f"DELETE FROM source_units WHERE id IN ({nid_ph})", new_ids)
+                unit_rows = []
+                fts_rows = []
+                for u in vision_units:
+                    unit_id = u["id"]
+                    bbox_json = json.dumps(u["bbox"]) if u.get("bbox") is not None else None
+                    unit_rows.append(
+                        (
+                            unit_id,
+                            document_id,
+                            u["anchor_code"],
+                            next_idx,
+                            int(u["page_no"]),
+                            u.get("heading_path", ""),
+                            bbox_json,
+                            u["content"],
+                            int(u["token_count"]),
+                        )
+                    )
+                    fts_rows.append((unit_id, document_id, u.get("heading_path", ""), u["content"]))
+                    next_idx += 1
+                conn.executemany(
                     """
                     INSERT INTO source_units (
                         id, document_id, anchor_code, unit_index, unit_type,
                         page_no, heading_path, bbox_json, content, token_count
                     ) VALUES (?, ?, ?, ?, 'vision_desc', ?, ?, ?, ?, ?)
                     """,
-                    (
-                        unit_id,
-                        document_id,
-                        u["anchor_code"],
-                        next_idx,
-                        int(u["page_no"]),
-                        u.get("heading_path", ""),
-                        bbox_json,
-                        u["content"],
-                        int(u["token_count"]),
-                    ),
+                    unit_rows,
                 )
-                conn.execute(
+                conn.executemany(
                     """
                     INSERT INTO source_units_fts (unit_id, document_id, heading_path, content)
                     VALUES (?, ?, ?, ?)
                     """,
-                    (unit_id, document_id, u.get("heading_path", ""), u["content"]),
+                    fts_rows,
                 )
-                next_idx += 1
 
             total_tok_row = conn.execute(
                 "SELECT COALESCE(SUM(token_count), 0) AS total FROM source_units WHERE document_id = ?",
@@ -734,6 +910,106 @@ class NotebookDB:
             item["document_rel_path"] = r["document_rel_path"]
             result.append(item)
         return result
+
+    def list_page_summary_units(self, document_id: str) -> list[dict[str, Any]]:
+        """Return lightweight 1-unit-per-page summaries plus any speaker notes for fast viewer init."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                WITH ranked AS (
+                    SELECT id, document_id, anchor_code, unit_index, unit_type, page_no,
+                           heading_path, SUBSTR(content, 1, 240) AS content, token_count,
+                           ROW_NUMBER() OVER (PARTITION BY page_no ORDER BY unit_index ASC) AS rn
+                    FROM source_units
+                    WHERE document_id = ?
+                )
+                SELECT id, document_id, anchor_code, unit_index, unit_type, page_no,
+                       heading_path, NULL AS bbox_json, content, token_count
+                FROM ranked
+                WHERE rn = 1 OR unit_type = 'slide_notes'
+                ORDER BY unit_index ASC
+                """,
+                (document_id,),
+            ).fetchall()
+        return [self._unit_row_to_dict(r) for r in rows]
+
+    def list_units_by_doc_indices(self, pairs: list[tuple[str, int]]) -> list[dict[str, Any]]:
+        """Fetch only specific (document_id, unit_index) rows instead of scanning all scoped units."""
+        by_doc: dict[str, set[int]] = {}
+        for doc_id, idx in pairs:
+            if doc_id and idx >= 0:
+                by_doc.setdefault(doc_id, set()).add(int(idx))
+        if not by_doc:
+            return []
+        result: list[dict[str, Any]] = []
+        with self.connect() as conn:
+            for doc_id, idx_set in by_doc.items():
+                sorted_idx = sorted(idx_set)
+                placeholders = ",".join("?" for _ in sorted_idx)
+                rows = conn.execute(
+                    f"""
+                    SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                           d.rel_path AS document_rel_path
+                    FROM source_units u
+                    JOIN documents d ON d.id = u.document_id
+                    WHERE u.document_id = ? AND u.unit_index IN ({placeholders})
+                    ORDER BY u.unit_index ASC
+                    """,
+                    [doc_id, *sorted_idx],
+                ).fetchall()
+                for r in rows:
+                    item = self._unit_row_to_dict(r)
+                    item["document_name"] = r["document_name"]
+                    item["document_file_ext"] = r["document_file_ext"]
+                    item["document_rel_path"] = r["document_rel_path"]
+                    result.append(item)
+        return result
+
+    def list_units_by_ids(self, unit_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Batch hydrate specific winning source_units with document metadata."""
+        unique_ids = list(dict.fromkeys(uid for uid in unit_ids if uid))
+        if not unique_ids:
+            return {}
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                       d.rel_path AS document_rel_path
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
+                WHERE u.id IN ({placeholders})
+                """,
+                unique_ids,
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            item = self._unit_row_to_dict(r)
+            item["document_name"] = r["document_name"]
+            item["document_file_ext"] = r["document_file_ext"]
+            item["document_rel_path"] = r["document_rel_path"]
+            out[r["id"]] = item
+        return out
+
+    def cleanup_orphan_vision_cache(self, doc_sha256: str) -> list[str]:
+        """Remove vision_cache rows for a SHA-256 no longer referenced by any document and return image paths."""
+        if not doc_sha256:
+            return []
+        with self.transaction() as conn:
+            still_used = conn.execute(
+                "SELECT 1 FROM documents WHERE sha256 = ? LIMIT 1",
+                (doc_sha256,),
+            ).fetchone()
+            if still_used is not None:
+                return []
+            rows = conn.execute(
+                "SELECT image_rel_path FROM vision_cache WHERE doc_sha256 = ?",
+                (doc_sha256,),
+            ).fetchall()
+            rel_paths = [str(r["image_rel_path"]) for r in rows if r["image_rel_path"]]
+            if rows:
+                conn.execute("DELETE FROM vision_cache WHERE doc_sha256 = ?", (doc_sha256,))
+        return rel_paths
 
     def set_scope(self, source_ids: list[str], zero_loss_token_limit: int = 48000) -> dict[str, Any]:
         now = utc_now_iso()
@@ -902,6 +1178,38 @@ class NotebookDB:
             item["document_rel_path"] = r["document_rel_path"]
             result.append(item)
         return result
+
+    def list_unit_embedding_blobs_for_documents(
+        self,
+        *,
+        document_ids: list[str],
+        model_id: str,
+    ) -> list[tuple[str, str, int, int, bytes]]:
+        """Fetch only compact (unit_id, document_id, unit_index, dim, vector_blob) tuples without text hydration."""
+        if not document_ids or not model_id:
+            return []
+        placeholders = ",".join("?" for _ in document_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT u.id AS unit_id, u.document_id, u.unit_index, e.dim, e.vector_blob
+                FROM unit_embeddings e
+                JOIN source_units u ON u.id = e.unit_id
+                WHERE e.model_id = ?
+                  AND u.document_id IN ({placeholders})
+                """,
+                [model_id, *document_ids],
+            ).fetchall()
+        return [
+            (
+                str(r["unit_id"]),
+                str(r["document_id"]),
+                int(r["unit_index"]),
+                int(r["dim"]),
+                bytes(r["vector_blob"]),
+            )
+            for r in rows
+        ]
 
     def list_unit_embeddings_for_documents(
         self,
@@ -1078,10 +1386,34 @@ class NotebookDB:
             ).fetchall()
         return [self._msg_row_to_dict(r) for r in rows]
 
+    def list_recent_messages(self, session_id: str, limit: int = 7) -> list[dict[str, Any]]:
+        """Fetch only the last N messages in chronological ascending order."""
+        safe_limit = max(1, int(limit))
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (session_id, safe_limit),
+            ).fetchall()
+        rows.reverse()
+        return [self._msg_row_to_dict(r) for r in rows]
+
     def get_message(self, message_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM chat_messages WHERE id = ?", (message_id,)).fetchone()
         return self._msg_row_to_dict(row) if row else None
+
+    def get_messages_by_ids(self, message_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Batch fetch chat messages by ID."""
+        unique_ids = list(dict.fromkeys(mid for mid in message_ids if mid))
+        if not unique_ids:
+            return {}
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM chat_messages WHERE id IN ({placeholders})",
+                unique_ids,
+            ).fetchall()
+        return {r["id"]: self._msg_row_to_dict(r) for r in rows}
 
     def log_token_usage(
         self,
@@ -1154,13 +1486,17 @@ class NotebookDB:
             by_key[d["name"].lower()] = d["id"]
             by_key.setdefault(stem, d["id"])
 
-        links = conn.execute("SELECT id, target_raw FROM wikilinks").fetchall()
+        links = conn.execute("SELECT id, target_raw, target_doc_id FROM wikilinks").fetchall()
+        updates: list[tuple[str | None, int]] = []
         for wl in links:
             raw = wl["target_raw"].split("|", 1)[0].split("#", 1)[0].strip().lower()
             target_id = by_key.get(raw) or by_key.get(f"notes/{raw}")
-            conn.execute(
+            if target_id != wl["target_doc_id"]:
+                updates.append((target_id, wl["id"]))
+        if updates:
+            conn.executemany(
                 "UPDATE wikilinks SET target_doc_id = ? WHERE id = ?",
-                (target_id, wl["id"]),
+                updates,
             )
 
     # ------------------------------------------------------------------

@@ -253,9 +253,12 @@ function computeStableLayout(
   return out;
 }
 
+const EMPTY_GRAPH_NODES: GraphNode[] = [];
+const EMPTY_GRAPH_EDGES: GraphEdge[] = [];
+
 export function GraphView({ notebookId }: GraphViewProps) {
   const queryClient = useQueryClient();
-  const { openDocumentTab, toggleSplitView } = useWorkbenchStore();
+  const { openDocumentTab, toggleSplitView } = useWorkbenchStore.getState();
   const { ref: containerRef, width: containerWidth } = useContainerWidth(760);
   const svgWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -292,22 +295,45 @@ export function GraphView({ notebookId }: GraphViewProps) {
     | null
   >(null);
 
+  const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
+  const panRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(panRafRef.current);
+      }
+    };
+  }, []);
+
   const graphQuery = useQuery({
-    queryKey: ['graph', notebookId, { showSources, showStudio, showUnresolved }],
+    queryKey: ['graph', notebookId],
     queryFn: () =>
       fetchNotebookGraph(notebookId, {
-        include_sources: showSources,
-        include_studio: showStudio,
-        include_unresolved: showUnresolved,
+        include_sources: true,
+        include_studio: true,
+        include_unresolved: true,
       }),
   });
 
-  // Apply client-side note toggle cleanly so all 4 filter pills work symmetrically
+  const allNodes = graphQuery.data?.nodes ?? EMPTY_GRAPH_NODES;
+  const allEdges = graphQuery.data?.edges ?? EMPTY_GRAPH_EDGES;
+
+  // Compute settled layout only when full notebook graph topology changes (never on filter toggle)
+  useEffect(() => {
+    setPositions((prev) => computeStableLayout(allNodes, allEdges, prev));
+  }, [allNodes, allEdges]);
+
+  // Apply client-side filters uniformly across all 4 node types while preserving positions
   const visibleNodes = useMemo(() => {
-    const raw = graphQuery.data?.nodes ?? [];
-    if (showNotes) return raw;
-    return raw.filter((n) => n.kind !== 'note');
-  }, [graphQuery.data?.nodes, showNotes]);
+    return allNodes.filter((n) => {
+      if (n.kind === 'note' && !showNotes) return false;
+      if (n.kind === 'source' && !showSources) return false;
+      if (n.kind === 'studio' && !showStudio) return false;
+      if (n.kind === 'unresolved' && !showUnresolved) return false;
+      return true;
+    });
+  }, [allNodes, showNotes, showSources, showStudio, showUnresolved]);
 
   const visibleNodeMap = useMemo(
     () => new Map<string, GraphNode>(visibleNodes.map((n) => [n.id, n])),
@@ -315,14 +341,8 @@ export function GraphView({ notebookId }: GraphViewProps) {
   );
 
   const visibleEdges = useMemo(() => {
-    const raw = graphQuery.data?.edges ?? [];
-    return raw.filter((e) => visibleNodeMap.has(e.source) && visibleNodeMap.has(e.target));
-  }, [graphQuery.data?.edges, visibleNodeMap]);
-
-  // Recompute settled positions when graph topology changes
-  useEffect(() => {
-    setPositions((prev) => computeStableLayout(visibleNodes, visibleEdges, prev));
-  }, [visibleNodes, visibleEdges]);
+    return allEdges.filter((e) => visibleNodeMap.has(e.source) && visibleNodeMap.has(e.target));
+  }, [allEdges, visibleNodeMap]);
 
   // Fit graph into viewport nicely
   const fitToViewport = (posMap: Record<string, SimNode> = positions) => {
@@ -535,7 +555,20 @@ export function GraphView({ notebookId }: GraphViewProps) {
     const dx = cx - drag.startClientX;
     const dy = cy - drag.startClientY;
     if (drag.mode === 'pan') {
-      setPan({ x: drag.originPanX + dx, y: drag.originPanY + dy });
+      const nextPan = { x: drag.originPanX + dx, y: drag.originPanY + dy };
+      pendingPanRef.current = nextPan;
+      if (typeof requestAnimationFrame !== 'function') {
+        pendingPanRef.current = null;
+        setPan(nextPan);
+      } else if (panRafRef.current === null) {
+        panRafRef.current = requestAnimationFrame(() => {
+          panRafRef.current = null;
+          if (pendingPanRef.current) {
+            setPan(pendingPanRef.current);
+            pendingPanRef.current = null;
+          }
+        });
+      }
     } else if (drag.mode === 'node') {
       if (Math.hypot(dx, dy) >= 4) {
         drag.moved = true;
@@ -557,6 +590,14 @@ export function GraphView({ notebookId }: GraphViewProps) {
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    if (pendingPanRef.current) {
+      setPan(pendingPanRef.current);
+      pendingPanRef.current = null;
+    }
     const drag = dragStateRef.current;
     dragStateRef.current = null;
     if (!drag) return;

@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
 融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.6-2563EB.svg)](#路线图)
+[![Version](https://img.shields.io/badge/version-v0.0.7-2563EB.svg)](#路线图)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
@@ -24,7 +24,7 @@
 
 - **两级统一桌面体验**：启动即见 **Level 1 Notebook 大厅**（卡片网格、标签/置顶筛选与跨本 `Ctrl+K` 全局检索），点击平滑进入 **Level 2 单本 IDE 式三栏工作台**；各 Notebook 索引、对话与 Studio 产物物理隔离，杜绝跨库串味。
 - **工程化本地目录树与双链关系图谱（Local-First · 离线完整可用）**：所有原始资料（`sources/`）、Markdown 笔记（`notes/`）与 Studio 产物（`studio/`）均以真实文件落盘，天然兼容 Obsidian 直接打开与 Git 管理；SQLite（WAL + FTS5 trigram）仅作单本可重建索引库，配合 Tauri `notify` 实时监听磁盘文件变动；内置 100% 离线可用的 **Obsidian 双链关系图谱（Graph View）**，聚合笔记 `[[双链]]`、来源资料、Studio 溯源与未建孤立节点，支持缩放拖拽、一阶邻居高亮、筛选直达与孤立双链一键建档。
-- **多格式文档解析与高保真原生预览**：原生解析电子版 **PDF**（虚拟化按需渲染 + 自适应宽度 Fit-Width + 章节/页码目录）、**Word（`.docx`）**（标题层级与 Markdown 表格）、**PPT（`.pptx`）**（自动探测本机 PowerPoint / WPS / LibreOffice 隔离无窗导出 SHA-256 缓存高保真所见即所得幻灯片，同时提取全部内嵌配图支持灯箱放大与结构化图文视图无缝切换）与 **Markdown（`.md`）**（Frontmatter 与 `[[双链]]`）；支持 Tauri 2.0 操作系统原生文件拖拽直接导入左栏。
+- **多格式文档解析与高保真原生预览**：原生解析电子版 **PDF**（虚拟化按需渲染 + 自适应宽度 Fit-Width + 章节/页码目录）、**Word（`.docx`）**（标题层级与 Markdown 表格）、**PPT（`.pptx`）**（支持自包含裁剪内置 LibreOffice 无头渲染引擎，独占导出 SHA-256 缓存高保真幻灯片，脱离宿主机 Office/WPS 依赖；同步提取跨页去重内嵌配图支持灯箱放大与结构化图文视图无缝切换）与 **Markdown（`.md`）**（Frontmatter 与 `[[双链]]`）；支持 Tauri 2.0 操作系统原生文件拖拽直接导入左栏。
 - **三层极低幻觉溯源（Strict Grounding）**：左侧工程树显式勾选来源作用域（Source Scope）；回答严格限定在勾选文件内，支持 **Zero-Loss 全量原文直注 ↔ PageIndex 目录树多步翻页 + FTS5 / 可选 Embedding RRF 混合召回** 自适应切换（可选配置大厂 Embedding API，纯标准库余弦相似度计算且向量全存本机 SQLite，未配置或离线异常时 100% 零调用无感回退本地 FTS5）、**页级聚合锚点与出处去重**（点击 `[1]` 气泡联动中栏柔和整页定位高亮，拒绝同页刷屏）、独立无延迟 `ChatComposer` 输入区，以及可选 **`rag-critic` 严苛核查审计**与无依据强制拒答。
 - **Studio 产物三件套（四画布实时交互 + 自定义母版）**：
   - **深度研读报告**：两阶段大纲审阅编辑 → 分节流式溯源撰写 → 一键导出规整 `.docx` / `.pdf` 或转存为 Obsidian 笔记；
@@ -34,7 +34,7 @@
   - 顶栏清晰分离 **应用设置**（外观主题、工作区目录、低幻觉与视觉默认阈值）与 **大模型设置**（已建模型列表、任务槽位路由、Token 用量与预估费用）；
   - 大模型配置采用 **已建列表 → `+ 新建大模型设置` 选择厂商 → 输入 Key 实时拉取可用模型（`/models/fetch`，自动区分对话/推理/音频/向量类别）→ 下拉选定模型测试连通 → 保存** 流畅向导；
   - 原生适配 **DeepSeek**、**小米 MiMo**（支持按量与 Token Plan 双端点一键切换及 `api-key` + `Bearer` 双鉴权头，支持同厂商多实例配置）、**OpenAI / ChatGPT** 及任意 OpenAI-Compatible 端点；全部密钥通过 `keyring` 加密托管于 **Windows Credential Manager（系统凭据管理器）**，磁盘零明文存储。
-- **Apple 极简 × 中国水墨桌面交互**：全局舒适**宋体**字阶、浅色「宣纸素墨」与深色「松烟夜墨」双主题（毛玻璃层次 + 远山淡墨与朱砂印章点缀）、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、卡片展开水墨过渡幕布与**纯 GPU 合成层工作台直缩回卡退场动效**、窄窗中栏自动自适应，以及 PDF `IntersectionObserver` 虚拟化与离屏 Canvas 内存回收。
+- **Apple 极简 × 中国水墨桌面交互与个性化视觉**：高保真 3D 立体矢量 SVG 文件类型徽章（`PDF` / `DOCX` / `PPTX` / `MD` / `XLSX` / Studio 全系列统一）、全局舒适**宋体**字阶与应用设置三档实时字号/图标缩放（标准 `15px` / 舒适大号 `16.5px` 默认 / 特大号 `18px`）、浅色「宣纸素墨」与深色「松烟夜墨」双主题、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、卡片展开水墨过渡幕布与**纯 GPU 合成层工作台直缩回卡退场动效**、窄窗中栏自动自适应，以及全栈时间/空间性能优化（SQLite 线程连接池、`keyring` 进程内缓存、`math.sumprod` 向量加速、流式 `rAF` 批合并、共享 `IntersectionObserver` 与 PDF 离屏回收）。
 
 ---
 
@@ -93,14 +93,15 @@ flowchart LR
     │   ├── pyproject.toml        # 后端依赖声明
     │   ├── app/                  # api (+ graph) / agent (grounded + critic) / core / parsers (+ pptx_renderer)
     │   │                         # providers (+ /models/fetch·embeddings) / retrieval (+ tree_navigator·hybrid_search) / storage / studio (+ templates)
-    │   └── tests/                # pytest 自动化测试套件 (71 tests)
+    │   ├── scripts/              # 可复用构建脚本（含 bundle_libreoffice.py 裁剪内置 PPTX 渲染运行时）
+    │   └── tests/                # pytest 自动化测试套件 (78 tests)
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
-        ├── index.html            # 内联 B3 手写闪光开屏动画与自适应 Favicon
+        ├── index.html            # 内联 B3 手写闪光开屏动画、防闪烁主题/字号档位脚本与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo (light / dark / favicon)
-        ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / Apple × 水墨双主题
-        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (51 tests)
-        └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / cargo test) 与多尺寸 Windows 图标 (.png / .ico)
+        ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / 3D 矢量文件徽章 / 三档缩放
+        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (58 tests)
+        └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / 3 cargo tests) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
 ---
@@ -125,8 +126,11 @@ conda activate NAenv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 
-# 运行后端全量自动化测试 (71 tests)
+# 运行后端全量自动化测试 (78 tests)
 python -m pytest -v
+
+# 可选：从本机 LibreOffice 裁剪生成内置无头 PPTX 渲染引擎（落地至 gitignored 的 vendor/libreoffice）
+python scripts/bundle_libreoffice.py --source "<path-to-libreoffice>"
 
 # 启动本地开发服务（支持热重载与 Swagger 调试）
 $env:NOTEBOOK_DEV_MODE="1"
@@ -154,7 +158,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、51 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、58 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -185,6 +189,11 @@ npm run verify
   - Apple 极简 × 中国水墨双主题（宣纸素墨 / 松烟夜墨）与全局舒适宋体字阶、放大右键与下拉菜单、窄窗中栏 Fit-Width 自适应与侧栏智能收折；
   - Tauri 2.0 系统原生文件拖拽入栏、未配 API Key 统一朱砂告警拦截、Studio 弹窗留空与自由键盘输入页数、独立 `ChatComposer` 零卡顿输入并发送即时清空；
   - Windows 原生零打包高保真 PPT 预览（PowerPoint COM → WPS → LibreOffice → 优雅降级 + SHA-256 缓存 + 40 图提取灯箱）、页级聚合出处去重、卡片展卷入案与纯 GPU 合成层工作台直接收回入卡动效、实底统一右键菜单，以及 PDF `IntersectionObserver` 虚拟化内存优化（后端 `71` + 前端 `51` + Rust `1` 自动化测试全通）。
+- [x] **全栈性能优化、3D 矢量图标、三档字号缩放与内置 PPTX 引擎（`v0.0.7`）**：
+  - **全栈时空性能优化**：后端落地 `keyring` 进程内缓存、SQLite 线程级连接池与复合索引、两阶段 `math.sumprod` 向量加速（6.1× 提速）、PPTX 跨页配图 SHA-256 去重、`SelectiveGZipMiddleware`（跳过 SSE）与 `mode=units` 预览瘦身；前端落地 `requestAnimationFrame` 流式增量批合并、CodeMirror 实例免销毁复用、`mockAdapter` 生产按需动态分包、共享 `IntersectionObserver` 与 Rust Watcher 事件合并防抖；
+  - **高保真 3D 矢量 SVG 文件徽章**：全新 `<FileTypeBadgeIcon />` 全面替换目录树、标签栏、预览顶栏、溯源芯片与全局搜索的文件图标；
+  - **全局字号/图标抬升与三档缩放切换**：根字号由固定 `14px` 升级为三档 `rem` 体系（默认 **舒适大号 `16.5px`**，支持「应用设置」实时切换 **标准 `15px` / 舒适大号 `16.5px` / 特大号 `18px`** 并前后端持久化）；
+  - **内置自包含裁剪 LibreOffice PPTX 引擎**：新增 `scripts/bundle_libreoffice.py` 精确裁剪非 Impress 组件（684 MB → 364 MB，缩减 46.8%），运行时独占内置引擎渲染 PPTX，不再依赖宿主机 PowerPoint / WPS / 系统 LibreOffice（后端 `78` + 前端 `58` + Rust `3` 自动化测试全通）。
 - [ ] **Phase 3B（独立 Windows `.exe` 交付）**：后端冻结入口与用户可写默认工作区、Python Sidecar 守护封装（动态端口 / 随机 Token / Windows Job Object）与独立 Windows `.exe`（NSIS/MSI）安装包构建与装机验收。
 
 ---

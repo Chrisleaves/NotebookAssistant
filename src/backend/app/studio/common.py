@@ -69,7 +69,9 @@ def resolve_studio_source_ids(
             "请至少勾选一份已解析完成的来源文档后再生成 Studio 产物",
             status_code=400,
         )
-    valid = [doc_id for doc_id in dict.fromkeys(ids) if db.get_document(doc_id) is not None]
+    unique_ids = list(dict.fromkeys(ids))
+    doc_map = db.get_documents_by_ids(unique_ids)
+    valid = [doc_id for doc_id in unique_ids if doc_id in doc_map]
     if not valid:
         raise AppError(
             ErrorCode.SOURCE_NOT_FOUND,

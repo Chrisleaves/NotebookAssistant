@@ -246,7 +246,8 @@ async def generate_cards_or_mindmap_stream(
         },
     )
 
-    docs = [d for sid in source_ids if (d := db.get_document(sid)) is not None]
+    doc_map = db.get_documents_by_ids(source_ids)
+    docs = [doc_map[sid] for sid in dict.fromkeys(source_ids) if sid in doc_map]
     valid_ids = [d["id"] for d in docs]
     total_tokens = sum(int(d["token_count"] or 0) for d in docs)
     grounding_mode = choose_grounding_mode(total_tokens, zero_loss_token_limit)

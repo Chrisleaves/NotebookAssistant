@@ -203,12 +203,13 @@ def pack_scoped_context(
     include_scanned_page_placeholders: bool = False,
 ) -> PackedContext:
     """Pack only units belonging to scoped_source_ids into a page-aggregated prompt context."""
+    doc_map = db.get_documents_by_ids(scoped_source_ids)
     docs: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for doc_id in scoped_source_ids:
         if doc_id in seen_ids:
             continue
-        doc = db.get_document(doc_id)
+        doc = doc_map.get(doc_id)
         if doc is not None:
             seen_ids.add(doc_id)
             docs.append(doc)
@@ -239,10 +240,20 @@ def pack_scoped_context(
                 selected_units.append(u)
                 budget -= u["token_count"]
         else:
-            all_scoped = db.list_units_for_documents(valid_ids)
             by_doc_idx: dict[tuple[str, int], dict[str, Any]] = {
-                (u["document_id"], u["unit_index"]): u for u in all_scoped
+                (h["document_id"], int(h["unit_index"])): h for h in hits
             }
+            missing_pairs: list[tuple[str, int]] = []
+            for h in hits:
+                doc_id = h["document_id"]
+                u_idx = int(h["unit_index"])
+                for offset in (-1, 1):
+                    cand_idx = u_idx + offset
+                    if cand_idx >= 0 and (doc_id, cand_idx) not in by_doc_idx:
+                        missing_pairs.append((doc_id, cand_idx))
+            for u in db.list_units_by_doc_indices(missing_pairs):
+                by_doc_idx[(u["document_id"], int(u["unit_index"]))] = u
+
             picked: dict[str, dict[str, Any]] = {}
             used_tokens = 0
             for hit in hits:

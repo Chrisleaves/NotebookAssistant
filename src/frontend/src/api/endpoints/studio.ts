@@ -1,7 +1,7 @@
 import { apiRequest } from '@/api/client';
 import { streamSse } from '@/api/sse';
 import { getBackendConfig } from '@/api/tauriBridge';
-import { mockAdapter } from '@/api/mockAdapter';
+import { getMockAdapter } from '@/api/loadMockAdapter';
 import type {
   CardItem,
   CardsGenerateRequest,
@@ -236,7 +236,7 @@ export async function listStudioArtifacts(
   type?: StudioArtifactType
 ): Promise<{ items: StudioArtifactSummary[] }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.listStudioArtifacts(notebookId, type);
+  if (cfg.use_mock) return (await getMockAdapter()).listStudioArtifacts(notebookId, type);
   const qs = type ? `?type=${encodeURIComponent(type)}` : '';
   return apiRequest<{ items: StudioArtifactSummary[] }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/artifacts${qs}`
@@ -249,7 +249,7 @@ export async function getStudioArtifact(
 ): Promise<StudioArtifactDetail> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) {
-    const raw = await mockAdapter.getStudioArtifact(notebookId, artifactId);
+    const raw = await (await getMockAdapter()).getStudioArtifact(notebookId, artifactId);
     return parseArtifactDetailContent(raw);
   }
   const raw = await apiRequest<StudioArtifactDetail>(
@@ -263,7 +263,7 @@ export async function deleteStudioArtifact(
   artifactId: string
 ): Promise<{ deleted: boolean }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.deleteStudioArtifact(notebookId, artifactId);
+  if (cfg.use_mock) return (await getMockAdapter()).deleteStudioArtifact(notebookId, artifactId);
   return apiRequest<{ deleted: boolean }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/artifacts/${encodeURIComponent(artifactId)}`,
     { method: 'DELETE' }
@@ -275,7 +275,7 @@ export async function promoteArtifactToNote(
   artifactId: string
 ): Promise<{ document_id: string; rel_path: string }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.promoteArtifactToNote(notebookId, artifactId);
+  if (cfg.use_mock) return (await getMockAdapter()).promoteArtifactToNote(notebookId, artifactId);
   return apiRequest<{ document_id: string; rel_path: string }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/artifacts/${encodeURIComponent(artifactId)}/promote-to-note`,
     { method: 'POST' }
@@ -289,7 +289,7 @@ export async function generateReportOutline(
   payload: ReportOutlineRequest
 ): Promise<ReportOutlineResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.generateReportOutline(notebookId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).generateReportOutline(notebookId, payload);
   return apiRequest<ReportOutlineResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/reports/outline`,
     { method: 'POST', body: payload }
@@ -304,7 +304,7 @@ export async function streamReportGenerate(
 ): Promise<void> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) {
-    return mockAdapter.streamReportGenerate(notebookId, payload, onEvent, signal);
+    return (await getMockAdapter()).streamReportGenerate(notebookId, payload, onEvent, signal);
   }
   const url = `${cfg.base_url.replace(/\/$/, '')}/api/v1/notebooks/${encodeURIComponent(
     notebookId
@@ -337,7 +337,7 @@ export async function exportReport(
   format: 'docx' | 'pdf' = 'docx'
 ): Promise<ReportExportResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.exportReport(notebookId, artifactId, format);
+  if (cfg.use_mock) return (await getMockAdapter()).exportReport(notebookId, artifactId, format);
   return apiRequest<ReportExportResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/reports/${encodeURIComponent(
       artifactId
@@ -356,7 +356,7 @@ export async function streamDeckGenerate(
 ): Promise<void> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) {
-    return mockAdapter.streamDeckGenerate(notebookId, payload, onEvent, signal);
+    return (await getMockAdapter()).streamDeckGenerate(notebookId, payload, onEvent, signal);
   }
   const url = `${cfg.base_url.replace(/\/$/, '')}/api/v1/notebooks/${encodeURIComponent(
     notebookId
@@ -388,7 +388,7 @@ export async function saveDeck(
   deck: DeckSchema
 ): Promise<DeckSchema> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.saveDeck(notebookId, artifactId, deck);
+  if (cfg.use_mock) return (await getMockAdapter()).saveDeck(notebookId, artifactId, deck);
   const payload = {
     ...deck,
     slides: deck.slides.map((s) => {
@@ -426,7 +426,7 @@ export async function regenerateDeckSlide(
   payload: RegenerateSlideRequest
 ): Promise<DeckSlide> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.regenerateDeckSlide(notebookId, artifactId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).regenerateDeckSlide(notebookId, artifactId, payload);
   const raw = await apiRequest<unknown>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/decks/${encodeURIComponent(
       artifactId
@@ -451,7 +451,7 @@ export async function exportDeckPptx(
           }
         : { template_id: null, template_path: null };
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.exportDeckPptx(notebookId, artifactId, body);
+  if (cfg.use_mock) return (await getMockAdapter()).exportDeckPptx(notebookId, artifactId, body);
   return apiRequest<ExportPptxResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/decks/${encodeURIComponent(
       artifactId
@@ -466,7 +466,7 @@ export async function listPptxTemplates(
   notebookId: string
 ): Promise<{ items: PptxTemplateItem[] }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.listPptxTemplates(notebookId);
+  if (cfg.use_mock) return (await getMockAdapter()).listPptxTemplates(notebookId);
   return apiRequest<{ items: PptxTemplateItem[] }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates`
   );
@@ -478,7 +478,7 @@ export async function uploadPptxTemplate(
   name?: string
 ): Promise<PptxTemplateItem> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.uploadPptxTemplate(notebookId, file, name);
+  if (cfg.use_mock) return (await getMockAdapter()).uploadPptxTemplate(notebookId, file, name);
   const formData = new FormData();
   formData.append('file', file);
   if (name?.trim()) formData.append('name', name.trim());
@@ -494,7 +494,7 @@ export async function importPptxTemplate(
   name?: string
 ): Promise<PptxTemplateItem> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.importPptxTemplate(notebookId, filePath, name);
+  if (cfg.use_mock) return (await getMockAdapter()).importPptxTemplate(notebookId, filePath, name);
   return apiRequest<PptxTemplateItem>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates/import`,
     {
@@ -510,7 +510,7 @@ export async function deletePptxTemplate(
   permanent = false
 ): Promise<{ id: string; deleted: boolean }> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.deletePptxTemplate(notebookId, templateId);
+  if (cfg.use_mock) return (await getMockAdapter()).deletePptxTemplate(notebookId, templateId);
   return apiRequest<{ id: string; deleted: boolean }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/templates/${encodeURIComponent(
       templateId
@@ -529,7 +529,7 @@ export async function streamCardsGenerate(
 ): Promise<void> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) {
-    return mockAdapter.streamCardsGenerate(notebookId, payload, onEvent, signal);
+    return (await getMockAdapter()).streamCardsGenerate(notebookId, payload, onEvent, signal);
   }
   const url = `${cfg.base_url.replace(/\/$/, '')}/api/v1/notebooks/${encodeURIComponent(
     notebookId

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,47 @@ router = APIRouter(
 _CITATION_CONTEXT_RE = re.compile(r"(^\s*-\s*\[\d+\]|第\s*\d+\s*页|`S\d+-|\*\*[^*]+\.[A-Za-z0-9]{2,5}\*\*)")
 _BOLD_DOC_REF_RE = re.compile(r"\*\*([^*\r\n]+?\.[A-Za-z0-9]{2,5})\*\*")
 _REF_HEADING_RE = re.compile(r"^#{1,3}\s*参考出处\s*$")
+
+_NOTE_PARSE_CACHE_LOCK = threading.Lock()
+_NOTE_PARSE_CACHE: dict[
+    tuple[str, int],
+    tuple[str | None, str | None, list[tuple[str, str]]],
+] = {}
+_NOTE_PARSE_CACHE_MAX = 512
+
+
+def _parse_note_citation_hints(
+    abs_note: Path,
+    mtime_ns: int,
+) -> tuple[str | None, str | None, list[tuple[str, str]]]:
+    """Extract (source_message_id, studio_artifact_id, [(doc_name_lower, ref_line), ...]) cached by mtime_ns."""
+    cache_key = (str(abs_note), mtime_ns)
+    with _NOTE_PARSE_CACHE_LOCK:
+        cached = _NOTE_PARSE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    raw_text = abs_note.read_text(encoding="utf-8", errors="ignore")
+    meta, body, _ = extract_frontmatter_and_body(raw_text)
+
+    raw_msg = meta.get("source_message_id")
+    src_msg_id = raw_msg.strip() if isinstance(raw_msg, str) and raw_msg.strip() else None
+
+    raw_art = meta.get("studio_artifact_id")
+    studio_art_id = raw_art.strip() if isinstance(raw_art, str) and raw_art.strip() else None
+
+    ref_matches: list[tuple[str, str]] = []
+    for line in _extract_reference_lines(body):
+        snippet = line[:200]
+        for match in _BOLD_DOC_REF_RE.finditer(line):
+            ref_matches.append((match.group(1).strip().lower(), snippet))
+
+    result = (src_msg_id, studio_art_id, ref_matches)
+    with _NOTE_PARSE_CACHE_LOCK:
+        if len(_NOTE_PARSE_CACHE) >= _NOTE_PARSE_CACHE_MAX:
+            _NOTE_PARSE_CACHE.pop(next(iter(_NOTE_PARSE_CACHE)))
+        _NOTE_PARSE_CACHE[cache_key] = result
+    return result
 
 
 def _clean_wikilink_target(target_raw: str) -> str:
@@ -265,21 +307,35 @@ def build_notebook_graph(
                 )
 
     # 3. Note citation edges (save-as-note frontmatter, promote-to-note frontmatter, and ## 参考出处)
+    parsed_notes: list[tuple[str, str | None, str | None, list[tuple[str, str]]]] = []
+    needed_msg_ids: list[str] = []
     for note in note_docs:
         note_id = note["id"]
         try:
             abs_note = resolve_safe_path(nb_root, note["rel_path"])
             if not abs_note.exists() or not abs_note.is_file():
                 continue
-            raw_text = abs_note.read_text(encoding="utf-8", errors="ignore")
+            stat_mtime = int(abs_note.stat().st_mtime_ns)
+            src_msg_id, studio_art_id, ref_matches = _parse_note_citation_hints(abs_note, stat_mtime)
         except (AppError, OSError):
             continue
+        parsed_notes.append((note_id, src_msg_id, studio_art_id, ref_matches))
+        if src_msg_id:
+            needed_msg_ids.append(src_msg_id)
 
-        meta, body, _ = extract_frontmatter_and_body(raw_text)
+    messages_by_id: dict[str, dict[str, Any]] = {}
+    if needed_msg_ids:
+        if hasattr(db, "get_messages_by_ids"):
+            messages_by_id = db.get_messages_by_ids(needed_msg_ids)
+        else:
+            for mid in dict.fromkeys(needed_msg_ids):
+                m = db.get_message(mid)
+                if m is not None:
+                    messages_by_id[mid] = m
 
-        source_msg_id = meta.get("source_message_id")
-        if isinstance(source_msg_id, str) and source_msg_id.strip():
-            msg = db.get_message(source_msg_id.strip())
+    for note_id, src_msg_id, studio_art_id, ref_matches in parsed_notes:
+        if src_msg_id:
+            msg = messages_by_id.get(src_msg_id)
             if msg:
                 for cit in msg.get("citations") or []:
                     doc_id = str(cit.get("document_id") or "")
@@ -296,31 +352,26 @@ def build_notebook_graph(
                             context_snippet=ctx,
                         )
 
-        studio_art_id = meta.get("studio_artifact_id")
-        if isinstance(studio_art_id, str) and studio_art_id.strip():
-            art_id = studio_art_id.strip()
-            if art_id in nodes_by_id:
-                add_edge(
-                    note_id,
-                    art_id,
-                    "note_citation",
-                    target_raw=nodes_by_id[art_id]["title"],
-                    context_snippet="由 Studio 产物一键沉淀为 Obsidian 笔记",
-                )
+        if studio_art_id and studio_art_id in nodes_by_id:
+            add_edge(
+                note_id,
+                studio_art_id,
+                "note_citation",
+                target_raw=nodes_by_id[studio_art_id]["title"],
+                context_snippet="由 Studio 产物一键沉淀为 Obsidian 笔记",
+            )
 
         # Fallback scan of `## 参考出处` for bold source filenames (e.g. **架构方案.pdf**)
-        for line in _extract_reference_lines(body):
-            for match in _BOLD_DOC_REF_RE.finditer(line):
-                doc_name = match.group(1).strip().lower()
-                src_doc = source_docs_by_name_lower.get(doc_name)
-                if src_doc:
-                    add_edge(
-                        note_id,
-                        src_doc["id"],
-                        "note_citation",
-                        target_raw=src_doc["name"],
-                        context_snippet=line[:200],
-                    )
+        for doc_name, snippet in ref_matches:
+            src_doc = source_docs_by_name_lower.get(doc_name)
+            if src_doc:
+                add_edge(
+                    note_id,
+                    src_doc["id"],
+                    "note_citation",
+                    target_raw=src_doc["name"],
+                    context_snippet=snippet,
+                )
 
     # Apply visibility filters
     allowed_kinds = {"note"}
@@ -376,7 +427,7 @@ def build_notebook_graph(
 
 
 @router.get("/graph")
-async def get_notebook_graph(
+def get_notebook_graph(
     notebook_id: str,
     request: Request,
     include_sources: bool = Query(default=True),

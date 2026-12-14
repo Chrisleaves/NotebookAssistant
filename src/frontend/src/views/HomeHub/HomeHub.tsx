@@ -32,10 +32,10 @@ import { cn } from '@/lib/utils';
 
 export function HomeHub() {
   const queryClient = useQueryClient();
-  const { openNotebook } = useAppStore();
-  const { resetForNotebook: resetWorkbench } = useWorkbenchStore();
-  const { resetForNotebook: resetChat } = useChatStore();
-  const { resetForNotebook: resetStudio } = useStudioStore();
+  const openNotebook = useAppStore((s) => s.openNotebook);
+  const resetWorkbench = useWorkbenchStore.getState().resetForNotebook;
+  const resetChat = useChatStore.getState().resetForNotebook;
+  const resetStudio = useStudioStore.getState().resetForNotebook;
 
   const [filterText, setFilterText] = useState('');
   const [activeTag, setActiveTag] = useState<string>('');

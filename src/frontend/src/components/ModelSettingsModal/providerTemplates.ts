@@ -79,7 +79,7 @@ export const CATEGORY_META: Record<
   },
   reasoning: {
     label: '推理',
-    className: 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25',
+    className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25',
   },
   embedding: {
     label: '向量',

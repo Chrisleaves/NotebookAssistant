@@ -24,6 +24,7 @@ class SettingsUpdateRequest(BaseModel):
 
     workspace_root: str | None = None
     theme: str | None = None
+    font_scale: str | None = None
     grounding_defaults: dict[str, Any] | None = None
     model_slots: dict[str, Any] | None = None
     providers: list[dict[str, Any]] | None = None
@@ -46,7 +47,7 @@ class ProviderTestRequest(BaseModel):
 
 
 @router.get("/settings")
-async def get_settings(
+def get_settings(
     request: Request,
     container: AppContainer = Depends(get_container),
 ):
@@ -54,7 +55,7 @@ async def get_settings(
 
 
 @router.put("/settings")
-async def update_settings(
+def update_settings(
     payload: SettingsUpdateRequest,
     request: Request,
     container: AppContainer = Depends(get_container),
@@ -65,7 +66,7 @@ async def update_settings(
 
 
 @router.put("/providers/{provider_id}/secret")
-async def set_provider_secret(
+def set_provider_secret(
     provider_id: str,
     payload: ProviderSecretRequest,
     request: Request,
@@ -76,7 +77,7 @@ async def set_provider_secret(
 
 
 @router.delete("/providers/{provider_id}/secret")
-async def delete_provider_secret(
+def delete_provider_secret(
     provider_id: str,
     request: Request,
     container: AppContainer = Depends(get_container),
@@ -118,7 +119,7 @@ async def test_provider(
 
 
 @router.get("/usage/summary")
-async def usage_summary(
+def usage_summary(
     request: Request,
     notebook_id: str | None = Query(default=None),
     days: int = Query(default=30, ge=1, le=3650),
@@ -132,11 +133,10 @@ async def usage_summary(
         _, _, db = container.workspace.get_notebook_db(notebook_id)
         dbs.append(db)
     else:
-        for nb in container.workspace.list_notebooks(archived=False):
-            entry = container.workspace.get_notebook_entry(nb["id"])
+        for entry in container.workspace.list_notebook_entries(archived=False):
             nb_root = container.workspace.resolve_notebook_root(entry)
             if nb_root.exists():
-                dbs.append(NotebookDB(nb_root))
+                dbs.append(container.workspace.get_db_for_root(nb_root))
 
     by_provider_map: dict[str, dict[str, Any]] = {}
     for db in dbs:

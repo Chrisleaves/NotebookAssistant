@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import { Upload } from 'lucide-react';
 import { getNotebook, listNotebooks } from '@/api/endpoints/notebooks';
 import { subscribeNotebookEvents } from '@/api/endpoints/events';
@@ -42,20 +43,24 @@ function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
 
 export function Workbench({ notebookId }: WorkbenchProps) {
   const queryClient = useQueryClient();
+  const { leftWidth, rightWidth, leftCollapsed, rightCollapsed, tabs } = useWorkbenchStore(
+    useShallow((s) => ({
+      leftWidth: s.leftWidth,
+      rightWidth: s.rightWidth,
+      leftCollapsed: s.leftCollapsed,
+      rightCollapsed: s.rightCollapsed,
+      tabs: s.tabs,
+    }))
+  );
   const {
-    leftWidth,
-    rightWidth,
-    leftCollapsed,
-    rightCollapsed,
     setLeftWidth,
     setRightWidth,
     setLeftCollapsed,
     setRightCollapsed,
     toggleLeftCollapsed,
     toggleRightCollapsed,
-    tabs,
     openDocumentTab,
-  } = useWorkbenchStore();
+  } = useWorkbenchStore.getState();
 
   const [nativeDragState, setNativeDragState] = useState<'idle' | 'left' | 'workspace'>('idle');
   const [nativeImporting, setNativeImporting] = useState(false);
@@ -63,6 +68,8 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   const draggingSideRef = useRef<'left' | 'right' | null>(null);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
+  const bodyRectRef = useRef<DOMRect | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const leftPaneRef = useRef<HTMLDivElement | null>(null);
   const { ref: bodyRef, width: bodyWidth } = useContainerWidth(1280);
 
@@ -277,6 +284,90 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     };
   }, [handleNativeDropPaths]);
 
+  const suppressWatcherToastUntilRef = useRef(0);
+  const enqueueInvalidation = useMemo(() => {
+    let timer: number | null = null;
+    const flags = {
+      tree: false,
+      notebook: false,
+      notebooks: false,
+      graph: false,
+      usage: false,
+      toast: false,
+    };
+    const previewDocIds = new Set<string>();
+
+    const flush = () => {
+      timer = null;
+      if (flags.tree) void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+      if (flags.notebook) {
+        void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
+      }
+      if (flags.notebooks) void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+      if (flags.graph) void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
+      if (flags.usage) void queryClient.invalidateQueries({ queryKey: ['usage'] });
+      for (const docId of previewDocIds) {
+        void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, docId] });
+      }
+      if (flags.toast && Date.now() > suppressWatcherToastUntilRef.current) {
+        pushToast('检测到本地文件变动，已自动同步工程树', 'info');
+      }
+      flags.tree = false;
+      flags.notebook = false;
+      flags.notebooks = false;
+      flags.graph = false;
+      flags.usage = false;
+      flags.toast = false;
+      previewDocIds.clear();
+    };
+
+    const schedule = (opts: {
+      tree?: boolean;
+      notebook?: boolean;
+      notebooks?: boolean;
+      graph?: boolean;
+      usage?: boolean;
+      previewDocId?: string;
+      toast?: boolean;
+    }) => {
+      if (opts.tree) flags.tree = true;
+      if (opts.notebook) flags.notebook = true;
+      if (opts.notebooks) flags.notebooks = true;
+      if (opts.graph) flags.graph = true;
+      if (opts.usage) flags.usage = true;
+      if (opts.previewDocId) previewDocIds.add(opts.previewDocId);
+      if (opts.toast) flags.toast = true;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(flush, 350);
+    };
+
+    const dispose = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    return { schedule, dispose };
+  }, [notebookId, queryClient]);
+
+  useEffect(() => {
+    return () => {
+      enqueueInvalidation.dispose();
+    };
+  }, [enqueueInvalidation]);
+
+  // Evict heavy notebook-scoped queries when switching away or returning to HomeHub
+  useEffect(() => {
+    return () => {
+      queryClient.removeQueries({ queryKey: ['preview', notebookId] });
+      queryClient.removeQueries({ queryKey: ['note', notebookId] });
+      queryClient.removeQueries({ queryKey: ['messages', notebookId] });
+      queryClient.removeQueries({ queryKey: ['studio-artifact', notebookId] });
+      queryClient.removeQueries({ queryKey: ['graph', notebookId] });
+    };
+  }, [notebookId, queryClient]);
+
   // Tauri native filesystem watcher (graceful no-op in browser mode)
   useEffect(() => {
     const rawRootPath = notebookQuery.data?.root_path;
@@ -293,18 +384,22 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       !isAbs && wsRoot && wsIsAbs
         ? `${wsRoot.replace(/[\\/]+$/, '')}/${rawRootPath.replace(/^[\\/]+/, '')}`
         : rawRootPath;
+    let cancelled = false;
     let dispose: (() => void) | undefined;
     void watchNotebookDir(notebookId, watchTarget, () => {
-      void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
-      void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
-      pushToast('检测到本地文件变动，已自动同步工程树', 'info');
+      enqueueInvalidation.schedule({ tree: true, notebook: true, toast: true });
     }).then((fn) => {
-      dispose = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        dispose = fn;
+      }
     });
     return () => {
+      cancelled = true;
       dispose?.();
     };
-  }, [notebookId, notebookQuery.data?.root_path, settingsQuery.data?.workspace_root, queryClient]);
+  }, [notebookId, notebookQuery.data?.root_path, settingsQuery.data?.workspace_root, enqueueInvalidation]);
 
   // Real-time per-notebook SSE events (vision_needed nagging intentionally removed)
   useEffect(() => {
@@ -318,27 +413,26 @@ export function Workbench({ notebookId }: WorkbenchProps) {
           notebookId,
           (evt) => {
             if (evt.event === 'index_completed') {
-              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
-              void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
-              void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
-              void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
-              void queryClient.invalidateQueries({
-                queryKey: ['preview', notebookId, evt.data.document_id],
+              suppressWatcherToastUntilRef.current = Date.now() + 2000;
+              enqueueInvalidation.schedule({
+                tree: true,
+                notebook: true,
+                notebooks: true,
+                graph: true,
+                previewDocId: evt.data.document_id,
               });
             } else if (evt.event === 'embedding_synced') {
-              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
-              void queryClient.invalidateQueries({ queryKey: ['notebook', notebookId] });
-              void queryClient.invalidateQueries({ queryKey: ['usage'] });
+              enqueueInvalidation.schedule({ tree: true, notebook: true, usage: true });
             } else if (evt.event === 'index_failed') {
-              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+              enqueueInvalidation.schedule({ tree: true });
               pushToast('文档解析失败', 'error', evt.data.error);
             } else if (evt.event === 'index_progress') {
               if (evt.data.progress >= 1) {
-                void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
+                suppressWatcherToastUntilRef.current = Date.now() + 2000;
+                enqueueInvalidation.schedule({ tree: true });
               }
             } else if (evt.event === 'fs_external_change') {
-              void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
-              void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
+              enqueueInvalidation.schedule({ tree: true, graph: true });
             }
           },
           controller.signal
@@ -359,7 +453,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       controller.abort();
     };
-  }, [notebookId, queryClient]);
+  }, [notebookId, enqueueInvalidation]);
 
   // Keyboard shortcuts: Ctrl+B (left pane), Ctrl+J (right pane)
   useEffect(() => {
@@ -380,38 +474,85 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [toggleLeftCollapsed, toggleRightCollapsed]);
 
-  // Pointer drag resizers
+  // Pointer drag resizers: attach window listeners ONLY while dragging and batch updates per animation frame
   useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!draggingSideRef.current) return;
-      const delta = e.clientX - startXRef.current;
-      if (draggingSideRef.current === 'left') {
-        setLeftWidth(startWidthRef.current + delta);
-      } else {
-        setRightWidth(startWidthRef.current - delta);
-      }
-    };
-    const onMouseUp = () => {
-      if (!draggingSideRef.current) return;
-      draggingSideRef.current = null;
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
     return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
     };
-  }, [setLeftWidth, setRightWidth]);
+  }, []);
 
-  const startDrag = (side: 'left' | 'right', clientX: number) => {
-    draggingSideRef.current = side;
-    startXRef.current = clientX;
-    startWidthRef.current = side === 'left' ? effectiveLeftWidth : effectiveRightWidth;
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  };
+  const startDrag = useCallback(
+    (side: 'left' | 'right', clientX: number) => {
+      dragCleanupRef.current?.();
+      draggingSideRef.current = side;
+      startXRef.current = clientX;
+      startWidthRef.current = side === 'left' ? effectiveLeftWidth : effectiveRightWidth;
+      bodyRectRef.current = bodyRef.current?.getBoundingClientRect() ?? null;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      let rafId: number | null = null;
+      let latestClientX = clientX;
+
+      const applyResize = () => {
+        const activeSide = draggingSideRef.current;
+        if (!activeSide) return;
+        const rect = bodyRectRef.current;
+        const clampedX = rect
+          ? Math.max(rect.left, Math.min(rect.right, latestClientX))
+          : latestClientX;
+        const delta = clampedX - startXRef.current;
+        if (activeSide === 'left') {
+          setLeftWidth(startWidthRef.current + delta);
+        } else {
+          setRightWidth(startWidthRef.current - delta);
+        }
+      };
+
+      const onMouseMove = (e: MouseEvent) => {
+        if (!draggingSideRef.current) return;
+        latestClientX = e.clientX;
+        if (typeof requestAnimationFrame !== 'function') {
+          applyResize();
+          return;
+        }
+        if (rafId !== null) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          applyResize();
+        });
+      };
+
+      const cleanup = () => {
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        draggingSideRef.current = null;
+        bodyRectRef.current = null;
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+        if (dragCleanupRef.current === cleanup) {
+          dragCleanupRef.current = null;
+        }
+      };
+
+      const onMouseUp = () => {
+        if (draggingSideRef.current) {
+          applyResize();
+        }
+        cleanup();
+      };
+
+      dragCleanupRef.current = cleanup;
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+    },
+    [effectiveLeftWidth, effectiveRightWidth, bodyRef, setLeftWidth, setRightWidth]
+  );
 
   return (
     <div className="relative flex h-full flex-col bg-canvas overflow-hidden">
@@ -513,7 +654,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
         {nativeDragState === 'workspace' && (
           <div
             data-testid="workbench-drop-overlay"
-            className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-elevated/88 text-center shadow-popover backdrop-blur-md animate-in fade-in duration-150"
+            className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-elevated/90 text-center shadow-popover backdrop-blur-md animate-in fade-in duration-150"
           >
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent shadow-subtle">
               <Upload className="h-7 w-7" strokeWidth={1.6} aria-hidden="true" />

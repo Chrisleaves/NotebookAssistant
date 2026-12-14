@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Protocol
 
 import keyring
@@ -35,29 +36,50 @@ class SecretStore(Protocol):
 
 
 class KeyringSecretStore:
-    """Production & development secret store backed by OS Credential Manager."""
+    """Production & development secret store backed by OS Credential Manager with thread-safe write-through cache."""
 
     def __init__(self, service_name: str = SERVICE_NAME) -> None:
         self._service_name = service_name
+        self._lock = threading.RLock()
+        self._cache: dict[str, str | None] = {}
 
     @staticmethod
     def _username(provider_id: str) -> str:
         return f"provider:{provider_id}"
 
+    def invalidate_cache(self, provider_id: str | None = None) -> None:
+        """Clear cached secret for a single provider or all providers."""
+        with self._lock:
+            if provider_id is None:
+                self._cache.clear()
+            else:
+                self._cache.pop(provider_id, None)
+
     def set_provider_key(self, provider_id: str, api_key: str) -> str:
         cleaned = api_key.strip()
         keyring.set_password(self._service_name, self._username(provider_id), cleaned)
+        with self._lock:
+            self._cache[provider_id] = cleaned or None
         return mask_api_key(cleaned)
 
     def get_provider_key(self, provider_id: str) -> str | None:
+        with self._lock:
+            if provider_id in self._cache:
+                return self._cache[provider_id]
         val = keyring.get_password(self._service_name, self._username(provider_id))
-        return val.strip() if val else None
+        normalized = val.strip() if val else None
+        normalized = normalized or None
+        with self._lock:
+            self._cache[provider_id] = normalized
+        return normalized
 
     def delete_provider_key(self, provider_id: str) -> None:
         try:
             keyring.delete_password(self._service_name, self._username(provider_id))
         except PasswordDeleteError:
             pass
+        with self._lock:
+            self._cache[provider_id] = None
 
     def has_provider_key(self, provider_id: str) -> bool:
         return bool(self.get_provider_key(provider_id))

@@ -111,6 +111,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 const INITIAL_SETTINGS_STATE: SettingsData = {
   workspace_root: './local_workspace',
   theme: 'light',
+  font_scale: 'comfortable',
   grounding_defaults: {
     zero_loss_token_limit: 48000,
     strict_verify_default: false,
@@ -1740,6 +1741,9 @@ export const mockAdapter = {
     }
     if (payload.theme !== undefined) {
       settingsState.theme = payload.theme;
+    }
+    if (payload.font_scale !== undefined) {
+      settingsState.font_scale = payload.font_scale;
     }
     if (payload.grounding_defaults) {
       settingsState.grounding_defaults = {

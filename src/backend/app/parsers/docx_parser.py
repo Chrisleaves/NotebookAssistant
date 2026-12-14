@@ -51,7 +51,8 @@ def _table_to_markdown(table: Table) -> str:
 def parse_docx(path: Path, *, document_id: str) -> ParsedDocument:
     """Parse an electronic .docx document preserving headings, paragraphs, and tables."""
     try:
-        header = path.read_bytes()[:8]
+        with path.open("rb") as fh:
+            header = fh.read(8)
     except Exception as exc:
         raise AppError(
             ErrorCode.FILE_PARSE_FAILED,

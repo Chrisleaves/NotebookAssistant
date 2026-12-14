@@ -1,6 +1,6 @@
 import { apiRequest } from '@/api/client';
 import { getBackendConfig } from '@/api/tauriBridge';
-import { mockAdapter } from '@/api/mockAdapter';
+import { getMockAdapter } from '@/api/loadMockAdapter';
 import type {
   HealthData,
   ProviderFetchModelsRequest,
@@ -15,19 +15,19 @@ import type {
 
 export async function fetchHealth(): Promise<HealthData> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getHealth();
+  if (cfg.use_mock) return (await getMockAdapter()).getHealth();
   return apiRequest<HealthData>('/api/v1/health', { skipAuth: true });
 }
 
 export async function fetchSettings(): Promise<SettingsData> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getSettings();
+  if (cfg.use_mock) return (await getMockAdapter()).getSettings();
   return apiRequest<SettingsData>('/api/v1/settings');
 }
 
 export async function updateSettings(payload: SettingsUpdatePayload): Promise<SettingsData> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.updateSettings(payload);
+  if (cfg.use_mock) return (await getMockAdapter()).updateSettings(payload);
   return apiRequest<SettingsData>('/api/v1/settings', { method: 'PUT', body: payload });
 }
 
@@ -36,7 +36,7 @@ export async function saveProviderSecret(
   apiKey: string
 ): Promise<ProviderSecretResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.setProviderSecret(providerId, apiKey);
+  if (cfg.use_mock) return (await getMockAdapter()).setProviderSecret(providerId, apiKey);
   return apiRequest<ProviderSecretResponse>(
     `/api/v1/providers/${encodeURIComponent(providerId)}/secret`,
     {
@@ -48,7 +48,7 @@ export async function saveProviderSecret(
 
 export async function deleteProviderSecret(providerId: string): Promise<ProviderSecretResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.deleteProviderSecret(providerId);
+  if (cfg.use_mock) return (await getMockAdapter()).deleteProviderSecret(providerId);
   return apiRequest<ProviderSecretResponse>(
     `/api/v1/providers/${encodeURIComponent(providerId)}/secret`,
     {
@@ -62,7 +62,7 @@ export async function fetchProviderModels(
   payload: ProviderFetchModelsRequest = {}
 ): Promise<ProviderFetchModelsResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.fetchProviderModels(providerId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).fetchProviderModels(providerId, payload);
   return apiRequest<ProviderFetchModelsResponse>(
     `/api/v1/providers/${encodeURIComponent(providerId)}/models/fetch`,
     {
@@ -81,7 +81,7 @@ export async function testProviderConnection(
   payload: ProviderTestRequest
 ): Promise<ProviderTestResponse> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.testProvider(providerId, payload);
+  if (cfg.use_mock) return (await getMockAdapter()).testProvider(providerId, payload);
   return apiRequest<ProviderTestResponse>(
     `/api/v1/providers/${encodeURIComponent(providerId)}/test`,
     {
@@ -96,7 +96,7 @@ export async function fetchUsageSummary(params?: {
   days?: number;
 }): Promise<UsageSummary> {
   const cfg = await getBackendConfig();
-  if (cfg.use_mock) return mockAdapter.getUsageSummary(params);
+  if (cfg.use_mock) return (await getMockAdapter()).getUsageSummary(params);
   const query = new URLSearchParams();
   if (params?.notebookId) query.set('notebook_id', params.notebookId);
   if (params?.days) query.set('days', String(params.days));

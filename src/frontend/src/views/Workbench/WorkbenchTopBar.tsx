@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { NotebookSummary } from '@/api/types';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useScopeStore } from '@/stores/useScopeStore';
@@ -32,29 +34,36 @@ interface WorkbenchTopBarProps {
   allNotebooks: NotebookSummary[];
 }
 
-export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps) {
-  const {
-    goHome,
-    openNotebook,
-    theme,
-    setTheme,
-    openAppSettings,
-    openModelSettings,
-    setSearchOpen,
-    useMock,
-  } = useAppStore();
-  const {
-    leftCollapsed,
-    rightCollapsed,
-    activeTabId,
-    toggleLeftCollapsed,
-    toggleRightCollapsed,
-    openGraphTab,
-    resetForNotebook,
-  } = useWorkbenchStore();
-  const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore();
-  const { resetForNotebook: resetChat } = useChatStore();
-  const { resetForNotebook: resetStudio } = useStudioStore();
+export const WorkbenchTopBar = memo(function WorkbenchTopBar({
+  notebook,
+  allNotebooks,
+}: WorkbenchTopBarProps) {
+  const { theme, useMock } = useAppStore(
+    useShallow((s) => ({
+      theme: s.theme,
+      useMock: s.useMock,
+    }))
+  );
+  const { goHome, openNotebook, setTheme, openAppSettings, openModelSettings, setSearchOpen } =
+    useAppStore.getState();
+  const { leftCollapsed, rightCollapsed, activeTabId } = useWorkbenchStore(
+    useShallow((s) => ({
+      leftCollapsed: s.leftCollapsed,
+      rightCollapsed: s.rightCollapsed,
+      activeTabId: s.activeTabId,
+    }))
+  );
+  const { toggleLeftCollapsed, toggleRightCollapsed, openGraphTab, resetForNotebook } =
+    useWorkbenchStore.getState();
+  const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore(
+    useShallow((s) => ({
+      selectedSourceIds: s.selectedSourceIds,
+      totalTokens: s.totalTokens,
+      recommendedMode: s.recommendedMode,
+    }))
+  );
+  const resetChat = useChatStore.getState().resetForNotebook;
+  const resetStudio = useStudioStore.getState().resetForNotebook;
 
   const ActiveIcon = getNotebookIcon(notebook?.icon || 'book-open');
 
@@ -72,9 +81,9 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
   };
 
   return (
-    <header className="ink-glass flex h-[46px] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none">
+    <header className="ink-glass flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3.5 select-none">
       {/* Left: Back + Notebook Switcher */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0 shrink-0 max-w-[270px]">
         <Button
           variant="ghost"
           size="sm"
@@ -106,7 +115,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[14px] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[260px]"
+              className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[0.94rem] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[260px]"
             >
               <span
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
@@ -153,7 +162,7 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        className="hidden sm:flex h-8 w-full max-w-xs items-center justify-between gap-2 rounded-lg border border-border bg-canvas/80 px-3 text-[13px] text-muted-foreground hover:border-border-strong hover:text-foreground transition-colors cursor-pointer"
+        className="hidden sm:flex h-8 flex-1 min-w-[9rem] max-w-[16rem] items-center justify-between gap-2 rounded-lg border border-border bg-canvas/80 px-2.5 text-[0.82rem] text-muted-foreground hover:border-border-strong hover:text-foreground transition-colors cursor-pointer"
       >
         <span className="flex items-center gap-2 truncate">
           <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
@@ -259,4 +268,4 @@ export function WorkbenchTopBar({ notebook, allNotebooks }: WorkbenchTopBarProps
       </div>
     </header>
   );
-}
+});

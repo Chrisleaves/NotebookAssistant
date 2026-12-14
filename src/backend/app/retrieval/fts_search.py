@@ -92,12 +92,14 @@ def search_scoped_units(
             except Exception:
                 pass
 
-        # Fallback LIKE search for 1-2 char CJK terms or when FTS5 yields fewer than top_k hits
-        if len(hits_by_id) < top_k:
+        # Fallback LIKE search only when FTS5 returned 0 hits or short (<3 char) terms exist
+        has_short_terms = any(len(t) < 3 for t in terms)
+        if len(hits_by_id) == 0 or (len(hits_by_id) < top_k and has_short_terms):
             remaining = top_k - len(hits_by_id)
-            like_clauses = " OR ".join("(u.content LIKE ? OR u.heading_path LIKE ?)" for _ in terms)
+            target_terms = [t for t in terms if len(t) < 3] if hits_by_id else terms
+            like_clauses = " OR ".join("(u.content LIKE ? OR u.heading_path LIKE ?)" for _ in target_terms)
             like_params: list[Any] = []
-            for t in terms:
+            for t in target_terms:
                 pat = f"%{t}%"
                 like_params.extend([pat, pat])
 
@@ -176,22 +178,55 @@ def search_notebook_all(
             except Exception:
                 pass
 
+        # Fast document-title match (tiny table) + gated full-text LIKE fallback only for 0 hits / short terms
+        has_short_terms = any(len(t) < 3 for t in terms)
         if len(results) < limit:
+            name_clauses = " OR ".join("d.name LIKE ?" for _ in terms)
+            name_params = [f"%{t}%" for t in terms]
+            title_rows = conn.execute(
+                f"""
+                SELECT d.id AS document_id, d.zone, d.rel_path, d.name AS title
+                FROM documents d
+                WHERE {name_clauses}
+                ORDER BY d.updated_at DESC
+                LIMIT ?
+                """,
+                [*name_params, limit],
+            ).fetchall()
+            for r in title_rows:
+                key = (r["document_id"], 1)
+                if key in seen_pairs:
+                    continue
+                seen_pairs.add(key)
+                results.append(
+                    {
+                        "document_id": r["document_id"],
+                        "zone": r["zone"],
+                        "rel_path": r["rel_path"],
+                        "title": r["title"],
+                        "snippet": r["title"],
+                        "page_no": 1,
+                    }
+                )
+                if len(results) >= limit:
+                    break
+
+        if len(results) == 0 or (len(results) < limit and has_short_terms):
+            target_terms = [t for t in terms if len(t) < 3] if results else terms
             like_clauses = " OR ".join(
-                "(d.name LIKE ? OR u.content LIKE ? OR u.heading_path LIKE ?)" for _ in terms
+                "(u.content LIKE ? OR u.heading_path LIKE ?)" for _ in target_terms
             )
             like_params: list[Any] = []
-            for t in terms:
+            for t in target_terms:
                 pat = f"%{t}%"
-                like_params.extend([pat, pat, pat])
+                like_params.extend([pat, pat])
 
             rows = conn.execute(
                 f"""
                 SELECT d.id AS document_id, d.zone, d.rel_path, d.name AS title,
-                       COALESCE(u.page_no, 1) AS page_no,
-                       COALESCE(u.content, d.name) AS content
-                FROM documents d
-                LEFT JOIN source_units u ON u.document_id = d.id
+                       u.page_no, u.content
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
                 WHERE {like_clauses}
                 ORDER BY d.updated_at DESC
                 LIMIT ?

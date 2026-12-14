@@ -73,9 +73,10 @@ DECK_SYSTEM_PROMPT = """你是资深演示文稿结构设计师（借鉴 PPTAgen
 
 硬性规范：
 1. 第 1 页必须为 cover，最后 1 页为 summary，中间合理搭配 agenda / bullets / two_column / table / kpi_cards；
-2. 每页要点不超过 5 条，不堆砌大段文字；非对应版式的 columns / table / kpi_cards 设为 null；
-3. 所有数字、结论必须严格来自来源原文，并在文本及 citations 字段标注合法页级锚点（如 S1-P1 / S1-SL5），同一页勿重复刷屏，严禁编造锚点；
-4. 只输出合法 JSON 对象，不附加额外解释。"""
+2. 【标题即结论，提炼不搬运】除 cover/agenda 外，每页 title 尽量提炼核心结论而非空泛“概述/介绍”；每页要点不超过 5 条（单条建议 ≤ 28 字，先结论后数据），杜绝整段原文堆砌；非对应版式的 columns / table / kpi_cards 设为 null；
+3. 【备注服务演讲】speaker_notes 必须写明本页的讲解逻辑、关键数据出处与可口头补充的引导说明，而不是机械复述页面 bullets；
+4. 所有数字、结论必须严格来自来源原文，并在文本及 citations 字段标注合法页级锚点（如 S1-P1 / S1-SL5），同一页勿重复刷屏，严禁编造锚点；
+5. 只输出合法 JSON 对象，不附加额外解释。"""
 
 REGENERATE_SLIDE_SYSTEM_PROMPT = """你是严谨的 PPT 单页优化助手。请严格根据用户修改指令与限定来源原文，仅重生成目标单页的 Slide JSON：
 {
@@ -90,7 +91,7 @@ REGENERATE_SLIDE_SYSTEM_PROMPT = """你是严谨的 PPT 单页优化助手。请
   "speaker_notes": "更新后的演讲者备注",
   "citations": ["S1-P1"]
 }
-规则：每页要点不超过 5 条，严禁编造原文中不存在的数据或锚点；只输出合法 JSON 对象。"""
+规则：每页要点不超过 5 条且凝练不照抄原文，speaker_notes 给出清晰讲解思路而非复读 bullets，严禁编造原文中不存在的数据或锚点；只输出合法 JSON 对象。"""
 
 
 class DeckColumn(BaseModel):

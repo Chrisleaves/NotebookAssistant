@@ -17,28 +17,32 @@ _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _CIT_INDEX_RE = re.compile(r"\[(\d+)\]")
 _SENTENCE_SPLIT_RE = re.compile(r"(?:(?<=[。！？!?\n])|(?<=\.)(?=\s|$|[\u4e00-\u9fff]))\s*")
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?%?")
+_ILLUSTRATIVE_PREFIX_RE = re.compile(
+    r"^(?:[-*•]\s*)?(?:\*\*|__)?(?:示例推演|举例说明|通俗类比|基于上述(?:原文)?(?:规则|原理|公式)的?(?:示例|推演|例子|类比))"
+)
 
-CRITIC_SYSTEM_PROMPT = """你是极严格的低幻觉核查审计员（借鉴 rag-critic 思路）。
-请对“待核查回答初稿”逐条拆解原子事实断言，并严格对照“可用原文证据”进行蕴含核验。
+CRITIC_SYSTEM_PROMPT = """你是极严谨且懂教学推理边界的低幻觉核查审计员（借鉴 rag-critic 思路）。
+请对“待核查回答初稿”逐条拆解断言，并严格对照“可用原文证据”进行核验。
 
 输出必须是合法 JSON 对象，字段结构如下：
 {
   "claims": [
     {
-      "claim": "拆解后的单条事实断言",
+      "claim": "拆解后的单条断言",
       "verdict": "SUPPORTED | PARTIAL | UNSUPPORTED",
       "evidence_anchors": ["S1-P1"],
       "reason": "简短核查理由"
     }
   ],
-  "revised_answer": "若存在 UNSUPPORTED 或夸大的 PARTIAL 断言，请给出删除无依据断言、仅保留原文直接支持部分的修订版回答（保留原文页级锚点 [S1-P1]）；若全部 SUPPORTED，可设为 null。"
+  "revised_answer": "若存在 UNSUPPORTED 或夸大的 PARTIAL 断言，请给出删除无依据事实断言、仅保留合法部分的修订版回答（保留原文页级锚点 [S1-P1]）；若全部 SUPPORTED，可设为 null。"
 }
 
-铁律：
-1. 任何数字、百分比、日期、结论、专有名词若在提供的原文证据中找不到直接对应依据，必须判定为 UNSUPPORTED；
-2. 修订版回答严禁编造新的锚点编号，只能引用提供的合法 [S*-*] 锚点；
-3. 如果全部断言均无依据，revised_answer 必须改写为“当前勾选的来源文件中未提及相关内容。”；
-4. 只输出 JSON，不要附加 Markdown 以外的说明。"""
+核查铁律：
+1. 【严格拦截真幻觉】任何声称来自文档的数字、百分比、日期、结论、专有名词若在提供的原文证据中找不到直接对应依据，或被错误挂上了无关页码锚点，必须判定为 UNSUPPORTED；
+2. 【合理放行依规推演示例】若回答中某段已明确标注为“示例推演 / 举例说明 / 通俗类比”，且未冒充原文事实（未挂虚假原文锚点），其推导步骤严格符合原文给出的公式、定义或规则且逻辑自洽，则应判定为 SUPPORTED（并关联所依据规则的 evidence_anchors）；仅当该示例违背原文规则、计算错误或偷渡未经声明的外部事实时，才判为 UNSUPPORTED；
+3. 【锚点合法性】revised_answer 严禁编造新的锚点编号，只能引用提供的合法 [S*-*] / [N*-*] 锚点；
+4. 【全无依据兜底】如果全部核心断言均无依据，revised_answer 必须改写为“当前勾选的来源文件中未提及相关内容。”；
+5. 只输出合法 JSON，不要附加 Markdown 以外的说明。"""
 
 
 class ClaimAudit(BaseModel):
@@ -229,6 +233,23 @@ def _local_claim_audit(
                     )
                     line_kept_sents.append(s)
             else:
+                if bool(citations) and _ILLUSTRATIVE_PREFIX_RE.match(sent_no_tags):
+                    grounded_anchors = [
+                        str(c["anchor_code"])
+                        for c in citations[:2]
+                        if c.get("anchor_code")
+                    ]
+                    claims.append(
+                        ClaimAudit(
+                            claim=sent_no_tags,
+                            verdict="SUPPORTED",
+                            evidence_anchors=grounded_anchors,
+                            reason="已显式标注为基于来源规则的示例推演，未冒充原文事实",
+                        )
+                    )
+                    line_kept_sents.append(s)
+                    continue
+
                 missing_nums = [n for n in nums if n not in all_evidence_text]
                 cleaned_lower = re.sub(r"[\s，。；：、！？,.!?:;()（）]+", "", sent_no_tags.lower())
                 has_overlap = False

@@ -21,13 +21,11 @@ import { cn } from '@/lib/utils';
 import {
   CATEGORY_META,
   getVendorBadgeLabel,
+  getVendorTemplate,
   isConversationalCategory,
-  isMimoProviderConfig,
-  MIMO_PAYG_URL,
-  MIMO_TOKEN_PLAN_URL,
-  VENDOR_TEMPLATES,
   type VendorKey,
 } from '@/components/ModelSettingsModal/providerTemplates';
+import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
 
 export interface SaveModelConfigPayload {
   config: ProviderConfig;
@@ -57,7 +55,7 @@ export function ModelConfigEditorStep({
   onCancel,
   onSave,
 }: ModelConfigEditorStepProps) {
-  const template = VENDOR_TEMPLATES.find((v) => v.key === vendorKey) ?? VENDOR_TEMPLATES[3];
+  const template = getVendorTemplate(vendorKey);
 
   const [name, setName] = useState(initialConfig.name);
   const [baseUrl, setBaseUrl] = useState(initialConfig.base_url);
@@ -84,8 +82,12 @@ export function ModelConfigEditorStep({
 
   const [setAsDefaultChat, setSetAsDefaultChat] = useState(isNew && suggestSetAsDefaultChat);
 
-  const isMimo = isMimoProviderConfig(initialConfig.id, baseUrl);
+  const endpointPresets = template.endpointPresets ?? [];
   const normalizedUrl = baseUrl.trim().replace(/\/+$/, '');
+  const recommendedQuickAdd = useMemo(
+    () => template.defaultModels.filter((id) => !enabledModels.includes(id)),
+    [template.defaultModels, enabledModels]
+  );
 
   const embeddingCount = useMemo(
     () => fetchedModels.filter((m) => m.category === 'embedding').length,
@@ -312,6 +314,7 @@ export function ModelConfigEditorStep({
           </span>
         </div>
         <div className="flex items-center gap-1.5">
+          <VendorBrandLogo vendorKey={vendorKey} size="sm" />
           <Badge variant="accent" className="text-[12px]">
             {getVendorBadgeLabel(vendorKey)}
           </Badge>
@@ -336,38 +339,29 @@ export function ModelConfigEditorStep({
             </span>
             基础信息、端点与密钥
           </div>
-          {isMimo && (
+          {endpointPresets.length > 0 && (
             <div
               role="group"
-              aria-label="MiMo 计费端点快捷切换"
-              className="flex items-center gap-1"
+              aria-label={`${template.shortLabel} 端点快捷切换`}
+              data-testid="vendor-endpoint-presets"
+              className="flex flex-wrap items-center gap-1"
             >
-              <button
-                type="button"
-                title={MIMO_PAYG_URL}
-                onClick={() => setBaseUrl(MIMO_PAYG_URL)}
-                className={cn(
-                  'rounded border px-2 py-0.5 text-[12px] font-medium transition-colors cursor-pointer',
-                  normalizedUrl === MIMO_PAYG_URL
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
-                )}
-              >
-                按量计费
-              </button>
-              <button
-                type="button"
-                title={MIMO_TOKEN_PLAN_URL}
-                onClick={() => setBaseUrl(MIMO_TOKEN_PLAN_URL)}
-                className={cn(
-                  'rounded border px-2 py-0.5 text-[12px] font-medium transition-colors cursor-pointer',
-                  normalizedUrl === MIMO_TOKEN_PLAN_URL
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
-                )}
-              >
-                Token Plan
-              </button>
+              {endpointPresets.map((preset) => (
+                <button
+                  key={preset.url}
+                  type="button"
+                  title={preset.url}
+                  onClick={() => setBaseUrl(preset.url)}
+                  className={cn(
+                    'rounded border px-2 py-0.5 text-[12px] font-medium transition-colors cursor-pointer',
+                    normalizedUrl === preset.url.replace(/\/+$/, '')
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+                  )}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -384,9 +378,9 @@ export function ModelConfigEditorStep({
               id="model-config-name"
               placeholder={
                 vendorKey === 'custom'
-                  ? '如 OpenRouter / 硅基流动 / 本地 Ollama'
-                  : isMimo
-                    ? '如 小米 MiMo Token Plan'
+                  ? '如 OpenRouter / OneAPI / 本地 Ollama'
+                  : endpointPresets.length > 0
+                    ? `如 ${template.defaultName} (${endpointPresets[0].label})`
                     : template.defaultName
               }
               value={name}
@@ -447,6 +441,11 @@ export function ModelConfigEditorStep({
                 拉取可用模型
               </Button>
             </div>
+            {template.fetchTip && (
+              <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+                {template.fetchTip}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -473,7 +472,12 @@ export function ModelConfigEditorStep({
         {fetchError && (
           <div className="flex items-start gap-1.5 rounded border border-destructive/30 bg-destructive-bg/60 px-2.5 py-1.5 text-[12px] text-destructive">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{fetchError}</span>
+            <span>
+              {fetchError}
+              {fetchError.includes('404')
+                ? '（若该厂商暂未开放标准 /models 列表接口，可直接使用下方推荐模型或手动输入控制台模型 ID / 接入点 ID 进行连通测试）'
+                : ''}
+            </span>
           </div>
         )}
 
@@ -598,11 +602,33 @@ export function ModelConfigEditorStep({
           </div>
         )}
 
+        {/* Quick-Add Recommended Models */}
+        {recommendedQuickAdd.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[12px] text-muted-foreground">快捷添加常用模型：</span>
+            {recommendedQuickAdd.map((modelId) => (
+              <button
+                key={modelId}
+                type="button"
+                onClick={() => handleToggleModel(modelId)}
+                className="inline-flex items-center gap-1 rounded border border-dashed border-border bg-elevated px-1.5 py-0.5 font-mono text-[11.5px] text-secondary-foreground hover:border-accent hover:text-accent transition-colors cursor-pointer"
+              >
+                <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+                {modelId}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Manual Model Fallback */}
         <div className="flex items-center gap-1.5 pt-0.5">
           <Input
             aria-label="手动添加自定义模型 ID"
-            placeholder="手动输入自定义模型 ID 兜底（如 mimo-v2.6-pro）"
+            placeholder={
+              template.manualModelHint
+                ? `手动输入模型 ID（${template.manualModelHint}）`
+                : '手动输入自定义模型 ID 兜底'
+            }
             value={manualModelInput}
             onChange={(e) => setManualModelInput(e.target.value)}
             onKeyDown={(e) => {

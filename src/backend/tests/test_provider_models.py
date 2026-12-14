@@ -500,3 +500,174 @@ class TestFetchProviderModelsAndTestEndpoint:
         )
         assert r_rm.status_code == 200
         assert all(p["id"] != "mimo-2" for p in r_rm.json()["data"]["providers"])
+
+    @pytest.mark.asyncio
+    async def test_gemini_prefix_normalization_domestic_urls_categories_and_dashscope_batch_cap(
+        self, test_app, api_client: AsyncClient, auth_headers: dict[str, str], monkeypatch
+    ):
+        from app.providers.gateway import ResolvedModelTarget
+        from app.providers.presets import (
+            classify_model_category,
+            normalize_fetched_model_id,
+            recommended_embedding_batch_size,
+            resolve_models_endpoint_urls,
+        )
+
+        # 1. Verify official endpoint URL resolution across domestic providers + Gemini
+        assert resolve_models_endpoint_urls(
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        ) == ["https://generativelanguage.googleapis.com/v1beta/openai/models"]
+        assert resolve_models_endpoint_urls(
+            "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        ) == ["https://dashscope.aliyuncs.com/compatible-mode/v1/models"]
+        assert resolve_models_endpoint_urls("https://ark.cn-beijing.volces.com/api/v3") == [
+            "https://ark.cn-beijing.volces.com/api/v3/models"
+        ]
+        assert resolve_models_endpoint_urls("https://open.bigmodel.cn/api/paas/v4") == [
+            "https://open.bigmodel.cn/api/paas/v4/models"
+        ]
+        assert resolve_models_endpoint_urls("https://qianfan.baidubce.com/v2") == [
+            "https://qianfan.baidubce.com/v2/models"
+        ]
+
+        # 2. Verify model categorization across domestic reasoning/embedding/media families
+        assert classify_model_category("qwq-plus") == "reasoning"
+        assert classify_model_category("hunyuan-t1-latest") == "reasoning"
+        assert classify_model_category("glm-z1-air") == "reasoning"
+        assert classify_model_category("ernie-x1-turbo-32k") == "reasoning"
+        assert classify_model_category("kimi-k2-thinking") == "reasoning"
+        assert classify_model_category("text-embedding-v4") == "embedding"
+        assert classify_model_category("gemini-embedding-001") == "embedding"
+        assert classify_model_category("cosyvoice-v2") == "audio"
+        assert classify_model_category("wanx2.1-t2i-turbo") == "other"
+        assert classify_model_category("imagen-3.0-generate-002") == "other"
+
+        # 3. Verify Gemini `models/` prefix stripping on /models fetch
+        assert (
+            normalize_fetched_model_id(
+                "models/gemini-2.5-flash",
+                provider_id="gemini",
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+            )
+            == "gemini-2.5-flash"
+        )
+        monkeypatch.setattr(
+            test_app.state.container.gateway,
+            "create_http_client",
+            lambda **kwargs: httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda req: httpx.Response(
+                        200,
+                        json={
+                            "data": [
+                                {"id": "models/gemini-2.5-pro", "owned_by": "google"},
+                                {"id": "models/gemini-2.5-flash", "owned_by": "google"},
+                                {"id": "models/gemini-embedding-001", "owned_by": "google"},
+                                {"id": "models/imagen-3.0-generate-002", "owned_by": "google"},
+                            ]
+                        },
+                    )
+                )
+            ),
+        )
+        r_gem = await api_client.post(
+            "/api/v1/providers/gemini/models/fetch",
+            headers=auth_headers,
+            json={
+                "api_key_override": "AIzaSy-test-gemini-9999",
+                "base_url_override": "https://generativelanguage.googleapis.com/v1beta/openai",
+                "persist": False,
+            },
+        )
+        assert r_gem.status_code == 200
+        gem_models = {m["id"]: m["category"] for m in r_gem.json()["data"]["models"]}
+        assert gem_models == {
+            "gemini-2.5-pro": "chat",
+            "gemini-2.5-flash": "chat",
+            "gemini-embedding-001": "embedding",
+            "imagen-3.0-generate-002": "other",
+        }
+
+        # 4. Verify DashScope embedding batch size is capped to <= 10
+        assert (
+            recommended_embedding_batch_size(
+                provider_id="qwen",
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                default=32,
+            )
+            == 10
+        )
+        assert (
+            recommended_embedding_batch_size(
+                provider_id="openai",
+                base_url="https://api.openai.com/v1",
+                default=32,
+            )
+            == 32
+        )
+
+        # 5. Verify stream_chat auto-drops unsupported temperature (e.g. Kimi thinking / o-series)
+        stream_calls: list[dict[str, Any]] = []
+
+        class _FakeDelta:
+            def __init__(self, content: str):
+                self.content = content
+                self.reasoning_content = None
+
+        class _FakeChoice:
+            def __init__(self, content: str):
+                self.delta = _FakeDelta(content)
+
+        class _FakeChunk:
+            def __init__(self, content: str):
+                self.choices = [_FakeChoice(content)]
+                self.usage = None
+
+        async def _fake_stream():
+            yield _FakeChunk("OK")
+
+        class _TempRejectCompletions:
+            async def create(self, **kwargs):
+                stream_calls.append(kwargs)
+                if "temperature" in kwargs:
+                    req = httpx.Request("POST", "https://api.moonshot.cn/v1/chat/completions")
+                    resp = httpx.Response(400, request=req)
+                    raise openai.BadRequestError(
+                        "invalid temperature: only 1 is allowed for this model",
+                        response=resp,
+                        body=None,
+                    )
+                return _fake_stream()
+
+        class _FakeStreamClient:
+            class chat:
+                completions = _TempRejectCompletions()
+
+            async def close(self):
+                pass
+
+        monkeypatch.setattr(
+            test_app.state.container.gateway,
+            "create_async_client",
+            lambda **kwargs: _FakeStreamClient(),
+        )
+        target = ResolvedModelTarget(
+            provider_id="kimi",
+            provider_name="Kimi",
+            base_url="https://api.moonshot.cn/v1",
+            model="kimi-k2-thinking",
+            api_key="sk-kimi-test",
+        )
+        tokens = [
+            d.text
+            async for d in test_app.state.container.gateway.stream_chat(
+                target=target,
+                messages=[{"role": "user", "content": "hi"}],
+                temperature=0.1,
+            )
+            if d.kind == "token"
+        ]
+        assert tokens == ["OK"]
+        assert len(stream_calls) == 2
+        assert "temperature" in stream_calls[0]
+        assert "temperature" not in stream_calls[1]

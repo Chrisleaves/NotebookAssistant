@@ -220,4 +220,70 @@ describe('Split AppSettingsModal & ModelSettingsModal progressive wizard', () =>
     expect(providerIds).not.toContain('deepseek');
     expect(providerIds).toContain('openai');
   });
+
+  it('shows grouped domestic & international vendors with authentic product brand logos and endpoint switcher', async () => {
+    useAppStore.getState().openModelSettings('models');
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <ModelSettingsModal />
+      </QueryClientProvider>
+    );
+
+    const listView = await screen.findByTestId('configured-models-list');
+    // Configured cards display official vendor product logos
+    expect(within(listView).getByTestId('vendor-brand-logo-deepseek')).toBeInTheDocument();
+    expect(within(listView).getByTestId('vendor-brand-logo-openai')).toBeInTheDocument();
+
+    fireEvent.click(within(listView).getByTestId('new-model-config-btn'));
+    const picker = await screen.findByTestId('provider-picker-step');
+
+    // Verify all major domestic vendors + Gemini + OpenAI + Custom are present with authentic SVG logos
+    const expectedVendors = [
+      'deepseek',
+      'qwen',
+      'doubao',
+      'zhipu',
+      'kimi',
+      'minimax',
+      'mimo',
+      'hunyuan',
+      'qianfan',
+      'spark',
+      'siliconflow',
+      'openai',
+      'gemini',
+    ] as const;
+
+    for (const key of expectedVendors) {
+      const card = within(picker).getByTestId(`pick-vendor-${key}`);
+      const logo = within(card).getByTestId(`vendor-brand-logo-${key}`);
+      const img = logo.querySelector('img');
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute('src')).toBe(`/vendor-icons/${key}.svg`);
+    }
+
+    // Select Alibaba Qwen and verify dual endpoint preset switcher works
+    fireEvent.click(within(picker).getByTestId('pick-vendor-qwen'));
+    const qwenEditor = await screen.findByTestId('model-config-editor-step');
+    const qwenUrl = within(qwenEditor).getByLabelText('Base URL') as HTMLInputElement;
+    expect(qwenUrl.value).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1');
+    fireEvent.click(within(qwenEditor).getByRole('button', { name: '国际站 (新加坡)' }));
+    expect(qwenUrl.value).toBe('https://dashscope-intl.aliyuncs.com/compatible-mode/v1');
+
+    // Go back and pick Google Gemini -> fetch models & verify Gemini OpenAI-compatible URL
+    fireEvent.click(within(qwenEditor).getByRole('button', { name: /上一步/ }));
+    const pickerAgain = await screen.findByTestId('provider-picker-step');
+    fireEvent.click(within(pickerAgain).getByTestId('pick-vendor-gemini'));
+    const geminiEditor = await screen.findByTestId('model-config-editor-step');
+    const geminiUrl = within(geminiEditor).getByLabelText('Base URL') as HTMLInputElement;
+    expect(geminiUrl.value).toBe('https://generativelanguage.googleapis.com/v1beta/openai');
+
+    fireEvent.change(within(geminiEditor).getByLabelText(/API Key/), {
+      target: { value: 'AIzaSy-test-key-1234' },
+    });
+    fireEvent.click(within(geminiEditor).getByRole('button', { name: /拉取可用模型/ }));
+    const fetchedBox = await within(geminiEditor).findByTestId('editor-fetched-models');
+    expect(within(fetchedBox).getByText('gemini-2.5-pro')).toBeInTheDocument();
+    expect(within(fetchedBox).getByText('gemini-2.5-flash')).toBeInTheDocument();
+  });
 });

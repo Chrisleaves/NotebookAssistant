@@ -26,6 +26,8 @@ from app.providers.presets import (
     map_http_status_error,
     map_httpx_error,
     map_openai_error,
+    normalize_fetched_model_id,
+    recommended_embedding_batch_size,
     resolve_models_endpoint_urls,
 )
 from app.storage.registry import WorkspaceManager
@@ -345,13 +347,18 @@ class ProviderGateway:
             seen_ids: set[str] = set()
             for item in raw_items:
                 if isinstance(item, dict):
-                    mid = str(item.get("id") or "").strip()
+                    raw_mid = str(item.get("id") or "").strip()
                     owned_by = str(item.get("owned_by") or "").strip()
                 elif isinstance(item, str):
-                    mid = item.strip()
+                    raw_mid = item.strip()
                     owned_by = ""
                 else:
                     continue
+                mid = normalize_fetched_model_id(
+                    raw_mid,
+                    provider_id=provider_id,
+                    base_url=effective_base_url,
+                )
                 if not mid or mid in seen_ids:
                     continue
                 seen_ids.add(mid)
@@ -462,12 +469,28 @@ class ProviderGateway:
                     )
                 except openai.BadRequestError as exc:
                     err_lower = str(exc).lower()
-                    if "max_tokens" in err_lower or "max_completion_tokens" in err_lower:
-                        await client.chat.completions.create(
-                            model=target_model,
-                            messages=[{"role": "user", "content": "ping"}],
-                            max_completion_tokens=16,
+                    if any(
+                        kw in err_lower
+                        for kw in (
+                            "max_tokens",
+                            "max_completion_tokens",
+                            "thinking",
+                            "budget",
+                            "range",
                         )
+                    ):
+                        try:
+                            await client.chat.completions.create(
+                                model=target_model,
+                                messages=[{"role": "user", "content": "ping"}],
+                                max_completion_tokens=16,
+                            )
+                        except openai.BadRequestError:
+                            await client.chat.completions.create(
+                                model=target_model,
+                                messages=[{"role": "user", "content": "ping"}],
+                                max_tokens=16,
+                            )
                     else:
                         raise
             latency_ms = int((time.perf_counter() - start) * 1000)
@@ -521,13 +544,18 @@ class ProviderGateway:
             provider_id=target.provider_id,
         )
 
-        async def _open_stream(include_usage: bool, payload_messages: list[dict[str, Any]]):
+        async def _open_stream(
+            include_usage: bool,
+            include_temperature: bool,
+            payload_messages: list[dict[str, Any]],
+        ):
             kwargs: dict[str, Any] = {
                 "model": target.model,
                 "messages": payload_messages,
                 "stream": True,
-                "temperature": temperature,
             }
+            if include_temperature:
+                kwargs["temperature"] = temperature
             if include_usage:
                 kwargs["stream_options"] = {"include_usage": True}
 
@@ -543,18 +571,25 @@ class ProviderGateway:
         try:
             active_messages = messages
             include_usage = True
+            include_temperature = True
             has_images = self._has_multimodal_images(active_messages)
             while True:
                 try:
                     stream = await _open_stream(
                         include_usage=include_usage,
+                        include_temperature=include_temperature,
                         payload_messages=active_messages,
                     )
                     break
                 except openai.BadRequestError as exc:
                     err_lower = str(exc).lower()
-                    if include_usage and "stream_options" in err_lower:
+                    if include_usage and (
+                        "stream_options" in err_lower or "include_usage" in err_lower
+                    ):
                         include_usage = False
+                        continue
+                    if include_temperature and "temperature" in err_lower:
+                        include_temperature = False
                         continue
                     if has_images and any(
                         kw in err_lower
@@ -706,7 +741,11 @@ class ProviderGateway:
             return EmbeddingResult(vectors=[], dim=0, prompt_tokens=0, model=target.model)
 
         cleaned_texts = [(t.strip() or " ") for t in texts]
-        step = max(1, min(128, int(batch_size)))
+        step = recommended_embedding_batch_size(
+            provider_id=target.provider_id,
+            base_url=target.base_url,
+            default=batch_size,
+        )
         client = self.create_async_client(
             base_url=target.base_url,
             api_key=target.api_key,

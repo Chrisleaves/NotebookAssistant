@@ -459,6 +459,84 @@ class TestTreeNavigatorAndStrictCritic:
         assert "99.95%" in res.final_content
 
     @pytest.mark.asyncio
+    async def test_upgraded_prompts_and_local_critic_preserves_rule_based_examples(self):
+        from app.agent.critic_node import CRITIC_SYSTEM_PROMPT, run_critic_verification
+        from app.agent.grounded_agent import GROUNDED_SYSTEM_PROMPT
+        from app.retrieval.context_packer import ExposedUnit
+        from app.studio.cards_pipeline import CARDS_SYSTEM_PROMPT, MINDMAP_SYSTEM_PROMPT
+        from app.studio.deck_pipeline import DECK_SYSTEM_PROMPT
+        from app.studio.report_pipeline import REPORT_SECTION_SYSTEM_PROMPT
+
+        # Verify all 5 upgraded prompt suites enforce anti-parroting + grounded rules
+        assert "拒绝机械复读" in GROUNDED_SYSTEM_PROMPT
+        assert "示例推演（基于上述原文规则）" in GROUNDED_SYSTEM_PROMPT
+        assert "当前勾选的来源文件中未提及相关内容" in GROUNDED_SYSTEM_PROMPT
+        assert "合理放行依规推演示例" in CRITIC_SYSTEM_PROMPT
+        assert "跨页综合，禁止拼贴复读" in REPORT_SECTION_SYSTEM_PROMPT
+        assert "标题即结论，提炼不搬运" in DECK_SYSTEM_PROMPT
+        assert "concept 模式" in CARDS_SYSTEM_PROMPT
+        assert "提炼归纳" in MINDMAP_SYSTEM_PROMPT
+
+        exposed = {
+            "S1-P1": ExposedUnit(
+                scoped_anchor="S1-P1",
+                unit_id="u_caesar",
+                document_id="doc_crypto",
+                document_name="crypto.pdf",
+                file_ext=".pdf",
+                page_no=1,
+                heading_path="2.1 凯撒密码",
+                bbox=[0.1, 0.1, 0.8, 0.2],
+                content="凯撒密码加密公式为 c = (m + 3) mod 26，每个英文字母向后移 3 位。",
+            )
+        }
+        citations = [
+            {
+                "index": 1,
+                "anchor_code": "S1-P1",
+                "unit_id": "u_caesar",
+                "document_id": "doc_crypto",
+                "document_name": "crypto.pdf",
+                "file_ext": ".pdf",
+                "page_no": 1,
+                "heading_path": "2.1 凯撒密码",
+                "bbox": [0.1, 0.1, 0.8, 0.2],
+                "excerpt": "凯撒密码加密公式为 c = (m + 3) mod 26",
+            }
+        ]
+        # 1) Grounded rule + explicitly labeled new example -> preserved without false strip
+        res_ok = await run_critic_verification(
+            query="按公式举一个新例子",
+            draft_text=(
+                "凯撒密码按公式 c = (m + 3) mod 26 将字母向后移 3 位 [1]。\n"
+                "示例推演（基于上述原文规则）：取明文 cat，各字母移位 3 位后得到密文 fdw。"
+            ),
+            citations=citations,
+            exposed_anchors=exposed,
+            use_llm=False,
+        )
+        assert res_ok.report["revised"] is False
+        assert res_ok.report["grounding_score"] == 1.0
+        assert "fdw" in res_ok.final_content
+
+        # 2) Ungrounded fabricated factual claim without example marker -> still caught & stripped
+        res_bad = await run_critic_verification(
+            query="按公式举一个新例子",
+            draft_text=(
+                "凯撒密码按公式 c = (m + 3) mod 26 将字母向后移 3 位 [1]。\n"
+                "示例推演（基于上述原文规则）：取明文 cat 得到密文 fdw。\n"
+                "该算法由图灵在 1988 年发明并支持 512 位密钥。"
+            ),
+            citations=citations,
+            exposed_anchors=exposed,
+            use_llm=False,
+        )
+        assert res_bad.report["revised"] is True
+        assert "fdw" in res_bad.final_content
+        assert "1988" not in res_bad.final_content
+        assert "512" not in res_bad.final_content
+
+    @pytest.mark.asyncio
     async def test_incremental_vision_batches_preserve_previous_vision_units(
         self,
         test_app,

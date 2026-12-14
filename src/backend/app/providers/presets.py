@@ -24,22 +24,26 @@ CATEGORY_SORT_ORDER: dict[ModelCategory, int] = {
     "other": 4,
 }
 
-_VERSION_PATH_RE = re.compile(r"/v\d+[a-z0-9_-]*$", re.IGNORECASE)
+_VERSION_PATH_RE = re.compile(r"/v\d+[a-z0-9_-]*(?:/openai)?$", re.IGNORECASE)
 _EMBEDDING_RE = re.compile(
-    r"(embed|embedding|text-similarity|text-search|(^|[-_./:])(bge|e5)($|[-_./:]))",
+    r"(embed|embedding|text-similarity|text-search|(^|[-_./:])(bge|e5|tao-8k)($|[-_./:]))",
     re.IGNORECASE,
 )
 _AUDIO_RE = re.compile(
-    r"(whisper|audio|speech|transcribe|realtime|voice|(^|[-_./:])(tts|asr|stt)($|[-_./:]))",
+    r"(whisper|audio|speech|transcribe|realtime|voice|cosyvoice|paraformer|sambert|sensevoice|"
+    r"fun-?asr|fish-?speech|lyria|music|(^|[-_./:])(tts|asr|stt)($|[-_./:]))",
     re.IGNORECASE,
 )
 _OTHER_NON_CHAT_RE = re.compile(
-    r"(dall-?e|gpt-image|image-gen|imagen|sora|moderation|rerank|babbage|davinci|curie|"
-    r"(^|[-_./:])ada($|[-_./:])|computer-use|flux|sdxl|midjourney|video|(^|[-_./:])3d($|[-_./:]))",
+    r"(dall-?e|gpt-image|image-gen|imagen|sora|veo|wanx|wan2|cogview|cogvideo|kolors|seedream|"
+    r"seedance|jimeng|hunyuan-image|hunyuan-video|moderation|rerank|reranker|babbage|davinci|"
+    r"curie|(^|[-_./:])(ada|aqa|ocr)($|[-_./:])|computer-use|flux|sdxl|midjourney|video|"
+    r"(^|[-_./:])3d($|[-_./:]))",
     re.IGNORECASE,
 )
 _REASONING_RE = re.compile(
-    r"(reasoner|thinking|(^|[-_./:])(o[1-9]|r1|qwq)($|[-_./:]))",
+    r"(reasoner|thinking|hunyuan-t1|glm-z1|ernie-x1|spark-x1|minimax-m1|"
+    r"(^|[-_./:])(o[1-9]|r1|qwq|qvq)($|[-_./:]))",
     re.IGNORECASE,
 )
 
@@ -50,6 +54,51 @@ def is_mimo_provider(provider_id: str | None = None, base_url: str | None = None
     if pid == "mimo" or pid.startswith("mimo-"):
         return True
     return "xiaomimimo.com" in (base_url or "").strip().lower()
+
+
+def is_gemini_provider(provider_id: str | None = None, base_url: str | None = None) -> bool:
+    """Return True when target is Google Gemini OpenAI-compatible API."""
+    pid = (provider_id or "").strip().lower()
+    if pid == "gemini" or pid.startswith("gemini-"):
+        return True
+    return "generativelanguage.googleapis.com" in (base_url or "").strip().lower()
+
+
+def is_dashscope_provider(provider_id: str | None = None, base_url: str | None = None) -> bool:
+    """Return True when target is Alibaba Cloud Model Studio (DashScope / Qwen)."""
+    pid = (provider_id or "").strip().lower()
+    if pid in ("qwen", "dashscope", "bailian") or pid.startswith(("qwen-", "dashscope-")):
+        return True
+    lower_url = (base_url or "").strip().lower()
+    return "dashscope" in lower_url or "maas.aliyuncs.com" in lower_url
+
+
+def normalize_fetched_model_id(
+    model_id: str,
+    *,
+    provider_id: str | None = None,
+    base_url: str | None = None,
+) -> str:
+    """Normalize vendor-specific model ID prefixes returned by /models (e.g. Gemini 'models/...')."""
+    cleaned = (model_id or "").strip()
+    if not cleaned:
+        return ""
+    if is_gemini_provider(provider_id=provider_id, base_url=base_url) and cleaned.startswith("models/"):
+        return cleaned[len("models/") :].strip()
+    return cleaned
+
+
+def recommended_embedding_batch_size(
+    *,
+    provider_id: str | None = None,
+    base_url: str | None = None,
+    default: int = 32,
+) -> int:
+    """Respect vendor-specific /embeddings batch limits (e.g. Alibaba DashScope max 10 items/req)."""
+    cap = max(1, min(128, int(default)))
+    if is_dashscope_provider(provider_id=provider_id, base_url=base_url):
+        return min(cap, 10)
+    return cap
 
 
 def build_provider_extra_headers(

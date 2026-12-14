@@ -1847,12 +1847,63 @@ export const mockAdapter = {
         { id: 'deepseek-chat', category: 'chat', owned_by: 'deepseek' },
         { id: 'deepseek-reasoner', category: 'reasoning', owned_by: 'deepseek' },
       ],
+      qwen: [
+        { id: 'qwen-max', category: 'chat', owned_by: 'alibaba' },
+        { id: 'qwen-plus', category: 'chat', owned_by: 'alibaba' },
+        { id: 'qwen-vl-max', category: 'chat', owned_by: 'alibaba' },
+        { id: 'qwq-plus', category: 'reasoning', owned_by: 'alibaba' },
+        { id: 'text-embedding-v4', category: 'embedding', owned_by: 'alibaba' },
+        { id: 'cosyvoice-v2', category: 'audio', owned_by: 'alibaba' },
+      ],
+      doubao: [
+        { id: 'doubao-seed-1-6-250615', category: 'chat', owned_by: 'volcengine' },
+        { id: 'doubao-1-5-pro-32k-250115', category: 'chat', owned_by: 'volcengine' },
+        { id: 'doubao-1-5-thinking-pro-250415', category: 'reasoning', owned_by: 'volcengine' },
+        { id: 'doubao-embedding-large-text-250515', category: 'embedding', owned_by: 'volcengine' },
+      ],
+      zhipu: [
+        { id: 'glm-4.5', category: 'chat', owned_by: 'zhipu' },
+        { id: 'glm-4.5-air', category: 'chat', owned_by: 'zhipu' },
+        { id: 'glm-4v-plus', category: 'chat', owned_by: 'zhipu' },
+        { id: 'glm-z1-air', category: 'reasoning', owned_by: 'zhipu' },
+        { id: 'embedding-3', category: 'embedding', owned_by: 'zhipu' },
+      ],
+      kimi: [
+        { id: 'kimi-k2.5', category: 'chat', owned_by: 'moonshot' },
+        { id: 'kimi-k2-0905-preview', category: 'chat', owned_by: 'moonshot' },
+        { id: 'kimi-k2-thinking', category: 'reasoning', owned_by: 'moonshot' },
+      ],
+      minimax: [
+        { id: 'MiniMax-M2.5', category: 'chat', owned_by: 'minimax' },
+        { id: 'MiniMax-M2.5-highspeed', category: 'chat', owned_by: 'minimax' },
+        { id: 'MiniMax-M1', category: 'reasoning', owned_by: 'minimax' },
+      ],
       mimo: [
         { id: 'mimo-v2.6-pro', category: 'chat', owned_by: 'xiaomi' },
         { id: 'mimo-v2.6-flash', category: 'chat', owned_by: 'xiaomi' },
         { id: 'mimo-v2.6-pro-ultraspeed', category: 'chat', owned_by: 'xiaomi' },
         { id: 'mimo-v2-tts', category: 'audio', owned_by: 'xiaomi' },
         { id: 'mimo-v2-asr', category: 'audio', owned_by: 'xiaomi' },
+      ],
+      hunyuan: [
+        { id: 'hunyuan-turbos-latest', category: 'chat', owned_by: 'tencent' },
+        { id: 'hunyuan-vision', category: 'chat', owned_by: 'tencent' },
+        { id: 'hunyuan-t1-latest', category: 'reasoning', owned_by: 'tencent' },
+      ],
+      qianfan: [
+        { id: 'ernie-4.5-turbo-128k', category: 'chat', owned_by: 'baidu' },
+        { id: 'ernie-4.5-turbo-vl-32k', category: 'chat', owned_by: 'baidu' },
+        { id: 'ernie-x1-turbo-32k', category: 'reasoning', owned_by: 'baidu' },
+      ],
+      spark: [
+        { id: '4.0Ultra', category: 'chat', owned_by: 'iflytek' },
+        { id: 'generalv3.5', category: 'chat', owned_by: 'iflytek' },
+        { id: 'spark-x1', category: 'reasoning', owned_by: 'iflytek' },
+      ],
+      siliconflow: [
+        { id: 'deepseek-ai/DeepSeek-V3', category: 'chat', owned_by: 'siliconflow' },
+        { id: 'deepseek-ai/DeepSeek-R1', category: 'reasoning', owned_by: 'siliconflow' },
+        { id: 'BAAI/bge-m3', category: 'embedding', owned_by: 'siliconflow' },
       ],
       openai: [
         { id: 'gpt-5', category: 'chat', owned_by: 'openai' },
@@ -1863,6 +1914,12 @@ export const mockAdapter = {
         { id: 'whisper-1', category: 'audio', owned_by: 'openai' },
         { id: 'gpt-4o-mini-tts', category: 'audio', owned_by: 'openai' },
         { id: 'gpt-image-1', category: 'other', owned_by: 'openai' },
+      ],
+      gemini: [
+        { id: 'gemini-2.5-pro', category: 'chat', owned_by: 'google' },
+        { id: 'gemini-2.5-flash', category: 'chat', owned_by: 'google' },
+        { id: 'gemini-embedding-001', category: 'embedding', owned_by: 'google' },
+        { id: 'imagen-3.0-generate-002', category: 'other', owned_by: 'google' },
       ],
     };
 
@@ -1875,11 +1932,51 @@ export const mockAdapter = {
             pidLower.startsWith('deepseek-') ||
             urlLower.includes('deepseek.com')
           ? 'deepseek'
-          : pidLower === 'openai' ||
-              pidLower.startsWith('openai-') ||
-              urlLower.includes('api.openai.com')
-            ? 'openai'
-            : null;
+          : pidLower === 'qwen' ||
+              pidLower.startsWith('qwen-') ||
+              urlLower.includes('dashscope') ||
+              urlLower.includes('maas.aliyuncs.com')
+            ? 'qwen'
+            : pidLower === 'doubao' || pidLower.startsWith('doubao-') || urlLower.includes('volces.com')
+              ? 'doubao'
+              : pidLower === 'zhipu' ||
+                  pidLower.startsWith('zhipu-') ||
+                  urlLower.includes('bigmodel.cn') ||
+                  urlLower.includes('api.z.ai')
+                ? 'zhipu'
+                : pidLower === 'kimi' ||
+                    pidLower.startsWith('kimi-') ||
+                    urlLower.includes('moonshot.')
+                  ? 'kimi'
+                  : pidLower === 'minimax' ||
+                      pidLower.startsWith('minimax-') ||
+                      urlLower.includes('minimax')
+                    ? 'minimax'
+                    : pidLower === 'hunyuan' ||
+                        pidLower.startsWith('hunyuan-') ||
+                        urlLower.includes('hunyuan.cloud.tencent.com')
+                      ? 'hunyuan'
+                      : pidLower === 'qianfan' ||
+                          pidLower.startsWith('qianfan-') ||
+                          urlLower.includes('qianfan.baidubce.com')
+                        ? 'qianfan'
+                        : pidLower === 'spark' ||
+                            pidLower.startsWith('spark-') ||
+                            urlLower.includes('xf-yun.com')
+                          ? 'spark'
+                          : pidLower === 'siliconflow' ||
+                              pidLower.startsWith('siliconflow-') ||
+                              urlLower.includes('siliconflow.')
+                            ? 'siliconflow'
+                            : pidLower === 'gemini' ||
+                                pidLower.startsWith('gemini-') ||
+                                urlLower.includes('generativelanguage.googleapis.com')
+                              ? 'gemini'
+                              : pidLower === 'openai' ||
+                                  pidLower.startsWith('openai-') ||
+                                  urlLower.includes('api.openai.com')
+                                ? 'openai'
+                                : null;
 
     const models: FetchedProviderModel[] = matchedVendor
       ? structuredClone(catalogByVendor[matchedVendor])

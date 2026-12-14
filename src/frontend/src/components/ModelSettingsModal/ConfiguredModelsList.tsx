@@ -16,6 +16,7 @@ import {
   getVendorBadgeLabel,
   inferVendorKey,
 } from '@/components/ModelSettingsModal/providerTemplates';
+import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
 
 interface ConfiguredModelsListProps {
   configuredProviders: ProviderConfig[];
@@ -68,7 +69,7 @@ export function ConfiguredModelsList({
           <div className="space-y-1 max-w-md">
             <h3 className="text-sm font-semibold text-foreground">还没有已配置的大模型</h3>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              支持 DeepSeek、小米 MiMo（按量 / Token Plan）、OpenAI 及任意 OpenAI 兼容服务。密钥仅存入 Windows 凭据管理器，永不明文落盘。
+              支持 DeepSeek、通义千问、豆包、智谱 GLM、Kimi、MiniMax、小米 MiMo、腾讯混元、百度千帆、讯飞星火、硅基流动、OpenAI、Google Gemini 及任意 OpenAI 兼容服务。密钥仅存入 Windows 凭据管理器，永不明文落盘。
             </p>
           </div>
           <Button size="sm" onClick={onCreateNew}>
@@ -91,33 +92,36 @@ export function ConfiguredModelsList({
                 data-testid={`configured-card-${provider.id}`}
                 className="rounded-lg border border-border bg-canvas/50 p-3.5 space-y-2.5 transition-colors hover:border-border-strong"
               >
-                {/* Header Row: Name + Badges + Actions */}
+                {/* Header Row: Brand Logo + Name + Badges + Actions */}
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-semibold text-foreground">
-                        {provider.name}
-                      </span>
-                      <Badge variant="accent" className="text-[12px]">
-                        {vendorLabel}
-                      </Badge>
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">
-                        {provider.id}
-                      </code>
-                      {provider.has_api_key ? (
-                        <Badge variant="zeroloss" className="text-[12px]">
-                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                          已托管 {provider.masked_key}
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <VendorBrandLogo vendorKey={vendorKey} size="md" className="mt-0.5" />
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-foreground">
+                          {provider.name}
+                        </span>
+                        <Badge variant="accent" className="text-[12px]">
+                          {vendorLabel}
                         </Badge>
-                      ) : (
-                        <Badge variant="neutral" className="text-[12px]">
-                          <KeyRound className="h-3 w-3" aria-hidden="true" />
-                          无密钥模式
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="font-mono text-[12px] text-muted-foreground break-all">
-                      {provider.base_url}
+                        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">
+                          {provider.id}
+                        </code>
+                        {provider.has_api_key ? (
+                          <Badge variant="zeroloss" className="text-[12px]">
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            已托管 {provider.masked_key}
+                          </Badge>
+                        ) : (
+                          <Badge variant="neutral" className="text-[12px]">
+                            <KeyRound className="h-3 w-3" aria-hidden="true" />
+                            无密钥模式
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="font-mono text-[12px] text-muted-foreground break-all">
+                        {provider.base_url}
+                      </div>
                     </div>
                   </div>
 

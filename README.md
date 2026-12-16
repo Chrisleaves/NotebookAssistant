@@ -20,6 +20,27 @@
 
 ---
 
+## 界面预览
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/home-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/home-light.png" />
+    <img alt="NotebookAssistant 笔记本大厅" src="./docs/screenshots/home-light.png" width="100%" />
+  </picture>
+  <sub><b>Level 1 笔记本大厅</b>：纯净白底 / 深色双模式自适应，居中欢迎横幅、顶栏就地直输全局检索与精装书封风格笔记本卡片</sub>
+</p>
+
+| 三栏溯源研读工作台（Ask 问答 + 思考过程 + 严苛核查） | Studio 产物引擎与 16:9 幻灯片实时编辑画布 |
+| :---: | :---: |
+| ![三栏溯源研读工作台](./docs/screenshots/workbench-ask.png) | ![Studio 幻灯片画布](./docs/screenshots/workbench-studio.png) |
+
+| 多厂商云端大模型配置向导（13 家国内外主流模型官方 Logo） | 深色护眼模式大厅 |
+| :---: | :---: |
+| ![多厂商大模型配置向导](./docs/screenshots/model-settings.png) | ![深色模式大厅](./docs/screenshots/home-dark.png) |
+
+---
+
 ## 核心特性
 
 - **两级统一桌面体验**：启动即见 **Level 1 Notebook 大厅**（卡片网格、标签/置顶筛选与跨本 `Ctrl+K` 全局检索），点击平滑进入 **Level 2 单本 IDE 式三栏工作台**；各 Notebook 索引、对话与 Studio 产物物理隔离，杜绝跨库串味。
@@ -88,6 +109,8 @@ flowchart LR
 .
 ├── README.md
 ├── .gitignore
+├── docs/
+│   └── screenshots/              # 应用实景界面预览图（大厅双模式 / 工作台 / Studio 画布 / 大模型设置）
 └── src/
     ├── backend/                  # Python FastAPI 后端与 AI/文档/Studio 引擎
     │   ├── pyproject.toml        # 后端依赖声明

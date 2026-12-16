@@ -1,18 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { BookOpen, Search } from 'lucide-react';
+import { BookOpen, Loader2, Search, X } from 'lucide-react';
 import { globalSearch } from '@/api/endpoints/notebooks';
 import type { GlobalSearchItem } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { cn, getExtension } from '@/lib/utils';
 
-export function GlobalSearchPalette() {
+interface InlineGlobalSearchProps {
+  placeholder?: string;
+  compact?: boolean;
+  className?: string;
+}
+
+/**
+ * Inline top-bar search input with an anchored live dropdown of matching documents/notes directly below.
+ * Focuses automatically on click or global Ctrl+K shortcut without popping a separate center modal.
+ */
+export function InlineGlobalSearch({
+  placeholder = '跨 Notebook 全局检索文档、笔记与原文片段...',
+  compact = false,
+  className,
+}: InlineGlobalSearchProps) {
   const { searchOpen, activeNotebookId } = useAppStore(
     useShallow((s) => ({
       searchOpen: s.searchOpen,
@@ -21,6 +34,10 @@ export function GlobalSearchPalette() {
   );
   const { setSearchOpen, openNotebook } = useAppStore.getState();
   const { openDocumentTab, resetForNotebook } = useWorkbenchStore.getState();
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [debounced, setDebounced] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -31,15 +48,50 @@ export function GlobalSearchPalette() {
   }, [keyword]);
 
   useEffect(() => {
-    if (searchOpen) {
+    if (open) {
       setSelectedIdx(0);
     }
-  }, [searchOpen, debounced]);
+  }, [open, debounced]);
+
+  // Respond to global Ctrl+K trigger when this bar is visibly mounted
+  useEffect(() => {
+    if (!searchOpen) return;
+    const el = inputRef.current;
+    if (el && el.offsetParent !== null) {
+      setOpen(true);
+      el.focus();
+      el.select();
+      setSearchOpen(false);
+    }
+  }, [searchOpen, setSearchOpen]);
+
+  // Close anchored dropdown on click outside or Escape key anywhere
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+        inputRef.current?.blur();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
 
   const searchQuery = useQuery({
     queryKey: ['global-search', debounced],
     queryFn: ({ signal }) => globalSearch(debounced, 24, signal),
-    enabled: searchOpen,
+    enabled: open,
   });
 
   const items = searchQuery.data?.items ?? [];
@@ -56,107 +108,162 @@ export function GlobalSearchPalette() {
       fileExt: getExtension(item.title) || '.md',
       relPath: item.rel_path,
     });
-    setSearchOpen(false);
+    setOpen(false);
+    setKeyword('');
+    inputRef.current?.blur();
   };
 
   return (
-    <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-      <DialogContent hideClose className="max-w-xl p-0 overflow-hidden gap-0">
-        <DialogTitle className="sr-only">跨 Notebook 全局检索</DialogTitle>
-        <DialogDescription className="sr-only">
-          输入关键词检索全部未归档笔记本中的来源文档、Markdown 笔记与 Studio 产物
-        </DialogDescription>
-        <div className="flex items-center gap-2.5 border-b border-border px-3.5 py-2.5">
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.6} aria-hidden="true" />
-          <input
-            autoFocus
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSelectedIdx((i) => Math.min(Math.max(0, items.length - 1), i + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSelectedIdx((i) => Math.max(0, i - 1));
-              } else if (e.key === 'Enter' && items[selectedIdx]) {
-                e.preventDefault();
-                handleSelect(items[selectedIdx]);
-              }
-            }}
-            placeholder="跨 Notebook 检索来源、笔记标题与全文片段..."
-            className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
-          />
-          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[12px] text-muted-foreground">
-            ESC
-          </kbd>
-        </div>
-
-        <div className="max-h-80 overflow-y-auto p-1.5">
-          {items.length === 0 ? (
-            <div className="py-10 text-center text-xs text-muted-foreground">
-              {searchQuery.isLoading ? '正在检索本地索引...' : '未找到匹配的文档或笔记'}
-            </div>
-          ) : (
-            <ul role="listbox" className="space-y-0.5">
-              {items.map((item, idx) => {
-                const active = idx === selectedIdx;
-                return (
-                  <li key={`${item.notebook_id}-${item.document_id}`}>
-                    <button
-                      type="button"
-                      onMouseEnter={() => setSelectedIdx(idx)}
-                      onClick={() => handleSelect(item)}
-                      className={cn(
-                        'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors cursor-pointer',
-                        active ? 'bg-accent-soft text-foreground' : 'hover:bg-muted/70'
-                      )}
-                    >
-                      <span className="mt-0.5 shrink-0">
-                        <FileTypeBadgeIcon
-                          ext={getExtension(item.title)}
-                          name={item.title}
-                          zone={item.zone}
-                          studioType={
-                            item.zone === 'studio'
-                              ? inferStudioTypeFromPath(item.rel_path, getExtension(item.title))
-                              : null
-                          }
-                          className="h-[1.4rem] w-[1.4rem]"
-                        />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {item.title}
-                          </span>
-                          <Badge variant="neutral" className="text-[12px]">
-                            <BookOpen className="h-2.5 w-2.5" aria-hidden="true" />
-                            <span className="max-w-[120px] truncate">{item.notebook_title}</span>
-                          </Badge>
-                          {item.page_no ? (
-                            <span className="font-mono text-[12px] text-muted-foreground tabular-nums">
-                              P.{item.page_no}
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-0.5 line-clamp-1 text-[12px] text-muted-foreground">
-                          {item.snippet}
-                        </p>
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+    <div ref={containerRef} className={cn('relative min-w-0', className)}>
+      <div
+        className={cn(
+          'flex w-full items-center gap-2 border bg-elevated transition-all',
+          compact ? 'h-8 rounded-lg px-2.5' : 'h-9 rounded-xl px-3.5',
+          open
+            ? 'border-accent ring-2 ring-accent/15 shadow-subtle'
+            : 'border-border hover:border-border-strong'
+        )}
+      >
+        <Search
+          className={cn(
+            'shrink-0 transition-colors',
+            compact ? 'h-3.5 w-3.5' : 'h-4 w-4',
+            open ? 'text-accent' : 'text-muted-foreground'
           )}
-        </div>
+          strokeWidth={1.65}
+          aria-hidden="true"
+        />
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          aria-label="全局检索文档与笔记"
+          data-testid="global-search-input"
+          value={keyword}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setKeyword(e.target.value);
+            if (!open) setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setOpen(false);
+              inputRef.current?.blur();
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setOpen(true);
+              setSelectedIdx((i) => Math.min(Math.max(0, items.length - 1), i + 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setSelectedIdx((i) => Math.max(0, i - 1));
+            } else if (e.key === 'Enter' && open && items[selectedIdx]) {
+              e.preventDefault();
+              handleSelect(items[selectedIdx]);
+            }
+          }}
+          placeholder={placeholder}
+          className={cn(
+            'min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground outline-none',
+            compact ? 'text-[0.84rem]' : 'text-[0.9rem]'
+          )}
+        />
+        {keyword ? (
+          <button
+            type="button"
+            aria-label="清空搜索"
+            onClick={() => {
+              setKeyword('');
+              inputRef.current?.focus();
+            }}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        ) : (
+          <kbd className="shrink-0 rounded-md border border-border bg-canvas px-1.5 py-0.5 font-mono text-[11.5px] text-muted-foreground">
+            Ctrl+K
+          </kbd>
+        )}
+      </div>
 
-        <div className="flex items-center justify-between border-t border-border bg-sidebar/50 px-3.5 py-1.5 text-[12px] text-muted-foreground">
-          <span>↑↓ 选择 · Enter 跳转打开</span>
-          <span>共 {items.length} 条结果</span>
+      {/* Anchored Live Dropdown Directly Underneath Input */}
+      {open && (
+        <div
+          data-testid="global-search-dropdown"
+          className="ink-menu-surface absolute left-0 right-0 top-[calc(100%+6px)] z-50 min-w-[340px] overflow-hidden rounded-xl border border-border bg-elevated shadow-popover"
+        >
+          <div className="max-h-80 overflow-y-auto p-1.5">
+            {searchQuery.isLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-[0.86rem] text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                正在检索本地索引...
+              </div>
+            ) : items.length === 0 ? (
+              <div className="py-8 text-center text-[0.86rem] text-muted-foreground">
+                {debounced.trim() ? '未找到匹配的文档或笔记' : '输入关键词快速匹配全部笔记本来源与笔记'}
+              </div>
+            ) : (
+              <ul role="listbox" className="space-y-0.5">
+                {items.map((item, idx) => {
+                  const active = idx === selectedIdx;
+                  return (
+                    <li key={`${item.notebook_id}-${item.document_id}`} role="option" aria-selected={active}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onMouseEnter={() => setSelectedIdx(idx)}
+                        onClick={() => handleSelect(item)}
+                        className={cn(
+                          'flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer',
+                          active ? 'bg-accent-soft text-foreground' : 'hover:bg-muted/70'
+                        )}
+                      >
+                        <span className="mt-0.5 shrink-0">
+                          <FileTypeBadgeIcon
+                            ext={getExtension(item.title)}
+                            name={item.title}
+                            zone={item.zone}
+                            studioType={
+                              item.zone === 'studio' ? inferStudioTypeFromPath(item.rel_path) : null
+                            }
+                            className="h-5 w-5"
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-[0.88rem] font-medium text-foreground">
+                              {item.title}
+                            </span>
+                            <Badge variant="neutral" className="shrink-0 gap-1 py-0 text-[0.74rem]">
+                              <BookOpen className="h-2.5 w-2.5" aria-hidden="true" />
+                              {item.notebook_title}
+                            </Badge>
+                          </div>
+                          {item.snippet && (
+                            <p className="mt-0.5 line-clamp-2 text-[0.8rem] leading-relaxed text-muted-foreground">
+                              {item.snippet}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          <div className="flex items-center justify-between border-t border-border bg-sidebar/70 px-3 py-1.5 text-[0.76rem] text-muted-foreground">
+            <span>↑ ↓ 选择 · Enter 直达</span>
+            <span>ESC 收起</span>
+          </div>
         </div>
-      </DialogContent>
-    </Dialog>
+      )}
+    </div>
   );
 }
+
+// Keep legacy export alias for any external import compatibility
+export const GlobalSearchPalette = InlineGlobalSearch;

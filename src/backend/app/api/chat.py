@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,8 @@ from app.core.security import infer_zone, normalize_rel_path, resolve_safe_path,
 from app.parsers.indexer import index_single_document
 from app.storage.atomic_io import atomic_write_text
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/api/v1/notebooks/{notebook_id}",
     tags=["chat"],
@@ -25,6 +29,12 @@ router = APIRouter(
 )
 
 _UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\r\n]+')
+_DEFAULT_UNTITLED_SET = {"", "新对话", "new chat", "untitled"}
+_TITLE_EDGE_PUNCT_RE = re.compile(r'^[\s"\'“”‘’《》【】\[\]「」『』#*\-·•:：]+|[\s"\'“”‘’《》【】\[\]「」『』.。!！?？,，;；:：]+$')
+_SESSION_TITLE_SYSTEM_PROMPT = (
+    "你是对话标题提炼助手。请仅根据用户的第一句提问，提炼一个 6~14 字的简洁中文对话标题（英文提问则 3~6 个词）。"
+    "要求：准确概括问题主题，不加书名号、引号、序号、前缀或末尾标点，不要解释，只输出标题本身。"
+)
 
 
 class CreateSessionRequest(BaseModel):
@@ -46,6 +56,62 @@ class SaveAsNoteRequest(BaseModel):
 def _sanitize_note_filename(title: str) -> str:
     cleaned = _UNSAFE_FILENAME_RE.sub("_", title.strip()).strip(" .")
     return cleaned[:80] or "AI问答摘录"
+
+
+def _sanitize_session_title(raw: str) -> str:
+    first_line = (raw or "").strip().splitlines()[0].strip() if (raw or "").strip() else ""
+    cleaned = re.sub(r"\s+", " ", first_line)
+    cleaned = _TITLE_EDGE_PUNCT_RE.sub("", cleaned).strip()
+    if len(cleaned) > 22:
+        cleaned = cleaned[:20].rstrip() + "…"
+    return cleaned
+
+
+def _fallback_session_title(query: str) -> str:
+    cleaned = _sanitize_session_title(query)
+    if len(cleaned) > 18:
+        return cleaned[:17].rstrip() + "…"
+    return cleaned or "新对话"
+
+
+async def _auto_name_session_with_ai(
+    *,
+    db: Any,
+    gateway: Any,
+    session_id: str,
+    query: str,
+    model_override: dict[str, Any] | str | None,
+    title_override: Any | None = None,
+) -> str | None:
+    """Ask the configured AI model to summarize a concise session title from the first query."""
+    try:
+        if title_override is not None:
+            raw_title = await title_override(query, model_override)
+        else:
+            target = gateway.resolve_slot_with_fallback(
+                primary="chat",
+                fallback="reasoning",
+                model_override=model_override,
+            )
+            comp = await gateway.complete_chat(
+                target=target,
+                messages=[
+                    {"role": "system", "content": _SESSION_TITLE_SYSTEM_PROMPT},
+                    {"role": "user", "content": query[:400]},
+                ],
+                temperature=0.2,
+                max_tokens=36,
+                timeout=15.0,
+            )
+            raw_title = comp.content
+
+        ai_title = _sanitize_session_title(str(raw_title or ""))
+        if ai_title and ai_title.lower() not in _DEFAULT_UNTITLED_SET:
+            db.update_session_title(session_id, ai_title)
+            return ai_title
+    except Exception as exc:
+        logger.debug("Auto session title generation fell back for %s: %s", session_id, exc)
+    return None
 
 
 def _sse_frame(event_name: str, payload: dict[str, Any]) -> str:
@@ -122,7 +188,8 @@ async def chat_stream(
     container: AppContainer = Depends(get_container),
 ):
     _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
-    if db.get_session(session_id) is None:
+    session_rec = db.get_session(session_id)
+    if session_rec is None:
         raise AppError(
             ErrorCode.SOURCE_NOT_FOUND,
             f"未找到对话会话: {session_id}",
@@ -144,6 +211,13 @@ async def chat_stream(
             "selected_source_ids"
         ]
 
+    # Auto-title untitled sessions from their first message (immediate fallback + concurrent AI summary)
+    existing_title = str(session_rec.get("title") or "").strip()
+    is_first_message = len(db.list_messages(session_id)) == 0
+    should_auto_title = is_first_message and existing_title.lower() in _DEFAULT_UNTITLED_SET
+    if should_auto_title:
+        db.update_session_title(session_id, _fallback_session_title(query))
+
     # Persist user message immediately
     db.add_message(
         message_id=generate_id("msg"),
@@ -159,27 +233,51 @@ async def chat_stream(
     critic_override = getattr(request.app.state, "critic_override", None)
     tree_navigator_override = getattr(request.app.state, "tree_navigator_override", None)
     embed_override = getattr(request.app.state, "embed_override", None)
+    title_override = getattr(request.app.state, "chat_title_override", None)
+
+    title_task: asyncio.Task[str | None] | None = None
+    if should_auto_title and (title_override is not None or not container.config.test_mode):
+        title_task = asyncio.create_task(
+            _auto_name_session_with_ai(
+                db=db,
+                gateway=container.gateway,
+                session_id=session_id,
+                query=query,
+                model_override=payload.model_override,
+                title_override=title_override,
+            )
+        )
 
     async def sse_generator():
-        async for event_name, data in run_grounded_chat_stream(
-            db=db,
-            gateway=container.gateway,
-            notebook_id=notebook_id,
-            session_id=session_id,
-            message_id=assistant_msg_id,
-            query=query,
-            scoped_source_ids=scoped_ids,
-            notebook_root=nb_root,
-            strict_verify=payload.strict_verify,
-            model_override=payload.model_override,
-            zero_loss_token_limit=zero_loss_limit,
-            pricing_overrides=pricing_overrides,
-            stream_override=stream_override,
-            critic_override=critic_override,
-            tree_navigator_override=tree_navigator_override,
-            embed_override=embed_override,
-        ):
-            yield _sse_frame(event_name, data)
+        try:
+            async for event_name, data in run_grounded_chat_stream(
+                db=db,
+                gateway=container.gateway,
+                notebook_id=notebook_id,
+                session_id=session_id,
+                message_id=assistant_msg_id,
+                query=query,
+                scoped_source_ids=scoped_ids,
+                notebook_root=nb_root,
+                strict_verify=payload.strict_verify,
+                model_override=payload.model_override,
+                zero_loss_token_limit=zero_loss_limit,
+                pricing_overrides=pricing_overrides,
+                stream_override=stream_override,
+                critic_override=critic_override,
+                tree_navigator_override=tree_navigator_override,
+                embed_override=embed_override,
+            ):
+                if event_name == "done" and title_task is not None:
+                    try:
+                        await asyncio.wait_for(asyncio.shield(title_task), timeout=2.0)
+                    except Exception:
+                        pass
+                yield _sse_frame(event_name, data)
+        finally:
+            if title_task is not None and not title_task.done():
+                # Let title task complete quietly in background without crashing
+                title_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
 
     return StreamingResponse(
         sse_generator(),

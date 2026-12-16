@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Filter, Search, ShieldCheck, Tag } from 'lucide-react';
+import { Archive, Bookmark, Hash, Search } from 'lucide-react';
 import {
   createNotebook,
   deleteNotebook,
@@ -15,7 +15,8 @@ import { useStudioStore } from '@/stores/useStudioStore';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { NotebookGrid } from '@/views/HomeHub/NotebookGrid';
 import { CreateNotebookModal } from '@/views/HomeHub/CreateNotebookModal';
-import { CinnabarSeal, InkMountainBackdrop } from '@/components/InkMotifs';
+import { InkMountainBackdrop } from '@/components/InkMotifs';
+import { BlueRobotMascot } from '@/views/Workbench/RightAgentPane/BlueRobotMascot';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/controls';
@@ -136,94 +137,92 @@ export function HomeHub() {
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1380px] px-6 py-7 space-y-7">
-          {/* Apple × Chinese Ink Editorial Hero Strip */}
-          <div className="relative overflow-hidden rounded-2xl border border-border bg-elevated/85 px-6 py-6 shadow-card">
-            <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-32 w-full opacity-55" />
-            <div className="relative z-10 flex flex-wrap items-end justify-between gap-5">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-[12.5px] font-medium text-accent">
-                  <ShieldCheck className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
-                  <span>Local-First · 页级出处溯源 · 宣纸素墨书案</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <h1 className="text-[24px] font-semibold tracking-wide text-foreground">
-                    知识工程笔记本大厅
-                  </h1>
-                  <CinnabarSeal char="卷" size="sm" />
-                </div>
-                <p className="text-[14px] leading-relaxed text-secondary-foreground">
-                  择一笔记本展开三栏研读工作台，所有原始资料与双链笔记均透明落盘于本地目录。
-                </p>
-              </div>
-
-              {/* Filter & View Controls */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative w-60">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                    strokeWidth={1.65}
-                    aria-hidden="true"
-                  />
-                  <Input
-                    value={filterText}
-                    onChange={(e) => setFilterText(e.target.value)}
-                    placeholder="筛选当前列表..."
-                    className="pl-9"
-                  />
-                </div>
-
-                <Button
-                  variant={showArchived ? 'secondary' : 'outline'}
-                  size="md"
-                  onClick={() => {
-                    setShowArchived((v) => !v);
-                    setActiveTag('');
-                  }}
-                >
-                  <Archive className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-                  {showArchived ? '查看活跃本' : '查看已归档'}
-                </Button>
-              </div>
+          {/* Enlarged Centered Welcome Hero Strip */}
+          <div
+            data-testid="home-hero-banner"
+            className="relative overflow-hidden rounded-2xl border border-border blue-cream-surface px-8 py-10 sm:py-12 shadow-card"
+          >
+            <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-36 w-full opacity-55" />
+            <div className="relative z-10 flex flex-col items-center justify-center text-center">
+              <BlueRobotMascot mode="happy-scholar" size={56} />
+              <h1 className="mt-3.5 text-[2.15rem] sm:text-[2.45rem] font-bold tracking-tight text-foreground leading-tight">
+                Notebook Assistant
+              </h1>
+              <p className="mt-2.5 max-w-xl text-[1rem] leading-relaxed text-secondary-foreground">
+                开启你的笔记之旅吧，我将协助你完成你的任务！
+              </p>
             </div>
           </div>
 
-          {/* Tag Filter Bar */}
-          {allTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 pr-1 text-[13px] text-muted-foreground">
-                <Filter className="h-3.5 w-3.5" strokeWidth={1.65} aria-hidden="true" />
-                标签：
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveTag('')}
-                className={cn(
-                  'rounded-lg border px-2.5 py-1 text-[12.5px] font-medium transition-colors cursor-pointer',
-                  !activeTag
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
-                )}
-              >
-                全部
-              </button>
-              {allTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setActiveTag((prev) => (prev === tag ? '' : tag))}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] font-medium transition-colors cursor-pointer',
-                    activeTag === tag
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
-                  )}
-                >
-                  <Tag className="h-3 w-3" strokeWidth={1.65} aria-hidden="true" />
-                  {tag}
-                </button>
-              ))}
+          {/* Tag Filter Bar & List Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {allTags.length > 0 && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 pr-1 text-[0.94rem] font-medium text-secondary-foreground">
+                    <Bookmark className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden="true" />
+                    标签
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTag('')}
+                    className={cn(
+                      'rounded-lg border px-3 py-1.5 text-[0.9rem] font-medium transition-colors cursor-pointer',
+                      !activeTag
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+                    )}
+                  >
+                    全部
+                  </button>
+                  {allTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setActiveTag((prev) => (prev === tag ? '' : tag))}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[0.9rem] font-medium transition-colors cursor-pointer',
+                        activeTag === tag
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+                      )}
+                    >
+                      <Hash className="h-3.5 w-3.5 opacity-75" strokeWidth={1.8} aria-hidden="true" />
+                      {tag}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
-          )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-60">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                />
+                <Input
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder="筛选当前列表..."
+                  className="pl-9 text-[0.9rem]"
+                />
+              </div>
+
+              <Button
+                variant={showArchived ? 'secondary' : 'outline'}
+                size="md"
+                onClick={() => {
+                  setShowArchived((v) => !v);
+                  setActiveTag('');
+                }}
+              >
+                <Archive className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+                {showArchived ? '查看活跃本' : '查看已归档'}
+              </Button>
+            </div>
+          </div>
 
           {/* Grid */}
           <NotebookGrid

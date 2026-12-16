@@ -451,24 +451,15 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     expect(mockDestroyPdf).toHaveBeenCalled();
   });
 
-  it('renders PPTX extracted slide images in OfficePreviewer, opens lightbox, and revokes object URLs on unmount', async () => {
+  it('renders explicit PPTX render-failed state with retry button when rendered_pdf_url is missing', async () => {
     const qc = makeQueryClient();
-    const origCreate = URL.createObjectURL;
-    const origRevoke = URL.revokeObjectURL;
-    const createUrlSpy = vi.fn(() => 'blob:mock-slide-img-1');
-    const revokeUrlSpy = vi.fn();
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createUrlSpy });
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeUrlSpy });
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(new Blob(['fake-png'], { type: 'image/png' }), { status: 200 })
-    );
-
-    // Seed preview cache with an authenticated backend media_url so AuthorizedSlideImage uses fetch + ObjectURL
     qc.setQueryData(['preview', 'nb_01JF0A11', 'doc_pptx_media'], {
       document_id: 'doc_pptx_media',
       name: '工业互联网导论.pptx',
       file_ext: '.pptx',
       raw_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_media/raw',
+      rendered_pdf_url: null,
+      render_engine: 'fallback',
       page_count: 2,
       scanned_pages: [],
       toc_nodes: [],
@@ -483,38 +474,19 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
           content: '感知层、网络层与应用层三层架构。',
         },
       ],
-      media_images: [
-        {
-          page_no: 2,
-          filename: 'slide_2_img_1.png',
-          media_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_media/media/slide_2_img_1.png',
-          width: 800,
-          height: 450,
-        },
-      ],
+      media_images: [],
     });
 
-    const { unmount } = render(
+    render(
       <QueryClientProvider client={qc}>
         <OfficePreviewer notebookId="nb_01JF0A11" documentId="doc_pptx_media" fileExt=".pptx" />
       </QueryClientProvider>
     );
 
-    const imgEl = await screen.findByAltText(/Slide 2 配图 1/);
-    expect(imgEl).toHaveAttribute('src', 'blob:mock-slide-img-1');
-    expect(createUrlSpy).toHaveBeenCalled();
-
-    // Clicking image opens lightbox modal
-    fireEvent.click(imgEl.closest('button')!);
-    expect(await screen.findByTestId('pptx-lightbox-modal')).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('关闭图片预览'));
-    expect(screen.queryByTestId('pptx-lightbox-modal')).not.toBeInTheDocument();
-
-    // Unmount strictly revokes ObjectURL to prevent memory leaks
-    unmount();
-    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-slide-img-1');
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: origCreate });
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: origRevoke });
+    expect(await screen.findByTestId('pptx-render-failed')).toBeInTheDocument();
+    expect(screen.getByText('渲染失败')).toBeInTheDocument();
+    expect(screen.getByText('工业互联网导论.pptx')).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-retry-render-btn')).toBeInTheDocument();
   });
 
   it('defaults PPTX OfficePreviewer to WYSIWYG native slides view when rendered_pdf_url exists, toggles views, and shows speaker notes', async () => {
@@ -565,10 +537,11 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
       </QueryClientProvider>
     );
 
-    // Defaults to high-fidelity native slide view with engine badge & view switcher
+    // Defaults to streamlined high-fidelity native slide view without cluttered engine/view/open-external buttons
     expect(await screen.findByTestId('pptx-native-slide-viewer')).toBeInTheDocument();
-    expect(screen.getByTestId('pptx-render-engine-badge')).toHaveTextContent('PowerPoint 原版渲染');
-    expect(screen.getByTestId('pptx-open-external')).toBeInTheDocument();
+    expect(screen.queryByTestId('pptx-render-engine-badge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pptx-view-switcher')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pptx-open-external')).not.toBeInTheDocument();
 
     // Collapsible speaker notes bar expands cleanly
     fireEvent.click(screen.getByTestId('pptx-speaker-notes-toggle'));
@@ -593,18 +566,10 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     });
     expect(await screen.findByTestId('pdf-page-highlight-badge')).toHaveTextContent('引用 [1] · 第 3 页');
 
-    // Toggle to structured text+image view and back to native slides view
-    fireEvent.click(screen.getByTestId('pptx-mode-structured'));
-    expect(await screen.findByTestId('pptx-structured-viewer')).toBeInTheDocument();
-    expect(screen.getByText('物联网与工业互联网核心导论。')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('pptx-mode-slides'));
-    expect(await screen.findByTestId('pptx-native-slide-viewer')).toBeInTheDocument();
-
-    // Graceful fallback when no native engine is installed (rendered_pdf_url === null)
+    // Explicit render-failed state with retry button when rendered_pdf_url is null
     qc.setQueryData(['preview', 'nb_01JF0A11', 'doc_pptx_fallback'], {
       document_id: 'doc_pptx_fallback',
-      name: '降级课件.pptx',
+      name: '渲染异常课件.pptx',
       file_ext: '.pptx',
       raw_url: '/api/v1/notebooks/nb_01JF0A11/sources/doc_pptx_fallback/raw',
       rendered_pdf_url: null,
@@ -612,17 +577,7 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
       page_count: 1,
       scanned_pages: [],
       toc_nodes: [],
-      units: [
-        {
-          unit_id: 'u_fb1',
-          anchor_code: 'S1-SL1',
-          unit_type: 'slide',
-          page_no: 1,
-          heading_path: '降级页',
-          bbox: null,
-          content: '无办公套件环境依然平滑展示结构化内容。',
-        },
-      ],
+      units: [],
       media_images: [],
     });
     render(
@@ -630,8 +585,9 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
         <OfficePreviewer notebookId="nb_01JF0A11" documentId="doc_pptx_fallback" fileExt=".pptx" />
       </QueryClientProvider>
     );
-    expect(await screen.findByTestId('pptx-fallback-notice')).toBeInTheDocument();
-    expect(screen.getByText('无办公套件环境依然平滑展示结构化内容。')).toBeInTheDocument();
+    expect(await screen.findByTestId('pptx-render-failed')).toBeInTheDocument();
+    expect(screen.getByText('渲染失败')).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-retry-render-btn')).toBeInTheDocument();
   });
 
   it('enlarges DropdownMenu/ContextMenu primitives to Songti-comfortable dimensions', () => {

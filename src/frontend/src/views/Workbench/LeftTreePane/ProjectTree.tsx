@@ -2,11 +2,13 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import {
+  BookCopy,
   ChevronDown,
   ChevronRight,
   FilePlus2,
   FolderPlus,
   Network,
+  NotebookPen,
   RefreshCw,
   Sparkles,
   Upload,
@@ -497,13 +499,18 @@ export const ProjectTree = memo(function ProjectTree({
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, sources: !z.sources }))}
-                  className="flex min-w-0 items-center gap-1 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex min-w-0 items-center gap-1.5 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.sources ? (
                     <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
                   ) : (
                     <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
+                  <BookCopy
+                    className="h-4 w-4 shrink-0 text-accent"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                   <span className="truncate whitespace-nowrap">Sources 来源</span>
                   <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular-nums">
                     ({selectedSourceIds.length}/{allSourceFiles.length})
@@ -539,18 +546,23 @@ export const ProjectTree = memo(function ProjectTree({
 
             {/* Zone 2: Notes */}
             <section>
-              <div className="flex items-center justify-between px-1.5 py-1">
+              <div className="flex items-center justify-between gap-1 px-1.5 py-1">
                 <button
                   type="button"
                   onClick={() => setZoneOpen((z) => ({ ...z, notes: !z.notes }))}
-                  className="flex items-center gap-1.5 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
+                  className="flex min-w-0 items-center gap-1.5 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
                 >
                   {zoneOpen.notes ? (
-                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
-                  <span>Notes 双链笔记</span>
+                  <NotebookPen
+                    className="h-4 w-4 shrink-0 text-grounding-zeroloss"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate whitespace-nowrap">Notes 双链笔记</span>
                 </button>
                 <button
                   type="button"
@@ -558,7 +570,7 @@ export const ProjectTree = memo(function ProjectTree({
                     setPromptValue('');
                     setPromptModal({ kind: 'note', parentDir: 'notes' });
                   }}
-                  className="text-[0.82rem] font-medium text-accent hover:underline cursor-pointer"
+                  className="shrink-0 whitespace-nowrap text-[0.82rem] font-medium text-accent hover:underline cursor-pointer"
                 >
                   + 新建
                 </button>

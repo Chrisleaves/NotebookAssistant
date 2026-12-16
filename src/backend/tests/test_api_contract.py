@@ -682,4 +682,107 @@ class TestAdvancedContractEdgeCases:
         finally:
             bus.unsubscribe("nb_thread_test", q)
 
+    @pytest.mark.asyncio
+    async def test_session_auto_titles_from_first_message_with_ai_and_fallback(
+        self,
+        test_app,
+        api_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+    ):
+        await api_client.put(
+            "/api/v1/providers/deepseek/secret",
+            headers=auth_headers,
+            json={"api_key": "sk-title-test-1234"},
+        )
+        r_nb = await api_client.post(
+            "/api/v1/notebooks",
+            headers=auth_headers,
+            json={"title": "会话自动命名验证本"},
+        )
+        nb_id = r_nb.json()["data"]["id"]
+
+        staging = tmp_path / "title_src"
+        staging.mkdir()
+        pdf_file = make_sample_pdf(staging / "spec.pdf")
+        r_imp = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/sources/import",
+            headers=auth_headers,
+            json={"file_paths": [str(pdf_file)], "target_dir": "sources"},
+        )
+        await _wait_for_job(api_client, auth_headers, nb_id, r_imp.json()["data"]["job_id"])
+        doc_id = r_imp.json()["data"]["imported"][0]["document_id"]
+
+        async def mock_chat_stream(
+            target: ResolvedModelTarget, messages: list[dict[str, str]]
+        ) -> AsyncIterator[StreamDelta]:
+            yield StreamDelta(kind="token", text="这是基于来源的简要回答 [S1-P1-B1]。")
+            yield StreamDelta(kind="usage", prompt_tokens=60, completion_tokens=15)
+
+        async def mock_ai_title(query: str, model_override: object) -> str:
+            return "《高可用容灾架构要点》！"
+
+        test_app.state.chat_stream_override = mock_chat_stream
+        test_app.state.chat_title_override = mock_ai_title
+        try:
+            # 1) Untitled session ("新对话") gets AI-generated concise cleaned title on 1st message
+            r_s1 = await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sessions",
+                headers=auth_headers,
+                json={"title": "新对话"},
+            )
+            s1_id = r_s1.json()["data"]["id"]
+            r_c1 = await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sessions/{s1_id}/chat/stream",
+                headers=auth_headers,
+                json={"query": "请帮我总结这篇架构方案的高可用容灾设计要点", "source_ids": [doc_id]},
+            )
+            assert r_c1.status_code == 200
+            r_list1 = await api_client.get(
+                f"/api/v1/notebooks/{nb_id}/sessions", headers=auth_headers
+            )
+            s1_rec = next(s for s in r_list1.json()["data"]["items"] if s["id"] == s1_id)
+            assert s1_rec["title"] == "高可用容灾架构要点"
+
+            # 2) Subsequent message in the same session does NOT overwrite the existing title
+            async def mock_second_title(query: str, model_override: object) -> str:
+                return "不应覆盖的标题"
+
+            test_app.state.chat_title_override = mock_second_title
+            await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sessions/{s1_id}/chat/stream",
+                headers=auth_headers,
+                json={"query": "继续追问第二个问题", "source_ids": [doc_id]},
+            )
+            r_list2 = await api_client.get(
+                f"/api/v1/notebooks/{nb_id}/sessions", headers=auth_headers
+            )
+            s1_after = next(s for s in r_list2.json()["data"]["items"] if s["id"] == s1_id)
+            assert s1_after["title"] == "高可用容灾架构要点"
+
+            # 3) If AI title generator raises an error, immediate cleaned query fallback persists
+            async def failing_title(query: str, model_override: object) -> str:
+                raise RuntimeError("upstream timeout")
+
+            test_app.state.chat_title_override = failing_title
+            r_s2 = await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sessions",
+                headers=auth_headers,
+                json={"title": "新对话"},
+            )
+            s2_id = r_s2.json()["data"]["id"]
+            await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sessions/{s2_id}/chat/stream",
+                headers=auth_headers,
+                json={"query": "什么是零幻觉溯源机制？", "source_ids": [doc_id]},
+            )
+            r_list3 = await api_client.get(
+                f"/api/v1/notebooks/{nb_id}/sessions", headers=auth_headers
+            )
+            s2_rec = next(s for s in r_list3.json()["data"]["items"] if s["id"] == s2_id)
+            assert s2_rec["title"] == "什么是零幻觉溯源机制"
+        finally:
+            test_app.state.chat_stream_override = None
+            test_app.state.chat_title_override = None
+
 

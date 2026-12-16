@@ -294,7 +294,7 @@ function EnterTransitionSession({
   const finishNotebookTransition = useAppStore((s) => s.finishNotebookTransition);
 
   const [visualPhase, setVisualPhase] = useState<EnterVisualPhase>('initial');
-  const [statusLabel, setStatusLabel] = useState('正在铺展书案…');
+  const [statusLabel, setStatusLabel] = useState('正在打开工作台…');
 
   useEffect(() => {
     const snapshot = useAppStore.getState().notebookTransition;
@@ -485,7 +485,7 @@ function EnterTransitionSession({
       >
         <div
           className="absolute inset-x-0 top-0 h-1"
-          style={{ backgroundColor: transition.accentColor || '#285973' }}
+          style={{ backgroundColor: transition.accentColor || '#3B7DDD' }}
         />
         <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-56 w-full opacity-75" />
       </div>
@@ -502,7 +502,7 @@ function EnterTransitionSession({
               : 'opacity 220ms ease 110ms, transform 260ms cubic-bezier(0.22, 1, 0.36, 1) 110ms',
           }}
         >
-          <InkWashEmblem accentColor={transition.accentColor} sealChar="卷" />
+          <InkWashEmblem accentColor={transition.accentColor} />
 
           <h2 className="mt-5 text-[22px] font-semibold tracking-wide text-foreground">
             {transition.title}
@@ -517,7 +517,7 @@ function EnterTransitionSession({
           <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-border bg-elevated px-4 py-1.5 text-[13px] text-secondary-foreground shadow-subtle">
             <span
               className="h-2 w-2 rounded-full animate-pulse"
-              style={{ backgroundColor: transition.accentColor || '#285973' }}
+              style={{ backgroundColor: transition.accentColor || '#3B7DDD' }}
             />
             <span>{statusLabel}</span>
           </div>

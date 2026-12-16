@@ -1,13 +1,31 @@
-import React, { useRef, useState } from 'react';
-import { Database, Loader2, Send, Square } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Database,
+  Loader2,
+  Send,
+  Settings2,
+  Square,
+} from 'lucide-react';
 import type { NotebookTreeResponse } from '@/api/types';
+import type { ChatModelChoice } from '@/stores/useChatStore';
+import { inferVendorKey } from '@/components/ModelSettingsModal/providerTemplates';
+import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/controls';
-import { formatTokenCount } from '@/lib/utils';
+import { cn, formatTokenCount } from '@/lib/utils';
 
 export interface ChatSendOptions {
   onAccepted?: () => void;
+}
+
+export interface ChatModelOptionGroup {
+  providerId: string;
+  providerName: string;
+  baseUrl: string;
+  models: string[];
 }
 
 interface ChatComposerProps {
@@ -18,6 +36,10 @@ interface ChatComposerProps {
   syncingEmbeddings: boolean;
   strictVerify: boolean;
   isStreaming: boolean;
+  modelGroups?: ChatModelOptionGroup[];
+  activeModel?: ChatModelChoice | null;
+  onSelectModel?: (choice: ChatModelChoice) => void;
+  onOpenModelSettings?: () => void;
   onStrictVerifyChange: (checked: boolean) => void;
   onSyncEmbeddings: () => void;
   onSend: (query: string, options?: ChatSendOptions) => Promise<boolean>;
@@ -32,14 +54,51 @@ export const ChatComposer = React.memo(function ChatComposer({
   syncingEmbeddings,
   strictVerify,
   isStreaming,
+  modelGroups = [],
+  activeModel = null,
+  onSelectModel = () => {},
+  onOpenModelSettings = () => {},
   onStrictVerifyChange,
   onSyncEmbeddings,
   onSend,
   onAbort,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
   const isComposingRef = useRef(false);
   const submittingRef = useRef(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const activeGroup = activeModel
+    ? modelGroups.find((g) => g.providerId === activeModel.provider_id) ?? null
+    : null;
+  const activeVendorKey = activeModel
+    ? inferVendorKey({
+        id: activeModel.provider_id,
+        base_url: activeGroup?.baseUrl ?? '',
+      })
+    : null;
 
   const submitDraft = async () => {
     const trimmed = draft.trim();
@@ -65,7 +124,7 @@ export const ChatComposer = React.memo(function ChatComposer({
   return (
     <div className="shrink-0 border-t border-border bg-elevated/95 p-3 space-y-2.5">
       {/* Transparent Grounding Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas/85 px-3 py-2 text-[0.82rem]">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas/85 px-3 py-2 text-[0.8rem]">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="whitespace-nowrap text-secondary-foreground tabular-nums">
             已勾选 <strong className="text-foreground">{selectedCount}</strong> 份来源 · 约{' '}
@@ -100,7 +159,7 @@ export const ChatComposer = React.memo(function ChatComposer({
           )}
         </div>
 
-        <label className="inline-flex items-center gap-2 whitespace-nowrap text-[12.5px] font-medium text-secondary-foreground cursor-pointer">
+        <label className="inline-flex items-center gap-2 whitespace-nowrap text-[12px] font-medium text-secondary-foreground cursor-pointer">
           <Switch
             checked={strictVerify}
             onCheckedChange={onStrictVerifyChange}
@@ -140,23 +199,123 @@ export const ChatComposer = React.memo(function ChatComposer({
           }}
           placeholder={
             selectedCount === 0
-              ? '请先在左栏勾选至少一份来源文档（可直接提问测试严格拒答）...'
+              ? '请先在左栏勾选至少一份来源文档...'
               : '基于已勾选来源提问... (Enter 发送 / Shift+Enter 换行)'
           }
-          className="w-full resize-none bg-transparent px-3.5 py-2.5 text-[14.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none"
+          className="w-full resize-none bg-transparent px-3.5 py-2.5 text-[0.9rem] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none"
         />
 
-        <div className="flex items-center justify-between border-t border-border/70 px-2.5 py-2">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 border-t border-border/70 px-2.5 py-2">
+          {/* Live Model Switcher */}
+          <div ref={menuContainerRef} className="relative min-w-0 flex-1">
             <button
               type="button"
+              data-testid="chat-model-switcher"
               disabled={isStreaming}
-              onClick={() => void onSend('明天北京的天气预报和股市收盘价是多少？')}
-              className="rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
-              title="一键发送文档外问题验证严格防幻觉拒答"
+              aria-haspopup="listbox"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((prev) => !prev)}
+              title={
+                activeModel
+                  ? `当前对话模型：${activeGroup?.providerName || activeModel.provider_id} / ${activeModel.model}`
+                  : '点击切换或配置对话模型'
+              }
+              className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-transparent px-2 py-1 text-[0.8rem] font-medium text-secondary-foreground hover:border-border hover:bg-muted/80 hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
             >
-              测试拒答
+              {activeVendorKey ? (
+                <VendorBrandLogo vendorKey={activeVendorKey} size="sm" className="h-5 w-5 rounded" />
+              ) : (
+                <Settings2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
+              <span className="truncate font-mono text-[0.78rem]">
+                {activeModel?.model || '选择模型'}
+              </span>
+              <ChevronDown
+                className={cn(
+                  'h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform',
+                  menuOpen && 'rotate-180'
+                )}
+                aria-hidden="true"
+              />
             </button>
+
+            {menuOpen && (
+              <div
+                role="listbox"
+                aria-label="切换对话模型"
+                data-testid="chat-model-switcher-menu"
+                className="absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-elevated shadow-floating"
+              >
+                <div className="max-h-64 overflow-y-auto p-1.5 space-y-2">
+                  {modelGroups.length === 0 ? (
+                    <div className="px-2.5 py-3 text-center text-[0.8rem] text-muted-foreground">
+                      暂未配置可用云端模型
+                    </div>
+                  ) : (
+                    modelGroups.map((group) => {
+                      const vKey = inferVendorKey({
+                        id: group.providerId,
+                        base_url: group.baseUrl,
+                      });
+                      return (
+                        <div key={group.providerId} className="space-y-0.5">
+                          <div className="flex items-center gap-1.5 px-2 py-1 text-[11.5px] font-semibold text-muted-foreground">
+                            <VendorBrandLogo vendorKey={vKey} size="sm" className="h-4.5 w-4.5 rounded" />
+                            <span className="truncate">{group.providerName}</span>
+                          </div>
+                          {group.models.map((modelId) => {
+                            const selected =
+                              activeModel?.provider_id === group.providerId &&
+                              activeModel?.model === modelId;
+                            return (
+                              <button
+                                key={`${group.providerId}/${modelId}`}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                data-testid={`model-option-${group.providerId}-${modelId}`}
+                                onClick={() => {
+                                  onSelectModel({
+                                    provider_id: group.providerId,
+                                    model: modelId,
+                                  });
+                                  setMenuOpen(false);
+                                }}
+                                className={cn(
+                                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[0.8rem] transition-colors cursor-pointer',
+                                  selected
+                                    ? 'bg-accent-soft text-accent font-medium'
+                                    : 'text-foreground hover:bg-muted/80'
+                                )}
+                              >
+                                <span className="truncate font-mono">{modelId}</span>
+                                {selected && (
+                                  <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="border-t border-border/80 bg-sidebar/60 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenModelSettings();
+                    }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.78rem] font-medium text-secondary-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+                  >
+                    <Settings2 className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                    管理大模型设置...
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {isStreaming ? (

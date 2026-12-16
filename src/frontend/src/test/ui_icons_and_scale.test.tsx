@@ -4,10 +4,23 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FileTypeBadgeIcon, resolveFileBadgeKind } from '@/components/FileTypeBadgeIcon';
 import { AppSettingsModal } from '@/components/AppSettingsModal/AppSettingsModal';
 import { OfficePreviewer } from '@/views/Workbench/CenterCanvasPane/OfficePreviewer';
+import { AiThinkingStage } from '@/views/Workbench/RightAgentPane/AiThinkingStage';
+import { BlueRobotMascot } from '@/views/Workbench/RightAgentPane/BlueRobotMascot';
+import {
+  AFTERNOON_GREETINGS,
+  EVENING_GREETINGS,
+  getGreetingPeriod,
+  MORNING_GREETINGS,
+  pickTimeGreeting,
+} from '@/views/Workbench/RightAgentPane/greetings';
+import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
+import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import * as treeApi from '@/api/endpoints/tree';
 import { mockAdapter } from '@/api/mockAdapter';
 import { resetBackendConfigCache } from '@/api/tauriBridge';
 import { useAppStore } from '@/stores/useAppStore';
+import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
 
 vi.mock('@/views/Workbench/CenterCanvasPane/PdfCitationViewer', () => ({
   PdfCitationViewer: ({
@@ -143,8 +156,8 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(document.documentElement.dataset.fontScale).toBe('standard');
   });
 
-  it('labels bundled LibreOffice PPTX rendering as 内置引擎原版渲染 in OfficePreviewer', async () => {
-    vi.spyOn(treeApi, 'fetchSourcePreview').mockResolvedValue({
+  it('renders streamlined PPTX viewer without clutter controls and shows explicit render-failed state when unavailable', async () => {
+    vi.spyOn(treeApi, 'fetchSourcePreview').mockResolvedValueOnce({
       document_id: 'doc_bundled_pptx',
       name: '第1章_物联网概述.pptx',
       file_ext: '.pptx',
@@ -155,28 +168,209 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
       page_count: 27,
       scanned_pages: [],
       toc_nodes: [],
-      units: [
-        {
-          unit_id: 'u_sl1',
-          anchor_code: 'S1-SL1',
-          unit_type: 'slide',
-          page_no: 1,
-          heading_path: '物联网概述',
-          bbox: null,
-          content: '内置引擎高保真渲染验证。',
-        },
-      ],
+      units: [],
       media_images: [],
     });
 
     const qc = makeQueryClient();
-    render(
+    const { unmount } = render(
       <QueryClientProvider client={qc}>
         <OfficePreviewer notebookId="nb_1" documentId="doc_bundled_pptx" fileExt=".pptx" />
       </QueryClientProvider>
     );
 
     expect(await screen.findByTestId('pptx-native-slide-viewer')).toBeInTheDocument();
-    expect(screen.getByTestId('pptx-render-engine-badge')).toHaveTextContent('内置引擎原版渲染');
+    expect(screen.queryByTestId('pptx-render-engine-badge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pptx-view-switcher')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pptx-open-external')).not.toBeInTheDocument();
+    unmount();
+
+    // When PPTX cannot be rendered -> explicit 渲染失败 state with 重新渲染 button
+    vi.spyOn(treeApi, 'fetchSourcePreview').mockResolvedValueOnce({
+      document_id: 'doc_failed_pptx',
+      name: '损坏课件.pptx',
+      file_ext: '.pptx',
+      raw_url: '/api/v1/notebooks/nb_1/sources/doc_failed_pptx/raw',
+      rendered_pdf_url: null,
+      render_engine: 'fallback',
+      page_count: 3,
+      scanned_pages: [],
+      toc_nodes: [],
+      units: [],
+      media_images: [],
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <OfficePreviewer notebookId="nb_1" documentId="doc_failed_pptx" fileExt=".pptx" />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByTestId('pptx-render-failed')).toBeInTheDocument();
+    expect(screen.getByText('渲染失败')).toBeInTheDocument();
+    expect(screen.getByTestId('pptx-retry-render-btn')).toBeInTheDocument();
+  });
+
+  it('replaces 测试拒答 with live model switcher in ChatComposer, renders Xiao Moling thinking carousel, and hides bottom citation wall in AskTab', async () => {
+    // 1. ChatComposer: no 测试拒答, has live model switcher
+    const onSelectModel = vi.fn();
+    const { unmount: unmountComposer } = render(
+      <ChatComposer
+        selectedCount={2}
+        totalTokens={12000}
+        recommendedMode="zero_loss"
+        syncingEmbeddings={false}
+        strictVerify={false}
+        isStreaming={false}
+        modelGroups={[
+          {
+            providerId: 'deepseek',
+            providerName: 'DeepSeek',
+            baseUrl: 'https://api.deepseek.com/v1',
+            models: ['deepseek-chat', 'deepseek-reasoner'],
+          },
+          {
+            providerId: 'gemini',
+            providerName: 'Google Gemini',
+            baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+            models: ['gemini-2.5-pro'],
+          },
+        ]}
+        activeModel={{ provider_id: 'deepseek', model: 'deepseek-chat' }}
+        onSelectModel={onSelectModel}
+        onOpenModelSettings={() => {}}
+        onStrictVerifyChange={() => {}}
+        onSyncEmbeddings={() => {}}
+        onSend={async () => true}
+        onAbort={() => {}}
+      />
+    );
+
+    expect(screen.queryByText('测试拒答')).not.toBeInTheDocument();
+    const switcher = screen.getByTestId('chat-model-switcher');
+    expect(switcher).toHaveTextContent('deepseek-chat');
+    fireEvent.click(switcher);
+    const menu = screen.getByTestId('chat-model-switcher-menu');
+    fireEvent.click(within(menu).getByTestId('model-option-gemini-gemini-2.5-pro'));
+    expect(onSelectModel).toHaveBeenCalledWith({
+      provider_id: 'gemini',
+      model: 'gemini-2.5-pro',
+    });
+    unmountComposer();
+
+    // 2. Greetings library has 15 time-aware warm phrases (5 morning / 5 afternoon / 5 evening)
+    expect(MORNING_GREETINGS).toHaveLength(5);
+    expect(AFTERNOON_GREETINGS).toHaveLength(5);
+    expect(EVENING_GREETINGS).toHaveLength(5);
+    expect(getGreetingPeriod(new Date(2026, 0, 1, 8, 30))).toBe('morning');
+    expect(getGreetingPeriod(new Date(2026, 0, 1, 14, 30))).toBe('afternoon');
+    expect(getGreetingPeriod(new Date(2026, 0, 1, 21, 30))).toBe('evening');
+    expect(MORNING_GREETINGS).toContain(pickTimeGreeting(new Date(2026, 0, 1, 9, 0)));
+    expect(AFTERNOON_GREETINGS).toContain(pickTimeGreeting(new Date(2026, 0, 1, 15, 0)));
+    expect(EVENING_GREETINGS).toContain(pickTimeGreeting(new Date(2026, 0, 1, 22, 0)));
+
+    // 3. BluePixelCatMascot (Claude Code 8-bit pixel style) idle (bare cat) & AiThinkingStage (puts on pixel graduation cap)
+    const { unmount: unmountIdle } = render(<BlueRobotMascot mode="idle" />);
+    expect(screen.getByTestId('robot-mascot-idle')).toBeInTheDocument();
+    expect(screen.queryByTestId('pixel-cat-grad-cap')).not.toBeInTheDocument();
+    unmountIdle();
+
+    const { unmount: unmountThink } = render(
+      <AiThinkingStage
+        stageDetail="正在分析《第3章_定位系统.pptx》的章节目录树..."
+        reasoningContent="先定位第 3 章定位技术定义。再提取关键测距算法。"
+      />
+    );
+    expect(screen.getByTestId('robot-mascot-thinking')).toBeInTheDocument();
+    expect(screen.getByTestId('pixel-cat-grad-cap')).toBeInTheDocument();
+    expect(screen.getByTestId('robot-loading-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('robot-thought-carousel')).toBeInTheDocument();
+    unmountThink();
+
+    // 4. AskTab defaults to a fresh frameless centered new chat (not old history),
+    //    while preserving historical sessions in the dropdown for on-demand switching
+    act(() => {
+      useChatStore.getState().resetForNotebook();
+      useScopeStore.getState().setScope(['src_arch_01'], 12000, 'zero_loss');
+    });
+    const qc = makeQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <AskTab notebookId="nb_01JF0A11" />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByTestId('ask-empty-welcome')).toBeInTheDocument();
+    expect(screen.getByTestId('robot-mascot-idle')).toBeInTheDocument();
+    expect(screen.getByTestId('ask-time-greeting').textContent?.trim().length).toBeGreaterThan(5);
+
+    const sessionSelect = screen.getByLabelText('切换对话会话') as HTMLSelectElement;
+    expect(sessionSelect.value).toBe('');
+    await waitFor(() => {
+      expect(sessionSelect.options.length).toBeGreaterThan(1);
+    });
+
+    // Switching to historical session loads its frameless message with prominent model name,
+    // beautified ReasoningBlock ("思考过程"), and no bottom citation wall
+    const historySessionId = sessionSelect.options[1].value;
+    fireEvent.change(sessionSelect, { target: { value: historySessionId } });
+    const modelHeading = await screen.findByTestId('assistant-model-name');
+    expect(modelHeading).toBeInTheDocument();
+    expect(screen.queryByTestId('citation-footer-chips')).not.toBeInTheDocument();
+
+    const reasoningBlock = screen.queryByTestId('reasoning-block');
+    if (reasoningBlock) {
+      expect(reasoningBlock).toHaveTextContent('思考过程');
+      const toggleBtn = within(reasoningBlock).getByRole('button');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggleBtn);
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    }
+
+    // Verify smart non-forcing stream scroll: wheeling upward detaches auto-scroll and shows jump-to-bottom button
+    const feedEl = screen.getByTestId('ask-messages-feed');
+    Object.defineProperty(feedEl, 'scrollHeight', { value: 900, configurable: true });
+    Object.defineProperty(feedEl, 'clientHeight', { value: 300, configurable: true });
+    feedEl.scrollTop = 120;
+    fireEvent.wheel(feedEl, { deltaY: -120 });
+    expect(screen.getByTestId('ask-scroll-to-bottom')).toBeInTheDocument();
+
+    // Streaming delta while detached must NOT yank scrollTop back to scrollHeight
+    act(() => {
+      useChatStore.getState().beginStream(new AbortController(), {
+        provider_id: 'deepseek',
+        model_id: 'deepseek-chat',
+      });
+      useChatStore.getState().appendStreamDeltas('新增流式文字', '');
+    });
+    expect(feedEl.scrollTop).toBe(120);
+    act(() => {
+      useChatStore.getState().endStream();
+    });
+    fireEvent.click(screen.getByTestId('ask-scroll-to-bottom'));
+    expect(screen.queryByTestId('ask-scroll-to-bottom')).not.toBeInTheDocument();
+
+    // 5. Starting a fresh chat and sending the first message keeps the newly created session
+    //    selected (no race reset back to "") and shows its auto-named title in the dropdown
+    fireEvent.click(screen.getByTitle('新建对话'));
+    expect(await screen.findByTestId('ask-empty-welcome')).toBeInTheDocument();
+    expect(sessionSelect.value).toBe('');
+
+    const textarea = screen.getByTestId('ask-composer-textarea') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: '请总结核心架构指标与容灾成本对比' } });
+    fireEvent.click(screen.getByTestId('ask-send-btn'));
+
+    await waitFor(
+      () => {
+        expect(sessionSelect.value).not.toBe('');
+        expect(sessionSelect.value).not.toBe(historySessionId);
+        const selectedOption = Array.from(sessionSelect.options).find(
+          (opt) => opt.value === sessionSelect.value
+        );
+        expect(selectedOption?.textContent).toContain('请总结核心架构指标');
+      },
+      { timeout: 6000 }
+    );
+    expect(screen.queryByTestId('ask-empty-welcome')).not.toBeInTheDocument();
   });
 });

@@ -18,9 +18,15 @@ export interface StreamingDraft {
   critic_report: CriticReport | null;
 }
 
+export interface ChatModelChoice {
+  provider_id: string;
+  model: string;
+}
+
 interface ChatState {
   activeSessionId: string | null;
   strictVerify: boolean;
+  selectedModel: ChatModelChoice | null;
   isStreaming: boolean;
   streamStage: { stage: ChatStreamStage; detail: string } | null;
   streamingDraft: StreamingDraft | null;
@@ -29,7 +35,11 @@ interface ChatState {
 
   setActiveSession: (sessionId: string | null) => void;
   setStrictVerify: (enabled: boolean) => void;
-  beginStream: (controller: AbortController) => void;
+  setSelectedModel: (choice: ChatModelChoice | null) => void;
+  beginStream: (
+    controller: AbortController,
+    initialMeta?: { provider_id?: string | null; model_id?: string | null }
+  ) => void;
   appendStreamDeltas: (tokenDelta: string, reasoningDelta: string) => void;
   applySseEvent: (evt: ChatSseEvent) => void;
   endStream: () => void;
@@ -41,6 +51,7 @@ interface ChatState {
 export const useChatStore = create<ChatState>((set, get) => ({
   activeSessionId: null,
   strictVerify: false,
+  selectedModel: null,
   isStreaming: false,
   streamStage: null,
   streamingDraft: null,
@@ -49,8 +60,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   setActiveSession: (sessionId) => set({ activeSessionId: sessionId, streamError: null }),
   setStrictVerify: (strictVerify) => set({ strictVerify }),
+  setSelectedModel: (selectedModel) => set({ selectedModel }),
 
-  beginStream: (controller) =>
+  beginStream: (controller, initialMeta) =>
     set({
       isStreaming: true,
       abortController: controller,
@@ -61,8 +73,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         content: '',
         reasoning_content: '',
         grounding_mode: null,
-        provider_id: null,
-        model_id: null,
+        provider_id: initialMeta?.provider_id ?? null,
+        model_id: initialMeta?.model_id ?? null,
         citations: [],
         critic_report: null,
       },

@@ -2752,6 +2752,19 @@ export const mockAdapter = {
       created_at: nowIso(),
     };
     const existing = messagesBySession.get(sessionId) || [];
+    if (existing.length === 0) {
+      const sessList = sessionsByNotebook.get(notebookId) || [];
+      const targetSess = sessList.find((s) => s.id === sessionId);
+      if (targetSess && (!targetSess.title || targetSess.title === '新对话')) {
+        const cleaned = payload.query
+          .replace(/^[\s"'“”《》【】]+|[\s"'“”《》【】.。!！?？,，;；:：]+$/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        targetSess.title =
+          cleaned.length > 14 ? `${cleaned.slice(0, 13)}…` : cleaned || '知识研读对话';
+        targetSess.updated_at = nowIso();
+      }
+    }
     existing.push(userMsg);
     messagesBySession.set(sessionId, existing);
 

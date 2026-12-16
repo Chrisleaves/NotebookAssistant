@@ -14,6 +14,7 @@ from app.parsers.docx_parser import parse_docx
 from app.parsers.md_parser import parse_markdown
 from app.parsers.pdf_parser import parse_pdf
 from app.parsers.pptx_parser import get_pptx_media_dir, parse_pptx
+from app.parsers.pptx_renderer import PptxRenderResult, ensure_pptx_rendered_pdf
 from app.providers.gateway import ProviderGateway
 from app.retrieval.hybrid_search import EmbedOverrideFn, sync_notebook_embeddings
 from app.storage.job_bus import JobEventBus
@@ -54,8 +55,10 @@ def index_single_document(
     document_id: str,
     rel_path: str,
     job_bus: JobEventBus | None = None,
+    allow_pptx_prerender: bool = False,
+    pptx_render_override: Any | None = None,
 ) -> dict[str, Any]:
-    """Synchronously parse one file and persist units/FTS5/tree/wikilinks into SQLite."""
+    """Synchronously parse one file, optionally pre-render PPTX slides, and persist into SQLite."""
     abs_path = (notebook_root / rel_path).resolve()
     if not abs_path.exists():
         msg = f"文件不存在: {rel_path}"
@@ -76,6 +79,48 @@ def index_single_document(
         )
         stat = abs_path.stat()
         digest = sha256_file(abs_path)
+
+        # Pre-render .pptx slides during upload/import indexing so opening preview is instantaneous
+        if abs_path.suffix.lower() == ".pptx" and (
+            allow_pptx_prerender or pptx_render_override is not None
+        ):
+            if job_bus:
+                job_bus.publish(
+                    notebook_id,
+                    "index_progress",
+                    {
+                        "document_id": document_id,
+                        "rel_path": rel_path,
+                        "stage": "rendering_pptx",
+                        "message": f"正在渲染幻灯片预览: {abs_path.name}",
+                    },
+                )
+            try:
+                if pptx_render_override is not None:
+                    res: PptxRenderResult = pptx_render_override(
+                        notebook_root, document_id, abs_path, digest
+                    )
+                else:
+                    res = ensure_pptx_rendered_pdf(
+                        notebook_root,
+                        document_id,
+                        abs_path,
+                        sha256=digest,
+                        allow_native=True,
+                    )
+                logger.info(
+                    "Pre-rendered PPTX during indexing: %s (engine=%s, pages=%d)",
+                    abs_path.name,
+                    res.engine,
+                    res.page_count,
+                )
+            except Exception as render_exc:
+                logger.warning(
+                    "PPTX pre-render during indexing failed for %s: %s",
+                    abs_path.name,
+                    render_exc,
+                )
+
         # Keep status cleanly `ready` without nagging users for mandatory vision fallback;
         # scanned_pages metadata is still silently preserved for on-demand multimodal main models.
         status = "ready"
@@ -157,6 +202,8 @@ async def run_batch_index_job(
     gateway: ProviderGateway | None = None,
     pricing_overrides: dict[str, dict[str, float]] | None = None,
     embed_override: EmbedOverrideFn | None = None,
+    allow_pptx_prerender: bool = False,
+    pptx_render_override: Any | None = None,
 ) -> None:
     """Background asyncio task to index a batch of (document_id, rel_path) items."""
     total = max(1, len(items))
@@ -189,6 +236,8 @@ async def run_batch_index_job(
                 document_id=doc_id,
                 rel_path=rel_path,
                 job_bus=job_bus,
+                allow_pptx_prerender=allow_pptx_prerender,
+                pptx_render_override=pptx_render_override,
             )
             succeeded.append(doc_id)
         except Exception as exc:

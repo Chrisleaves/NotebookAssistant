@@ -1,6 +1,5 @@
 import { KeyRound, ShieldAlert } from 'lucide-react';
 import { useAppStore } from '@/stores/useAppStore';
-import { CinnabarSeal } from '@/components/InkMotifs';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -31,7 +30,6 @@ export function ApiKeyMissingDialog() {
               <DialogTitle className="text-[17px] font-bold text-foreground">
                 {apiKeyAlert?.title || '尚未配置大模型 API Key'}
               </DialogTitle>
-              <CinnabarSeal char="警" size="xs" />
             </div>
           </div>
           <DialogDescription className="text-[14px] leading-relaxed text-secondary-foreground">

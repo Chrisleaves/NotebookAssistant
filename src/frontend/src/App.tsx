@@ -13,7 +13,6 @@ import {
   NotebookTransitionOverlay,
   WorkbenchExitStage,
 } from '@/components/NotebookTransitionOverlay';
-import { GlobalSearchPalette } from '@/components/GlobalSearchPalette';
 import { TooltipProvider } from '@/components/ui/controls';
 import { Toaster } from '@/components/ui/toast';
 
@@ -196,7 +195,6 @@ function AppShell() {
           <ModelSettingsModal />
         </Suspense>
       )}
-      <GlobalSearchPalette />
       <Toaster />
     </div>
   );

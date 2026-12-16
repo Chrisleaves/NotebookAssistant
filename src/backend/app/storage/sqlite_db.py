@@ -1324,6 +1324,18 @@ class NotebookDB:
             row = conn.execute("SELECT * FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
         return dict(row) if row else None
 
+    def update_session_title(self, session_id: str, title: str) -> bool:
+        cleaned = title.strip()[:60]
+        if not cleaned:
+            return False
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE chat_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                (cleaned, now, session_id),
+            )
+        return cur.rowcount > 0
+
     def delete_session(self, session_id: str) -> bool:
         with self.transaction() as conn:
             cur = conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))

@@ -32,19 +32,19 @@
         transform: scale(0.985);
       }
 
-      /* ===== 开屏覆盖层与主题变量（宣纸素墨 / 松烟夜墨） ===== */
+      /* ===== 开屏覆盖层与配色变量 ===== */
       #na-splash {
-        --ns-bg: #f6f4ef;
-        --ns-ink: #1e2226;
-        --ns-plate: #faf8f4;
-        --ns-plate-edge: #c7c0b3;
-        --ns-plate-ring: #e7e3d9;
-        --ns-a1: #366f8d;
-        --ns-a2: #1d445a;
-        --ns-swoosh: #285973;
-        --ns-text: #555c65;
-        --ns-text-hi: #1e2226;
-        --ns-halo: rgba(40, 89, 115, 0.14);
+        --ns-bg: linear-gradient(145deg, #eef4fd 0%, #faf8f3 56%, #f6f2e9 100%);
+        --ns-ink: #1b263b;
+        --ns-plate: #fdfcfa;
+        --ns-plate-edge: #b8c7dd;
+        --ns-plate-ring: #dce6f5;
+        --ns-a1: #4a83df;
+        --ns-a2: #245ec4;
+        --ns-swoosh: #3b7ddd;
+        --ns-text: #4b586e;
+        --ns-text-hi: #1b263b;
+        --ns-halo: rgba(59, 125, 221, 0.14);
         --ns-font: 'Songti SC', 'STSong', 'SimSun', 'NSimSun', 'Noto Serif SC', Georgia, serif;
         position: fixed;
         inset: 0;
@@ -59,17 +59,17 @@
         transition: opacity 0.75s ease 0.18s, visibility 0s linear 0.95s;
       }
       html.dark #na-splash {
-        --ns-bg: #141619;
-        --ns-ink: #eae6de;
-        --ns-plate: #1f2329;
-        --ns-plate-edge: #3e4552;
-        --ns-plate-ring: #2c313a;
-        --ns-a1: #78b6d2;
-        --ns-a2: #3b7b99;
-        --ns-swoosh: #5da2c2;
-        --ns-text: #a8a298;
-        --ns-text-hi: #f4f1ea;
-        --ns-halo: rgba(93, 162, 194, 0.18);
+        --ns-bg: linear-gradient(145deg, #101726 0%, #141c2c 60%, #171e2b 100%);
+        --ns-ink: #f3f0e8;
+        --ns-plate: #1c2434;
+        --ns-plate-edge: #3e4a61;
+        --ns-plate-ring: #2c3547;
+        --ns-a1: #7db8fa;
+        --ns-a2: #3b82f6;
+        --ns-swoosh: #5ca2f8;
+        --ns-text: #acb7c9;
+        --ns-text-hi: #f3f0e8;
+        --ns-halo: rgba(92, 162, 248, 0.18);
       }
       #na-splash.ns-exit {
         opacity: 0;

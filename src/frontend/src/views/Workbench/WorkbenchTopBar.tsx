@@ -4,30 +4,27 @@ import {
   ChevronDown,
   Cpu,
   Moon,
-  Network,
   PanelLeft,
   PanelRight,
-  Search,
   Settings,
   Sun,
 } from 'lucide-react';
+import { InlineGlobalSearch } from '@/components/GlobalSearchPalette';
 import type { NotebookSummary } from '@/api/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
-import { useScopeStore } from '@/stores/useScopeStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { getNotebookIcon } from '@/views/HomeHub/notebookIcons';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/menu';
-import { cn, formatTokenCount } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 
 interface WorkbenchTopBarProps {
   notebook: NotebookSummary | undefined;
@@ -38,30 +35,17 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
   notebook,
   allNotebooks,
 }: WorkbenchTopBarProps) {
-  const { theme, useMock } = useAppStore(
-    useShallow((s) => ({
-      theme: s.theme,
-      useMock: s.useMock,
-    }))
-  );
-  const { goHome, openNotebook, setTheme, openAppSettings, openModelSettings, setSearchOpen } =
+  const theme = useAppStore((s) => s.theme);
+  const { goHome, openNotebook, setTheme, openAppSettings, openModelSettings } =
     useAppStore.getState();
-  const { leftCollapsed, rightCollapsed, activeTabId } = useWorkbenchStore(
+  const { leftCollapsed, rightCollapsed } = useWorkbenchStore(
     useShallow((s) => ({
       leftCollapsed: s.leftCollapsed,
       rightCollapsed: s.rightCollapsed,
-      activeTabId: s.activeTabId,
     }))
   );
-  const { toggleLeftCollapsed, toggleRightCollapsed, openGraphTab, resetForNotebook } =
+  const { toggleLeftCollapsed, toggleRightCollapsed, resetForNotebook } =
     useWorkbenchStore.getState();
-  const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore(
-    useShallow((s) => ({
-      selectedSourceIds: s.selectedSourceIds,
-      totalTokens: s.totalTokens,
-      recommendedMode: s.recommendedMode,
-    }))
-  );
   const resetChat = useChatStore.getState().resetForNotebook;
   const resetStudio = useStudioStore.getState().resetForNotebook;
 
@@ -81,9 +65,21 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
   };
 
   return (
-    <header className="ink-glass flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3.5 select-none">
-      {/* Left: Back + Notebook Switcher */}
-      <div className="flex items-center gap-1.5 min-w-0 shrink-0 max-w-[270px]">
+    <header className="ink-glass flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none">
+      {/* Left: Left-Pane Toggle + Back + Notebook Switcher */}
+      <div className="flex items-center gap-1.5 min-w-0 shrink-0 max-w-[300px]">
+        <Button
+          variant="ghost"
+          size="icon"
+          data-testid="topbar-toggle-left-btn"
+          onClick={toggleLeftCollapsed}
+          aria-label={leftCollapsed ? '展开左栏工程树 (Ctrl+B)' : '折叠左栏工程树 (Ctrl+B)'}
+          title={leftCollapsed ? '展开左栏工程树 (Ctrl+B)' : '折叠左栏工程树 (Ctrl+B)'}
+          className={cn(!leftCollapsed && 'text-foreground bg-muted/70')}
+        >
+          <PanelLeft className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+        </Button>
+
         <Button
           variant="ghost"
           size="sm"
@@ -115,13 +111,13 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[0.94rem] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[260px]"
+              className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[0.94rem] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[240px]"
             >
               <span
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
                 style={{
-                  backgroundColor: `${notebook?.accent_color || '#285973'}1C`,
-                  color: notebook?.accent_color || '#285973',
+                  backgroundColor: `${notebook?.accent_color || '#3B7DDD'}1C`,
+                  color: notebook?.accent_color || '#3B7DDD',
                 }}
               >
                 <ActiveIcon className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
@@ -150,90 +146,23 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
             })}
           </DropdownMenuContent>
         </DropdownMenu>
-
-        {useMock && (
-          <Badge variant="accent" className="hidden md:inline-flex">
-            Mock
-          </Badge>
-        )}
       </div>
 
-      {/* Center: Compact Global Search */}
-      <button
-        type="button"
-        onClick={() => setSearchOpen(true)}
-        className="hidden sm:flex h-8 flex-1 min-w-[9rem] max-w-[16rem] items-center justify-between gap-2 rounded-lg border border-border bg-canvas/80 px-2.5 text-[0.82rem] text-muted-foreground hover:border-border-strong hover:text-foreground transition-colors cursor-pointer"
-      >
-        <span className="flex items-center gap-2 truncate">
-          <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} aria-hidden="true" />
-          <span className="truncate">全局检索文档与笔记...</span>
-        </span>
-        <kbd className="shrink-0 rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[12px]">
-          Ctrl+K
-        </kbd>
-      </button>
+      {/* Center: Compact Inline Global Search */}
+      <InlineGlobalSearch
+        compact
+        placeholder="全局检索文档与笔记..."
+        className="hidden sm:block flex-1 min-w-[10rem] max-w-[20rem]"
+      />
 
-      {/* Right: Scope Telemetry + Layout Toggles + Settings */}
+      {/* Right: Theme + Settings + Right-Pane Toggle */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={() => openModelSettings('usage')}
-          className="hidden xl:flex items-center gap-2 rounded-lg border border-border bg-canvas/80 px-2.5 py-1 text-[12.5px] text-secondary-foreground hover:border-border-strong hover:text-foreground transition-colors tabular-nums cursor-pointer"
-          title="当前纳入 Agent 问答作用域的来源数量与 Token 估算（点击查看用量与费用统计）"
-        >
-          <span className="whitespace-nowrap">
-            作用域 <strong>{selectedSourceIds.length}</strong> 份 ·{' '}
-            <span className="font-mono">{formatTokenCount(totalTokens)}</span> tok
-          </span>
-          <Badge variant={recommendedMode === 'zero_loss' ? 'zeroloss' : 'hybrid'} className="py-0">
-            {recommendedMode === 'zero_loss' ? '直注' : '树检索'}
-          </Badge>
-        </button>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={openGraphTab}
-          data-testid="topbar-graph-btn"
-          aria-label="打开双链关系图谱"
-          title="打开当前笔记本的双链关系图谱 (Graph View)"
-          className={cn(
-            'whitespace-nowrap',
-            activeTabId === '__graph__' && 'bg-accent-soft text-accent font-medium'
-          )}
-        >
-          <Network className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />
-          <span className="hidden md:inline">关系图谱</span>
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleLeftCollapsed}
-          aria-label={leftCollapsed ? '展开左栏工程树 (Ctrl+B)' : '折叠左栏工程树 (Ctrl+B)'}
-          title={leftCollapsed ? '展开左栏工程树 (Ctrl+B)' : '折叠左栏工程树 (Ctrl+B)'}
-          className={cn(!leftCollapsed && 'text-foreground bg-muted/70')}
-        >
-          <PanelLeft className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleRightCollapsed}
-          aria-label={rightCollapsed ? '展开右栏 AI 研读 (Ctrl+J)' : '折叠右栏 AI 研读 (Ctrl+J)'}
-          title={rightCollapsed ? '展开右栏 AI 研读 (Ctrl+J)' : '折叠右栏 AI 研读 (Ctrl+J)'}
-          className={cn(!rightCollapsed && 'text-foreground bg-muted/70')}
-        >
-          <PanelRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-        </Button>
-
         <Button
           variant="ghost"
           size="icon"
           onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          aria-label={theme === 'dark' ? '切换宣纸素墨主题' : '切换松烟夜墨主题'}
-          title={theme === 'dark' ? '切换宣纸素墨主题' : '切换松烟夜墨主题'}
+          aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+          title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
         >
           {theme === 'dark' ? (
             <Sun className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
@@ -264,6 +193,20 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
         >
           <Settings className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />
           <span className="hidden lg:inline">应用设置</span>
+        </Button>
+
+        <span className="h-4 w-px bg-border" aria-hidden="true" />
+
+        <Button
+          variant="ghost"
+          size="icon"
+          data-testid="topbar-toggle-right-btn"
+          onClick={toggleRightCollapsed}
+          aria-label={rightCollapsed ? '展开右栏 AI 研读 (Ctrl+J)' : '折叠右栏 AI 研读 (Ctrl+J)'}
+          title={rightCollapsed ? '展开右栏 AI 研读 (Ctrl+J)' : '折叠右栏 AI 研读 (Ctrl+J)'}
+          className={cn(!rightCollapsed && 'text-foreground bg-muted/70')}
+        >
+          <PanelRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
         </Button>
       </div>
     </header>

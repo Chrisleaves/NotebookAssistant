@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
 融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.7-2563EB.svg)](#路线图)
+[![Version](https://img.shields.io/badge/version-v0.0.8-2563EB.svg)](#路线图)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
@@ -34,7 +34,7 @@
   - 顶栏清晰分离 **应用设置**（外观主题、工作区目录、低幻觉与视觉默认阈值）与 **大模型设置**（已建模型列表、任务槽位路由、Token 用量与预估费用）；
   - 大模型配置采用 **已建列表 → `+ 新建大模型设置` 选择厂商 → 输入 Key 实时拉取可用模型（`/models/fetch`，自动区分对话/推理/音频/向量类别）→ 下拉选定模型测试连通 → 保存** 流畅向导；
   - 原生适配 **13 家主流云端大模型与真实官方产品 Logo**（国内：**DeepSeek**、**通义千问 · 阿里云百炼**、**豆包 · 火山方舟 Ark**、**智谱 BigModel GLM**、**Kimi · 月之暗面**、**MiniMax**、**小米 MiMo**、**腾讯混元**、**百度千帆 · 文心**、**讯飞星火**、**硅基流动**；国际：**OpenAI / ChatGPT**、**Google Gemini**）及任意 OpenAI-Compatible 端点，支持国内/国际/套餐多端点一键切换、Gemini `models/` 前缀清洗、百炼 Embedding 10 条分批与流式 `temperature` 自动容错；全部密钥通过 `keyring` 加密托管于 **Windows Credential Manager（系统凭据管理器）**，磁盘零明文存储。
-- **Apple 极简 × 中国水墨桌面交互与个性化视觉**：高保真 3D 立体矢量 SVG 文件类型徽章（`PDF` / `DOCX` / `PPTX` / `MD` / `XLSX` / Studio 全系列统一）、全局舒适**宋体**字阶与应用设置三档实时字号/图标缩放（标准 `15px` / 舒适大号 `16.5px` 默认 / 特大号 `18px`）、浅色「宣纸素墨」与深色「松烟夜墨」双主题、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、卡片展开水墨过渡幕布与**纯 GPU 合成层工作台直缩回卡退场动效**、窄窗中栏自动自适应，以及全栈时间/空间性能优化（SQLite 线程连接池、`keyring` 进程内缓存、`math.sumprod` 向量加速、流式 `rAF` 批合并、共享 `IntersectionObserver` 与 PDF 离屏回收）。
+- **纯净极简桌面交互与个性化视觉**：高保真 3D 立体矢量 SVG 文件类型徽章（`PDF` / `DOCX` / `PPTX` / `MD` / `XLSX` / Studio 全系列统一）、纯净白底与深蓝护眼双模式、全局舒适**宋体**字阶与三档实时字号/图标缩放（标准 `15px` / 舒适大号 `16.5px` 默认 / 特大号 `18px`）、方案 B3 钢笔花体 `NA` 矢量徽标与开屏动画、精装书封风格笔记本卡片、顶栏就地直输内联下拉全局检索、设置弹窗 `ResizeObserver` 平滑动态高度伸缩与淡入淡出、8-bit 极简纯白像素猫头形象（常态眨眼 / 思考戴蓝白学士帽 4 帧轮播 + 15 句分时段问候语）、流式生成智能防拉底滚动、默认新建对话与 AI 首句自动命名，以及全栈时间/空间性能优化。
 
 ---
 
@@ -94,13 +94,13 @@ flowchart LR
     │   ├── app/                  # api (+ graph) / agent (grounded + critic) / core / parsers (+ pptx_renderer)
     │   │                         # providers (+ /models/fetch·embeddings) / retrieval (+ tree_navigator·hybrid_search) / storage / studio (+ templates)
     │   ├── scripts/              # 可复用构建脚本（含 bundle_libreoffice.py 裁剪内置 PPTX 渲染运行时）
-    │   └── tests/                # pytest 自动化测试套件 (80 tests)
+    │   └── tests/                # pytest 自动化测试套件 (82 tests)
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
         ├── index.html            # 内联 B3 手写闪光开屏动画、防闪烁主题/字号档位脚本与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo 与 13 家大模型官方产品 SVG 图标 (vendor-icons/)
         ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / 3D 矢量文件徽章 / 三档缩放
-        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (59 tests)
+        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (60 tests)
         └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / 3 cargo tests) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
@@ -126,7 +126,7 @@ conda activate NAenv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 
-# 运行后端全量自动化测试 (80 tests)
+# 运行后端全量自动化测试 (82 tests)
 python -m pytest -v
 
 # 可选：从本机 LibreOffice 裁剪生成内置无头 PPTX 渲染引擎（落地至 gitignored 的 vendor/libreoffice）
@@ -158,7 +158,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、59 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、60 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -194,6 +194,12 @@ npm run verify
   - **高保真 3D 矢量 SVG 文件徽章**：全新 `<FileTypeBadgeIcon />` 全面替换目录树、标签栏、预览顶栏、溯源芯片与全局搜索的文件图标；
   - **全局字号/图标抬升与三档缩放切换**：根字号由固定 `14px` 升级为三档 `rem` 体系（默认 **舒适大号 `16.5px`**，支持「应用设置」实时切换 **标准 `15px` / 舒适大号 `16.5px` / 特大号 `18px`** 并前后端持久化）；
   - **内置自包含裁剪 LibreOffice PPTX 引擎**：新增 `scripts/bundle_libreoffice.py` 精确裁剪非 Impress 组件（684 MB → 364 MB，缩减 46.8%），运行时独占内置引擎渲染 PPTX，不再依赖宿主机 PowerPoint / WPS / 系统 LibreOffice（后端 `78` + 前端 `58` + Rust `3` 自动化测试全通）。
+- [x] **多云厂商全量适配、极简白底美学重构与对话交互全面升级（`v0.0.8`）**：
+  - **AI 系统提示词体系升级 & 13 家云端大模型官方适配**：强化反机械复读与依规原创示例推演规范并同步更新 `rag-critic` 核查；全量适配国内 11 家主流大厂 + OpenAI + Google Gemini 并集成 13 份本地化官方产品 SVG Logo、多端点切换、Gemini 模型名清洗与流式参数自动容错；
+  - **PPTX 上传即预渲染 & 工作台精简重构**：`.pptx` 导入索引期即调用内置引擎预渲染缓存，点击预览零等待；精简 PPT 预览顶栏与失败态，左栏三分区统一图标，工作台顶栏移除冗余项并将左右栏折叠按钮对称分置两侧；
+  - **纯白像素猫头形象、时段问候与 AI 首句自动命名**：自绘纯 90° 8-bit 纯白像素猫头（常态眨眼 / 思考期佩戴蓝白像素学士帽 4 帧轮播 / 首页静态戴帽开心态），配合 15 句分时段暖心问候语、默认进入空白新对话（完整保留历史列表）、后端并行 AI 首句自动命名与兜底策略；
+  - **对话与全局交互精修**：输入框内嵌实时模型切换器、无框大号模型名排版与美化后的「思考过程」折叠栏、流式生成智能滚轮防拉底 +「回到最新生成」悬浮胶囊；顶栏搜索改为就地直输 + 正下方实时下拉匹配；大模型/应用设置弹窗新增 `ResizeObserver` 动态高度平滑伸缩与内容渐入渐出；
+  - **纯净白底视觉与现代精装书封首页**：全界面回归纯净白底并清除显式风格文案，放大居中 `Notebook Assistant` 欢迎横幅，并基于 `ui-ux-pro-max` 精修为与大厅柔波视觉高度统一的精装书封笔记本卡片（浅/深双主题实测验收，后端 `82` + 前端 `60` + Rust `3` 自动化测试全通）。
 - [ ] **Phase 3B（独立 Windows `.exe` 交付）**：后端冻结入口与用户可写默认工作区、Python Sidecar 守护封装（动态端口 / 随机 Token / Windows Job Object）与独立 Windows `.exe`（NSIS/MSI）安装包构建与装机验收。
 
 ---

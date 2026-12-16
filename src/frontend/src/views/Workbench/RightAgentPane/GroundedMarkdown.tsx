@@ -79,7 +79,7 @@ export const GroundedMarkdown = React.memo(function GroundedMarkdown({
   );
 
   return (
-    <div className="nb-prose text-[15px] leading-[1.78]">
+    <div className="nb-prose text-[0.885rem] leading-[1.68]">
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
         {content}
       </ReactMarkdown>

@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AnimatedModalBody } from '@/components/ui/AnimatedModalBody';
 import { Button } from '@/components/ui/button';
 import { pushToast } from '@/components/ui/toast';
 import { ConfiguredModelsList } from '@/components/ModelSettingsModal/ConfiguredModelsList';
@@ -291,7 +292,11 @@ export function ModelSettingsModal() {
             </TabsList>
           </div>
 
-          <div className="max-h-[66vh] overflow-y-auto px-5 py-4">
+          <AnimatedModalBody
+            contentKey={`${activeTab}-${viewState.mode}-${!settings || !slotsDraft ? 'loading' : 'ready'}`}
+            maxHeightVh={0.66}
+            innerClassName="px-5 py-4"
+          >
             {!settings || !slotsDraft ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -299,7 +304,7 @@ export function ModelSettingsModal() {
               </div>
             ) : (
               <>
-                <TabsContent value="models">
+                <TabsContent value="models" className="mt-0">
                   {viewState.mode === 'list' && (
                     <ConfiguredModelsList
                       configuredProviders={configuredProviders}
@@ -338,7 +343,7 @@ export function ModelSettingsModal() {
                   )}
                 </TabsContent>
 
-                <TabsContent value="slots">
+                <TabsContent value="slots" className="mt-0">
                   <ModelSlotsTab
                     configuredProviders={configuredProviders}
                     slots={slotsDraft}
@@ -358,7 +363,7 @@ export function ModelSettingsModal() {
                   />
                 </TabsContent>
 
-                <TabsContent value="usage">
+                <TabsContent value="usage" className="mt-0">
                   <UsageSummaryTab
                     enabled={modelSettingsOpen && activeTab === 'usage'}
                     activeNotebookId={activeNotebookId}
@@ -367,7 +372,7 @@ export function ModelSettingsModal() {
                 </TabsContent>
               </>
             )}
-          </div>
+          </AnimatedModalBody>
         </Tabs>
 
         <div className="flex items-center justify-between border-t border-border bg-sidebar/40 px-5 py-2.5">

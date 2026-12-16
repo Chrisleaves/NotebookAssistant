@@ -27,11 +27,11 @@ export function NotebookGrid({
 }: NotebookGridProps) {
   if (loading) {
     return (
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
           <div
             key={i}
-            className="h-48 animate-pulse rounded-2xl border border-border bg-elevated/60"
+            className="min-h-[292px] animate-pulse rounded-l-[7px] rounded-r-[18px] border border-border bg-elevated/60"
           />
         ))}
       </div>
@@ -60,16 +60,16 @@ export function NotebookGrid({
   const regular = notebooks.filter((nb) => !nb.pinned);
 
   const renderSection = (label: string, list: NotebookSummary[]) => (
-    <section className="space-y-3.5">
-      <div className="flex items-center gap-2">
-        <h2 className="text-[13px] font-semibold tracking-wider text-secondary-foreground">
+    <section className="space-y-4">
+      <div className="flex items-center gap-2.5">
+        <h2 className="text-[1.04rem] font-semibold tracking-wide text-foreground">
           {label}
         </h2>
-        <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-[12px] text-secondary-foreground tabular-nums">
+        <span className="rounded-md bg-muted px-2.5 py-0.5 font-mono text-[0.86rem] font-medium text-secondary-foreground tabular-nums">
           {list.length}
         </span>
       </div>
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {list.map((nb) => (
           <NotebookCard
             key={nb.id}

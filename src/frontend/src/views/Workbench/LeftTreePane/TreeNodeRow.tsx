@@ -176,10 +176,18 @@ export const TreeNodeRow = memo(function TreeNodeRow({
           {/* Status & Telemetry Indicators (scanned-page nag badge intentionally removed) */}
           <div className="flex shrink-0 items-center gap-1">
             {file.index_status === 'indexing' && (
-              <Loader2
-                className="h-3.5 w-3.5 animate-spin text-accent"
-                aria-label="解析索引中"
-              />
+              <span
+                data-testid="tree-node-indexing-badge"
+                className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent"
+                title={
+                  file.file_ext === '.pptx'
+                    ? '正在解析并由内置引擎预渲染幻灯片...'
+                    : '正在解析索引...'
+                }
+              >
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                <span>{file.file_ext === '.pptx' ? '渲染中' : '解析中'}</span>
+              </span>
             )}
             {file.index_status === 'failed' && (
               <span title={file.error_message || '文件解析失败'}>

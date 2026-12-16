@@ -214,6 +214,63 @@ class TestPptxRendererOrchestration:
         assert res.pdf_path is not None and res.pdf_path.is_file()
         assert res.page_count >= 1
 
+    @pytest.mark.asyncio
+    async def test_import_prerenders_pptx_during_upload_indexing(
+        self,
+        test_app,
+        api_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+    ):
+        r_nb = await api_client.post(
+            "/api/v1/notebooks",
+            headers=auth_headers,
+            json={"title": "PPT上传预渲染验证本"},
+        )
+        nb_id = r_nb.json()["data"]["id"]
+
+        staging = tmp_path / "pptx_prerender"
+        staging.mkdir()
+        pptx_path = _make_swatch_pptx(staging / "chapter3.pptx")
+
+        prerender_calls: list[str] = []
+
+        def fake_prerender(nb_root: Path, did: str, src: Path, sha: str | None) -> PptxRenderResult:
+            prerender_calls.append(did)
+            rdir = get_pptx_render_dir(nb_root, did)
+            pdf_file = _write_valid_pdf(rdir / "slides.pdf", pages=4)
+            digest = sha or sha256_file(src)
+            from app.storage.atomic_io import atomic_write_json
+
+            atomic_write_json(
+                rdir / "meta.json",
+                {"document_id": did, "sha256": digest, "engine": "libreoffice", "page_count": 4},
+            )
+            return PptxRenderResult(
+                pdf_path=pdf_file, engine="libreoffice", cached=False, sha256=digest, page_count=4
+            )
+
+        test_app.state.pptx_render_override = fake_prerender
+        try:
+            r_imp = await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sources/import",
+                headers=auth_headers,
+                json={"file_paths": [str(pptx_path)], "target_dir": "sources"},
+            )
+            assert r_imp.status_code == 200
+            job = await _wait_job(api_client, auth_headers, nb_id, r_imp.json()["data"]["job_id"])
+            assert job["status"] == "completed"
+            doc_id = r_imp.json()["data"]["imported"][0]["document_id"]
+            # Must have pre-rendered BEFORE preview is ever opened
+            assert prerender_calls == [doc_id]
+            _, nb_root, _ = test_app.state.container.workspace.get_notebook_db(nb_id)
+            cached = get_cached_pptx_pdf(nb_root, doc_id)
+            assert cached is not None
+            assert cached.engine == "libreoffice"
+            assert cached.page_count == 4
+        finally:
+            test_app.state.pptx_render_override = None
+
 
 class TestRenderedPdfEndpointContract:
     @pytest.mark.asyncio

@@ -496,6 +496,8 @@ async def import_sources(
     )
     if to_index:
         embed_override = getattr(request.app.state, "embed_override", None)
+        is_test_mode = bool(container.config.test_mode)
+        render_override = getattr(request.app.state, "pptx_render_override", None)
         asyncio.create_task(
             run_batch_index_job(
                 job_id=job.job_id,
@@ -507,6 +509,8 @@ async def import_sources(
                 gateway=container.gateway,
                 pricing_overrides=container.workspace.get_pricing_overrides(),
                 embed_override=embed_override,
+                allow_pptx_prerender=not is_test_mode,
+                pptx_render_override=render_override,
             )
         )
     else:
@@ -592,6 +596,8 @@ async def upload_sources(
     )
     if to_index:
         embed_override = getattr(request.app.state, "embed_override", None)
+        is_test_mode = bool(container.config.test_mode)
+        render_override = getattr(request.app.state, "pptx_render_override", None)
         asyncio.create_task(
             run_batch_index_job(
                 job_id=job.job_id,
@@ -603,6 +609,8 @@ async def upload_sources(
                 gateway=container.gateway,
                 pricing_overrides=container.workspace.get_pricing_overrides(),
                 embed_override=embed_override,
+                allow_pptx_prerender=not is_test_mode,
+                pptx_render_override=render_override,
             )
         )
     else:
@@ -657,6 +665,7 @@ async def reindex_source(
     if need_full_reindex:
         if str(doc.get("file_ext") or "").lower() == ".pptx":
             cleanup_pptx_render_cache(nb_root, document_id)
+        is_test_mode = bool(container.config.test_mode)
         updated = await asyncio.to_thread(
             index_single_document,
             db=db,
@@ -665,6 +674,7 @@ async def reindex_source(
             document_id=document_id,
             rel_path=doc["rel_path"],
             job_bus=None if payload.enable_vision else container.job_bus,
+            allow_pptx_prerender=not is_test_mode,
         )
     else:
         updated = doc

@@ -3,9 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import {
   AlertCircle,
+  ArrowDown,
   BookmarkPlus,
-  BookOpen,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,6 +13,7 @@ import {
   MessageSquarePlus,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -24,19 +24,63 @@ import {
   saveMessageAsNote,
   streamChatMessage,
 } from '@/api/endpoints/chat';
+import { fetchSettings } from '@/api/endpoints/settings';
 import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
 import { ApiError, type ChatMessage, type ChatSession, type CitationObject, type CriticReport } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
-import { useChatStore } from '@/stores/useChatStore';
+import { useChatStore, type ChatModelChoice } from '@/stores/useChatStore';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
-import { ChatComposer, type ChatSendOptions } from '@/views/Workbench/RightAgentPane/ChatComposer';
+import { AiThinkingStage } from '@/views/Workbench/RightAgentPane/AiThinkingStage';
+import { BlueRobotMascot } from '@/views/Workbench/RightAgentPane/BlueRobotMascot';
+import { pickTimeGreeting } from '@/views/Workbench/RightAgentPane/greetings';
+import {
+  ChatComposer,
+  type ChatModelOptionGroup,
+  type ChatSendOptions,
+} from '@/views/Workbench/RightAgentPane/ChatComposer';
 import { GroundedMarkdown } from '@/views/Workbench/RightAgentPane/GroundedMarkdown';
+import {
+  inferVendorKey,
+  isConfiguredProvider,
+  isLikelyEmbeddingModel,
+  type VendorKey,
+} from '@/components/ModelSettingsModal/providerTemplates';
+import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { pushToast } from '@/components/ui/toast';
 import { ensureModelConfigured, triggerApiKeyAlertIfMatched } from '@/lib/modelGuard';
 import { cn } from '@/lib/utils';
+
+const NON_CHAT_MODEL_RE = /(whisper|tts|asr|stt|audio|speech|dall-?e|imagen|veo|wanx|cogview|cogvideo|rerank)/i;
+
+function inferVendorFromMessage(
+  providerId?: string | null,
+  modelId?: string | null,
+  providerBaseUrlById?: Map<string, string>
+): VendorKey | null {
+  if (providerId) {
+    return inferVendorKey({
+      id: providerId,
+      base_url: providerBaseUrlById?.get(providerId) ?? '',
+    });
+  }
+  const lower = (modelId || '').trim().toLowerCase();
+  if (!lower || lower === 'strict_refusal') return null;
+  if (lower.includes('deepseek')) return 'deepseek';
+  if (lower.includes('mimo')) return 'mimo';
+  if (lower.includes('qwen') || lower.includes('qwq')) return 'qwen';
+  if (lower.includes('doubao')) return 'doubao';
+  if (lower.includes('glm')) return 'zhipu';
+  if (lower.includes('kimi') || lower.includes('moonshot')) return 'kimi';
+  if (lower.includes('minimax')) return 'minimax';
+  if (lower.includes('hunyuan')) return 'hunyuan';
+  if (lower.includes('ernie')) return 'qianfan';
+  if (lower.includes('spark') || lower.startsWith('generalv') || lower === '4.0ultra') return 'spark';
+  if (lower.includes('gemini')) return 'gemini';
+  if (lower.startsWith('gpt-') || /^o[1-9](-|$)/.test(lower)) return 'openai';
+  return null;
+}
 
 interface AskTabProps {
   notebookId: string;
@@ -62,25 +106,48 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  if (!text.trim()) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
   return (
-    <div className="mb-3 rounded-xl border border-border bg-canvas/85 text-[13px]">
+    <div
+      data-testid="reasoning-block"
+      className={cn(
+        'mb-3 overflow-hidden rounded-xl border transition-all duration-200',
+        open
+          ? 'border-accent/25 blue-cream-surface shadow-subtle'
+          : 'border-accent/18 blue-cream-surface hover:border-accent/35'
+      )}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-secondary-foreground hover:text-foreground cursor-pointer"
+        aria-expanded={open}
+        className="group flex w-full items-center gap-2 px-3 py-2 text-left cursor-pointer select-none"
       >
-        <Brain className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.65} aria-hidden="true" />
-        <span className="flex-1">推理与溯源思考过程</span>
-        {open ? (
-          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-        )}
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent/12 text-accent">
+          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        <span className="text-[0.82rem] font-medium text-foreground/90">思考过程</span>
+        <span className="rounded-full bg-accent/8 px-2 py-0.5 font-mono text-[0.72rem] text-muted-foreground tabular-nums">
+          {trimmed.length} 字
+        </span>
+        <span className="ml-auto inline-flex items-center gap-1 text-[0.75rem] text-muted-foreground group-hover:text-accent transition-colors">
+          <span>{open ? '收起' : '展开'}</span>
+          <ChevronDown
+            className={cn(
+              'h-3.5 w-3.5 transition-transform duration-200',
+              open && 'rotate-180'
+            )}
+            aria-hidden="true"
+          />
+        </span>
       </button>
       {open && (
-        <div className="border-t border-border px-3 py-2.5 whitespace-pre-wrap font-mono text-[12.5px] leading-relaxed text-muted-foreground">
-          {text}
+        <div className="border-t border-accent/12 px-3.5 py-2.5">
+          <div className="max-h-60 overflow-y-auto border-l-2 border-accent/35 pl-3 whitespace-pre-wrap text-[0.82rem] leading-[1.72] text-secondary-foreground/90">
+            {trimmed}
+          </div>
         </div>
       )}
     </div>
@@ -188,42 +255,6 @@ const CriticAuditCard = React.memo(function CriticAuditCard({
   );
 });
 
-const CitationFooterChips = React.memo(function CitationFooterChips({
-  citations,
-  onJump,
-}: {
-  citations: CitationObject[];
-  onJump: (c: CitationObject) => void;
-}) {
-  const uniqueCitations = useMemo(() => dedupeCitationsByPage(citations), [citations]);
-  if (uniqueCitations.length === 0) return null;
-
-  return (
-    <div
-      data-testid="citation-footer-chips"
-      className="mt-3 flex flex-wrap gap-1.5 border-t border-border/75 pt-2.5"
-    >
-      {uniqueCitations.map((c) => (
-        <button
-          key={`${c.document_id}-${c.page_no}`}
-          type="button"
-          onClick={() => onJump(c)}
-          title={`${c.document_name} · 第 ${c.page_no} 页${c.heading_path ? ` · ${c.heading_path}` : ''}`}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[12px] text-secondary-foreground hover:border-accent/55 hover:bg-accent-soft/60 hover:text-accent transition-colors cursor-pointer"
-        >
-          <span className="font-mono font-semibold text-accent tabular-nums">[{c.index}]</span>
-          <span className="max-w-[165px] truncate">{c.document_name}</span>
-          <span className="shrink-0 text-muted-foreground">·</span>
-          <span className="shrink-0 font-mono text-[12px] text-foreground/80 tabular-nums">
-            第 {c.page_no} 页
-          </span>
-          <BookOpen className="h-3 w-3 shrink-0 opacity-65" aria-hidden="true" />
-        </button>
-      ))}
-    </div>
-  );
-});
-
 const UserMessageBubble = React.memo(function UserMessageBubble({
   content,
 }: {
@@ -231,7 +262,7 @@ const UserMessageBubble = React.memo(function UserMessageBubble({
 }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-accent px-4 py-2.5 text-[15px] leading-[1.7] text-accent-foreground shadow-subtle">
+      <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-accent px-3.5 py-2 text-[0.9rem] leading-[1.65] text-accent-foreground shadow-subtle">
         {content}
       </div>
     </div>
@@ -245,6 +276,7 @@ interface AssistantMessageShape {
   grounding_mode?: 'zero_loss' | 'tree_hybrid' | null;
   citations: CitationObject[];
   critic_report?: ChatMessage['critic_report'];
+  provider_id?: string | null;
   model_id?: string | null;
 }
 
@@ -252,10 +284,9 @@ interface AssistantMessageBubbleProps {
   msg: AssistantMessageShape;
   streaming?: boolean;
   streamStageDetail?: string | null;
-  embeddingEnabled: boolean;
+  providerBaseUrlById: Map<string, string>;
   isCopied: boolean;
   isSaving: boolean;
-  onJump: (c: CitationObject) => void;
   onCopy: (msg: ChatMessage) => void;
   onSaveAsNote: (msg: ChatMessage) => void;
 }
@@ -264,10 +295,9 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
   msg,
   streaming = false,
   streamStageDetail = null,
-  embeddingEnabled,
+  providerBaseUrlById,
   isCopied,
   isSaving,
-  onJump,
   onCopy,
   onSaveAsNote,
 }: AssistantMessageBubbleProps) {
@@ -278,65 +308,70 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
     msg.content.includes('未提及相关内容') ||
     msg.content.includes('无法基于资料作答');
 
+  const displayModelName =
+    msg.model_id && msg.model_id !== 'strict_refusal' ? msg.model_id : 'AI 助手';
+  const vendorKey = inferVendorFromMessage(msg.provider_id, msg.model_id, providerBaseUrlById);
+  const showThinkingStage = streaming && !msg.content.trim();
+
   return (
-    <div
+    <article
+      data-testid="assistant-message-item"
       className={cn(
-        'rounded-2xl border p-4 shadow-subtle',
-        isRefusal ? 'border-warning-border bg-warning-bg/55' : 'border-border bg-elevated'
+        'py-2 border-b border-border/50 last:border-b-0',
+        isRefusal && 'rounded-xl bg-warning-bg/40 px-3 py-2.5 border-b-0'
       )}
     >
-      {/* Top Meta Bar */}
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {isRefusal ? (
-            <Badge variant="warning">
-              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              严格防幻觉拒答
-            </Badge>
-          ) : msg.grounding_mode === 'tree_hybrid' ? (
-            <Badge variant="hybrid">
-              {embeddingEnabled ? '目录树 + 向量 RRF' : '目录树 + FTS5'}
-            </Badge>
-          ) : (
-            <Badge variant="zeroloss">全量直注溯源</Badge>
-          )}
-          {msg.model_id && (
-            <span className="font-mono text-[12px] text-muted-foreground">{msg.model_id}</span>
-          )}
-        </div>
-        {streaming && (
-          <span className="inline-flex items-center gap-1.5 text-[12px] text-accent">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            生成中
+      {/* Frameless Prominent Model Name Header */}
+      <div className="mb-2 flex items-center gap-2">
+        {vendorKey ? (
+          <VendorBrandLogo vendorKey={vendorKey} size="sm" className="h-6 w-6 rounded-md" />
+        ) : (
+          <BlueRobotMascot mode="idle" size={24} />
+        )}
+        <span
+          data-testid="assistant-model-name"
+          className="truncate text-[1.06rem] font-semibold tracking-tight text-foreground"
+        >
+          {displayModelName}
+        </span>
+        {isRefusal && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-[11.5px] font-medium text-warning">
+            <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+            严格防幻觉拒答
           </span>
         )}
       </div>
 
-      {/* Live Stage Indicator */}
-      {streaming && streamStageDetail && (
-        <div className="mb-2.5 flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-1.5 text-[12.5px] text-accent">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-          <span className="truncate">{streamStageDetail}</span>
-        </div>
+      {/* Xiao Moling Thinking Character + Animated Loader + Thought Process Carousel */}
+      {showThinkingStage && (
+        <AiThinkingStage
+          stageDetail={streamStageDetail}
+          reasoningContent={msg.reasoning_content}
+        />
       )}
 
-      {/* Collapsible Reasoning Chain */}
-      {msg.reasoning_content && (
-        <ReasoningBlock text={msg.reasoning_content} defaultOpen={streaming} />
+      {/* Collapsible Reasoning Chain (shown once answer text starts or after completion) */}
+      {!showThinkingStage && msg.reasoning_content && (
+        <ReasoningBlock text={msg.reasoning_content} defaultOpen={false} />
       )}
 
-      {/* Grounded Answer Body */}
+      {/* Grounded Answer Body (inline [1] clickable citation chips preserved) */}
       {msg.content && <GroundedMarkdown content={msg.content} citations={msg.citations} />}
 
-      {/* Deduplicated Page-Level Citation Reference Chips */}
-      <CitationFooterChips citations={msg.citations} onJump={onJump} />
+      {/* Subtle inline spinner while tail tokens are still arriving */}
+      {streaming && msg.content.trim() && (
+        <div className="mt-2 inline-flex items-center gap-1.5 text-[0.78rem] text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin text-accent" aria-hidden="true" />
+          <span>{streamStageDetail || '正在输出...'}</span>
+        </div>
+      )}
 
       {/* Critic Verification Collapsible Audit Card */}
       {msg.critic_report && <CriticAuditCard report={msg.critic_report} />}
 
       {/* Message Footer Actions */}
       {!streaming && (
-        <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-border/65 pt-2.5">
+        <div className="mt-2.5 flex items-center justify-end gap-1.5">
           <Button size="xs" variant="ghost" onClick={() => onCopy(msg as ChatMessage)}>
             {isCopied ? (
               <Check className="h-3.5 w-3.5 text-grounding-zeroloss" aria-hidden="true" />
@@ -362,24 +397,22 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
           )}
         </div>
       )}
-    </div>
+    </article>
   );
 });
 
 const MessageList = React.memo(function MessageList({
   messages,
-  embeddingEnabled,
+  providerBaseUrlById,
   copiedId,
   savingId,
-  onJump,
   onCopy,
   onSaveAsNote,
 }: {
   messages: ChatMessage[];
-  embeddingEnabled: boolean;
+  providerBaseUrlById: Map<string, string>;
   copiedId: string | null;
   savingId: string | null;
-  onJump: (c: CitationObject) => void;
   onCopy: (msg: ChatMessage) => void;
   onSaveAsNote: (msg: ChatMessage) => void;
 }) {
@@ -392,10 +425,9 @@ const MessageList = React.memo(function MessageList({
           <AssistantMessageBubble
             key={msg.id}
             msg={msg}
-            embeddingEnabled={embeddingEnabled}
+            providerBaseUrlById={providerBaseUrlById}
             isCopied={copiedId === msg.id}
             isSaving={savingId === msg.id}
-            onJump={onJump}
             onCopy={onCopy}
             onSaveAsNote={onSaveAsNote}
           />
@@ -409,17 +441,17 @@ const EMPTY_SESSIONS: ChatSession[] = [];
 const EMPTY_MESSAGES: ChatMessage[] = [];
 
 const StreamingDraftSection = React.memo(function StreamingDraftSection({
-  embeddingEnabled,
-  onJump,
+  providerBaseUrlById,
   onCopy,
   onSaveAsNote,
-  bottomRef,
+  scrollContainerRef,
+  userDetachedRef,
 }: {
-  embeddingEnabled: boolean;
-  onJump: (c: CitationObject) => void;
+  providerBaseUrlById: Map<string, string>;
   onCopy: (msg: ChatMessage) => void;
   onSaveAsNote: (msg: ChatMessage) => void;
-  bottomRef: React.RefObject<HTMLDivElement | null>;
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>;
+  userDetachedRef: React.MutableRefObject<boolean>;
 }) {
   const { streamingDraft, streamStage } = useChatStore(
     useShallow((s) => ({
@@ -430,13 +462,20 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
 
   useEffect(() => {
     if (!streamingDraft && !streamStage) return;
+    if (userDetachedRef.current) return;
+
+    const scrollToBottomIfAttached = () => {
+      if (userDetachedRef.current) return;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    };
+
     if (typeof requestAnimationFrame !== 'function') {
-      bottomRef.current?.scrollIntoView?.({ behavior: 'auto' });
+      scrollToBottomIfAttached();
       return;
     }
-    const rafId = requestAnimationFrame(() => {
-      bottomRef.current?.scrollIntoView?.({ behavior: 'auto' });
-    });
+    const rafId = requestAnimationFrame(scrollToBottomIfAttached);
     return () => cancelAnimationFrame(rafId);
   }, [
     streamingDraft,
@@ -444,7 +483,8 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
     streamingDraft?.reasoning_content,
     streamStage,
     streamStage?.detail,
-    bottomRef,
+    scrollContainerRef,
+    userDetachedRef,
   ]);
 
   if (!streamingDraft) return null;
@@ -453,10 +493,9 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
       msg={streamingDraft}
       streaming
       streamStageDetail={streamStage?.detail ?? null}
-      embeddingEnabled={embeddingEnabled}
+      providerBaseUrlById={providerBaseUrlById}
       isCopied={false}
       isSaving={false}
-      onJump={onJump}
       onCopy={onCopy}
       onSaveAsNote={onSaveAsNote}
     />
@@ -473,11 +512,19 @@ export function AskTab({ notebookId }: AskTabProps) {
       recommendedMode: s.recommendedMode,
     }))
   );
-  const { jumpToCitation, openDocumentTab } = useWorkbenchStore.getState();
-  const { activeSessionId, strictVerify, isStreaming, hasStreamingDraft, streamError } = useChatStore(
+  const { openDocumentTab } = useWorkbenchStore.getState();
+  const {
+    activeSessionId,
+    strictVerify,
+    selectedModel,
+    isStreaming,
+    hasStreamingDraft,
+    streamError,
+  } = useChatStore(
     useShallow((s) => ({
       activeSessionId: s.activeSessionId,
       strictVerify: s.strictVerify,
+      selectedModel: s.selectedModel,
       isStreaming: s.isStreaming,
       hasStreamingDraft: Boolean(s.streamingDraft),
       streamError: s.streamError,
@@ -486,6 +533,7 @@ export function AskTab({ notebookId }: AskTabProps) {
   const {
     setActiveSession,
     setStrictVerify,
+    setSelectedModel,
     beginStream,
     applySseEvent,
     endStream,
@@ -495,7 +543,98 @@ export function AskTab({ notebookId }: AskTabProps) {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [greeting, setGreeting] = useState<string>(() => pickTimeGreeting());
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const userDetachedRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const handleMessagesScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceToBottom <= 28) {
+      userDetachedRef.current = false;
+      setShowScrollToBottom(false);
+    } else {
+      userDetachedRef.current = true;
+      setShowScrollToBottom(true);
+    }
+  }, []);
+
+  const handleMessagesWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollContainerRef.current;
+    if (!el || el.scrollHeight <= el.clientHeight + 4) return;
+    // Instantly detach auto-scroll the moment the user wheels upward during streaming
+    if (e.deltaY < 0) {
+      userDetachedRef.current = true;
+      setShowScrollToBottom(true);
+    }
+  }, []);
+
+  const handleJumpToBottom = useCallback(() => {
+    userDetachedRef.current = false;
+    setShowScrollToBottom(false);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  // Pick a fresh warm greeting whenever switching notebooks
+  useEffect(() => {
+    setGreeting((prev) => pickTimeGreeting(new Date(), prev));
+  }, [notebookId]);
+
+  const settingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: fetchSettings,
+    staleTime: 30_000,
+  });
+
+  const { modelGroups, providerBaseUrlById, activeModel } = useMemo(() => {
+    const providers = settingsQuery.data?.providers ?? [];
+    const baseMap = new Map<string, string>();
+    const groups: ChatModelOptionGroup[] = [];
+
+    for (const p of providers) {
+      baseMap.set(p.id, p.base_url);
+      if (!isConfiguredProvider(p)) continue;
+      const chatModels = p.models.filter(
+        (m) => m.trim() && !isLikelyEmbeddingModel(m) && !NON_CHAT_MODEL_RE.test(m)
+      );
+      if (chatModels.length > 0) {
+        groups.push({
+          providerId: p.id,
+          providerName: p.name || p.id,
+          baseUrl: p.base_url,
+          models: chatModels,
+        });
+      }
+    }
+
+    const isAvailable = (choice: ChatModelChoice | null | undefined): choice is ChatModelChoice =>
+      Boolean(
+        choice &&
+          choice.provider_id &&
+          choice.model &&
+          groups.some((g) => g.providerId === choice.provider_id && g.models.includes(choice.model))
+      );
+
+    let resolved: ChatModelChoice | null = null;
+    if (isAvailable(selectedModel)) {
+      resolved = selectedModel;
+    } else if (isAvailable(settingsQuery.data?.model_slots?.chat)) {
+      resolved = settingsQuery.data!.model_slots.chat!;
+    } else if (groups.length > 0) {
+      resolved = { provider_id: groups[0].providerId, model: groups[0].models[0] };
+    }
+
+    return { modelGroups: groups, providerBaseUrlById: baseMap, activeModel: resolved };
+  }, [settingsQuery.data, selectedModel]);
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions', notebookId],
@@ -508,7 +647,6 @@ export function AskTab({ notebookId }: AskTabProps) {
   });
 
   const embeddingStatus = treeMetaQuery.data?.embedding_status;
-  const embeddingEnabled = Boolean(embeddingStatus?.enabled);
 
   const syncEmbeddingsMutation = useMutation({
     mutationFn: () => syncNotebookEmbeddings(notebookId, { force: false }),
@@ -527,18 +665,27 @@ export function AskTab({ notebookId }: AskTabProps) {
 
   const sessions = sessionsQuery.data?.items ?? EMPTY_SESSIONS;
 
-  // Auto-select first session
+  // Default to a fresh new chat on notebook entry (activeSessionId === null).
+  // Only reset to null if the currently viewed historical session no longer exists
+  // once sessions are settled (never during active refetch or streaming).
   useEffect(() => {
-    if (!activeSessionId && sessions.length > 0) {
-      setActiveSession(sessions[0].id);
-    } else if (
+    if (
       activeSessionId &&
-      sessions.length > 0 &&
+      sessionsQuery.isFetched &&
+      !sessionsQuery.isFetching &&
+      !isStreaming &&
       !sessions.some((s) => s.id === activeSessionId)
     ) {
-      setActiveSession(sessions[0].id);
+      setActiveSession(null);
     }
-  }, [activeSessionId, sessions, setActiveSession]);
+  }, [
+    activeSessionId,
+    sessions,
+    sessionsQuery.isFetched,
+    sessionsQuery.isFetching,
+    isStreaming,
+    setActiveSession,
+  ]);
 
   const messagesQuery = useQuery({
     queryKey: ['messages', notebookId, activeSessionId],
@@ -546,24 +693,32 @@ export function AskTab({ notebookId }: AskTabProps) {
     enabled: Boolean(activeSessionId),
   });
 
-  const messages = messagesQuery.data?.items ?? EMPTY_MESSAGES;
+  const messages = activeSessionId ? (messagesQuery.data?.items ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
+
+  // Reset scroll detachment when switching sessions or notebooks
+  useEffect(() => {
+    userDetachedRef.current = false;
+    setShowScrollToBottom(false);
+  }, [notebookId, activeSessionId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+    if (userDetachedRef.current) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
   }, [messages.length]);
 
-  const createSessionMutation = useMutation({
-    mutationFn: () => createChatSession(notebookId, '新对话'),
-    onSuccess: (created) => {
-      void queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
-      setActiveSession(created.id);
-    },
-  });
+  const handleStartFreshChat = useCallback(() => {
+    if (useChatStore.getState().isStreaming) return;
+    setActiveSession(null);
+    setGreeting((prev) => pickTimeGreeting(new Date(), prev));
+  }, [setActiveSession]);
 
   const deleteSessionMutation = useMutation({
     mutationFn: (sid: string) => deleteChatSession(notebookId, sid),
     onSuccess: () => {
       setActiveSession(null);
+      setGreeting((prev) => pickTimeGreeting(new Date(), prev));
       void queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
     },
   });
@@ -588,10 +743,18 @@ export function AskTab({ notebookId }: AskTabProps) {
       let sessionId = useChatStore.getState().activeSessionId;
       if (!sessionId) {
         try {
-          const created = await createChatSession(notebookId, text.slice(0, 18));
+          // Pass default "新对话" so backend immediately applies smart fallback & AI first-sentence auto-titling
+          const created = await createChatSession(notebookId, '新对话');
           sessionId = created.id;
+          // Insert into sessions cache BEFORE selecting so the session-existence guard
+          // and dropdown immediately recognize the newly created session without racing refetch.
+          queryClient.setQueryData<{ items: ChatSession[] }>(
+            ['sessions', notebookId],
+            (prev) => ({
+              items: [created, ...(prev?.items ?? []).filter((s) => s.id !== created.id)],
+            })
+          );
           setActiveSession(created.id);
-          await queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
         } catch (err) {
           if (!triggerApiKeyAlertIfMatched(err)) {
             pushToast('创建会话失败', 'error', (err as Error).message);
@@ -602,7 +765,9 @@ export function AskTab({ notebookId }: AskTabProps) {
 
       if (useChatStore.getState().isStreaming) return false;
 
-      // Optimistic append user message in cache
+      // Optimistic append user message in cache & re-attach scroll once for the new turn
+      userDetachedRef.current = false;
+      setShowScrollToBottom(false);
       const tempUserMsg: ChatMessage = {
         id: `temp_u_${Date.now()}`,
         session_id: sessionId,
@@ -618,7 +783,13 @@ export function AskTab({ notebookId }: AskTabProps) {
       );
 
       const controller = new AbortController();
-      beginStream(controller);
+      const overrideChoice = activeModel
+        ? { provider_id: activeModel.provider_id, model: activeModel.model }
+        : null;
+      beginStream(controller, {
+        provider_id: overrideChoice?.provider_id ?? null,
+        model_id: overrideChoice?.model ?? null,
+      });
       // Clear composer draft synchronously the moment the message is accepted and streaming begins
       options?.onAccepted?.();
 
@@ -661,7 +832,7 @@ export function AskTab({ notebookId }: AskTabProps) {
             query: text,
             source_ids: scopedIds,
             strict_verify: useStrict,
-            model_override: null,
+            model_override: overrideChoice,
           },
           (evt) => {
             if (evt.event === 'token') {
@@ -725,7 +896,16 @@ export function AskTab({ notebookId }: AskTabProps) {
       }
       return true;
     },
-    [notebookId, queryClient, setActiveSession, beginStream, applySseEvent, endStream, setStreamError]
+    [
+      notebookId,
+      activeModel,
+      queryClient,
+      setActiveSession,
+      beginStream,
+      applySseEvent,
+      endStream,
+      setStreamError,
+    ]
   );
 
   const handleSaveAsNote = useCallback(
@@ -773,9 +953,17 @@ export function AskTab({ notebookId }: AskTabProps) {
         <select
           aria-label="切换对话会话"
           value={activeSessionId || ''}
-          onChange={(e) => setActiveSession(e.target.value)}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            if (!nextId) {
+              handleStartFreshChat();
+            } else {
+              setActiveSession(nextId);
+            }
+          }}
           className="h-8 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 text-[0.86rem] leading-none text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
+          <option value="">新对话</option>
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
               {s.title}
@@ -788,16 +976,17 @@ export function AskTab({ notebookId }: AskTabProps) {
           size="icon-sm"
           title="新建对话"
           aria-label="新建对话"
-          onClick={() => createSessionMutation.mutate()}
+          disabled={isStreaming}
+          onClick={handleStartFreshChat}
         >
           <MessageSquarePlus className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
         </Button>
 
-        {activeSessionId && sessions.length > 1 && (
+        {activeSessionId && (
           <Button
             variant="ghost"
             size="icon-sm"
-            title="删除当前会话"
+            title="删除当前历史会话"
             aria-label="删除当前会话"
             onClick={() => deleteSessionMutation.mutate(activeSessionId)}
             className="text-muted-foreground hover:text-destructive"
@@ -808,87 +997,94 @@ export function AskTab({ notebookId }: AskTabProps) {
       </div>
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3.5">
-        {messages.length === 0 && !hasStreamingDraft && (
-          <div className="rounded-2xl border border-dashed border-border bg-elevated/70 p-5 text-center space-y-3">
-            <ShieldCheck
-              className="mx-auto h-7 w-7 text-grounding-zeroloss"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-            <div className="text-[15px] font-semibold text-foreground">
-              严格基于左侧勾选来源回答
-            </div>
-            <p className="text-[13.5px] leading-relaxed text-secondary-foreground">
-              所有核心结论均按页码去重标注原文出处，点击即可平滑翻阅至对应页面；超出资料范围将自动拒答。
-            </p>
-            <div className="flex flex-wrap justify-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() =>
-                  void handleSend('请结合勾选文档，总结核心架构要点、关键指标与对应出处页码。')
-                }
-                className="rounded-lg border border-border bg-elevated px-3 py-1.5 text-[13px] text-foreground hover:border-accent hover:text-accent transition-colors cursor-pointer"
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollContainerRef}
+          data-testid="ask-messages-feed"
+          onScroll={handleMessagesScroll}
+          onWheel={handleMessagesWheel}
+          className={cn(
+            'flex-1 overflow-y-auto px-4 py-4',
+            messages.length === 0 && !hasStreamingDraft && !streamError
+              ? 'flex flex-col'
+              : 'space-y-3.5'
+          )}
+        >
+          {messages.length === 0 && !hasStreamingDraft && !streamError && (
+            <div
+              data-testid="ask-empty-welcome"
+              className="flex flex-1 flex-col items-center justify-center gap-3.5 px-4 text-center select-none"
+            >
+              <BlueRobotMascot mode="idle" size={48} />
+              <p
+                data-testid="ask-time-greeting"
+                className="max-w-[24ch] text-[1.02rem] font-medium leading-relaxed tracking-wide text-foreground/90"
               >
-                总结核心要点与出处
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSend('明天上海的天气和比特币价格是多少？')}
-                className="rounded-lg border border-warning-border bg-warning-bg px-3 py-1.5 text-[13px] text-warning hover:opacity-85 transition-opacity cursor-pointer"
-              >
-                测试文档外严格拒答
-              </button>
+                {greeting}
+              </p>
             </div>
-          </div>
-        )}
+          )}
 
-        <MessageList
-          messages={messages}
-          embeddingEnabled={embeddingEnabled}
-          copiedId={copiedId}
-          savingId={savingId}
-          onJump={jumpToCitation}
-          onCopy={handleCopy}
-          onSaveAsNote={handleSaveAsNote}
-        />
+          <MessageList
+            messages={messages}
+            providerBaseUrlById={providerBaseUrlById}
+            copiedId={copiedId}
+            savingId={savingId}
+            onCopy={handleCopy}
+            onSaveAsNote={handleSaveAsNote}
+          />
 
-        <StreamingDraftSection
-          embeddingEnabled={embeddingEnabled}
-          onJump={jumpToCitation}
-          onCopy={handleCopy}
-          onSaveAsNote={handleSaveAsNote}
-          bottomRef={bottomRef}
-        />
+          <StreamingDraftSection
+            providerBaseUrlById={providerBaseUrlById}
+            onCopy={handleCopy}
+            onSaveAsNote={handleSaveAsNote}
+            scrollContainerRef={scrollContainerRef}
+            userDetachedRef={userDetachedRef}
+          />
 
-        {streamError && (
-          <div
-            role="alert"
-            className="rounded-xl border border-destructive/40 bg-destructive-bg p-3.5 text-[13.5px] text-destructive space-y-2.5"
-          >
-            <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold">请求中断 ({streamError.code})</div>
-                <p className="mt-1 text-[13px] opacity-95">{streamError.message}</p>
+          {streamError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-destructive/40 bg-destructive-bg p-3.5 text-[13.5px] text-destructive space-y-2.5"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">请求中断 ({streamError.code})</div>
+                  <p className="mt-1 text-[13px] opacity-95">{streamError.message}</p>
+                </div>
               </div>
+              {(streamError.code === 'PROVIDER_NOT_CONFIGURED' ||
+                streamError.code === 'PROVIDER_AUTH_FAILED') && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    openModelSettings(streamError.message.includes('槽位') ? 'slots' : 'models')
+                  }
+                >
+                  前往大模型设置
+                </Button>
+              )}
             </div>
-            {(streamError.code === 'PROVIDER_NOT_CONFIGURED' ||
-              streamError.code === 'PROVIDER_AUTH_FAILED') && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  openModelSettings(streamError.message.includes('槽位') ? 'slots' : 'models')
-                }
-              >
-                前往大模型设置
-              </Button>
-            )}
+          )}
+
+          <div ref={bottomRef} />
+        </div>
+
+        {showScrollToBottom && (messages.length > 0 || hasStreamingDraft) && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+            <button
+              type="button"
+              data-testid="ask-scroll-to-bottom"
+              onClick={handleJumpToBottom}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-elevated/95 blue-cream-surface px-3 py-1.5 text-[0.78rem] font-medium text-accent shadow-card backdrop-blur-md hover:border-accent/50 transition-all cursor-pointer"
+            >
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isStreaming ? '回到最新生成' : '回到底部'}</span>
+            </button>
           </div>
         )}
-
-        <div ref={bottomRef} />
       </div>
 
       {/* Isolated Memoized Prompt Composer */}
@@ -900,6 +1096,10 @@ export function AskTab({ notebookId }: AskTabProps) {
         syncingEmbeddings={syncEmbeddingsMutation.isPending}
         strictVerify={strictVerify}
         isStreaming={isStreaming}
+        modelGroups={modelGroups}
+        activeModel={activeModel}
+        onSelectModel={setSelectedModel}
+        onOpenModelSettings={() => openModelSettings('models')}
         onStrictVerifyChange={setStrictVerify}
         onSyncEmbeddings={handleSyncEmbeddings}
         onSend={handleSend}

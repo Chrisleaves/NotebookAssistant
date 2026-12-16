@@ -3,7 +3,7 @@ import { BookOpen, FileCode2, FileText, Network, Sparkles } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import type { TreeFileNode } from '@/api/types';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
-import { CinnabarSeal, InkMountainBackdrop } from '@/components/InkMotifs';
+import { InkMountainBackdrop } from '@/components/InkMotifs';
 import { TabBar } from '@/views/Workbench/CenterCanvasPane/TabBar';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 
@@ -184,16 +184,15 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
       <TabBar />
 
       {!primaryTab ? (
-        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden p-8 text-center">
-          <InkMountainBackdrop className="h-44 opacity-50" />
+        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden p-8 text-center ink-paper-backdrop">
+          <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-44 w-full opacity-60" />
           <div className="relative z-10 flex flex-col items-center">
             <div className="mb-4 flex items-center gap-2.5">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-elevated text-accent shadow-card">
                 <BookOpen className="h-5 w-5" strokeWidth={1.55} aria-hidden="true" />
               </div>
-              <CinnabarSeal char="研" />
             </div>
-            <h2 className="text-[18px] font-semibold tracking-wide text-foreground">书案画布已就绪</h2>
+            <h2 className="text-[18px] font-semibold tracking-wide text-foreground">工作台画布已就绪</h2>
             <p className="mt-2 max-w-md text-[14px] leading-relaxed text-secondary-foreground">
               从左栏点击任意 PDF / Word / PPT 来源即可预览原文档，或打开 Notes 撰写双链笔记；点击右栏 AI 回答中的页码出处 <code className="font-mono text-accent">[1]</code> 将平滑翻阅至对应页面。
             </p>
@@ -204,7 +203,7 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
                   onClick={onQuickOpenFirstSource}
                   className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-[13.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer"
                 >
-                  <FileText className="h-4 w-4 text-cinnabar" aria-hidden="true" />
+                  <FileText className="h-4 w-4 text-accent" aria-hidden="true" />
                   预览原始来源
                 </button>
               )}

@@ -25,6 +25,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AnimatedModalBody } from '@/components/ui/AnimatedModalBody';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/controls';
@@ -158,7 +159,7 @@ export function AppSettingsModal() {
               应用设置
             </DialogTitle>
             <DialogDescription>
-              管理宣纸水墨主题、本地工作区根目录以及默认低幻觉研读策略。
+              管理显示偏好、本地工作区根目录以及默认低幻觉研读策略。
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -181,7 +182,11 @@ export function AppSettingsModal() {
             </TabsList>
           </div>
 
-          <div className="max-h-[60vh] overflow-y-auto px-6 py-5">
+          <AnimatedModalBody
+            contentKey={`${activeTab}-${!draft ? 'loading' : 'ready'}`}
+            maxHeightVh={0.62}
+            innerClassName="px-6 py-5"
+          >
             {!draft ? (
               <div className="flex items-center justify-center gap-2 py-10 text-[13.5px] text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -191,12 +196,12 @@ export function AppSettingsModal() {
               <>
                 <TabsContent value="general" className="space-y-4">
                   <div className="rounded-xl border border-border bg-canvas/60 p-4 space-y-3">
-                    <div className="text-[14px] font-semibold text-foreground">界面主题</div>
+                    <div className="text-[14px] font-semibold text-foreground">显示模式</div>
                     <div className="grid grid-cols-3 gap-2.5">
                       {(
                         [
-                          { id: 'light', label: '宣纸素墨', icon: Sun },
-                          { id: 'dark', label: '松烟夜墨', icon: Moon },
+                          { id: 'light', label: '浅色', icon: Sun },
+                          { id: 'dark', label: '深色', icon: Moon },
                           { id: 'system', label: '跟随系统', icon: Monitor },
                         ] as const
                       ).map((opt) => {
@@ -349,7 +354,7 @@ export function AppSettingsModal() {
                 </TabsContent>
               </>
             )}
-          </div>
+          </AnimatedModalBody>
         </Tabs>
 
         <div className="flex items-center justify-between border-t border-border bg-sidebar/50 px-6 py-3.5">

@@ -15,6 +15,8 @@ import {
 } from '@/views/Workbench/RightAgentPane/greetings';
 import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
 import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
+import { NotebookCard } from '@/views/HomeHub/NotebookCard';
+import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import * as treeApi from '@/api/endpoints/tree';
 import { mockAdapter } from '@/api/mockAdapter';
 import { resetBackendConfigCache } from '@/api/tauriBridge';
@@ -372,5 +374,74 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
       { timeout: 6000 }
     );
     expect(screen.queryByTestId('ask-empty-welcome')).not.toBeInTheDocument();
+  });
+
+  it('guards WorkbenchTopBar stacking, AskTab streaming session lock, and NotebookCard keyboard & +N tag overflow', async () => {
+    const sampleNotebook = {
+      id: 'nb_reg_1',
+      title: '回归校验笔记本',
+      description: '验证 z-index 叠层、标签溢出与嵌套按钮键盘隔离',
+      icon: 'book-open',
+      accent_color: '#475569',
+      tags: ['标签1', '标签2', '标签3', '标签4', '标签5', '标签6', '标签7', '标签8'],
+      pinned: false,
+      archived: false,
+      storage_mode: 'managed' as const,
+      root_path: 'notebooks/nb_reg_1',
+      created_at: '2026-12-20T00:00:00Z',
+      updated_at: '2026-12-20T00:00:00Z',
+      stats: { source_count: 2, note_count: 1, studio_count: 1 },
+    };
+
+    // 1. WorkbenchTopBar header uses z-30 so inline global search dropdown paints above Workbench panes
+    const qc = makeQueryClient();
+    const { container: topbarContainer, unmount: unmountTopbar } = render(
+      <QueryClientProvider client={qc}>
+        <WorkbenchTopBar notebook={sampleNotebook} allNotebooks={[sampleNotebook]} />
+      </QueryClientProvider>
+    );
+    const header = topbarContainer.querySelector('header');
+    expect(header?.className).toContain('z-30');
+    unmountTopbar();
+
+    // 2. NotebookCard renders +2 overflow pill for >6 tags & ignores Enter pressed on nested More button
+    const onOpen = vi.fn();
+    const { unmount: unmountCard } = render(
+      <NotebookCard
+        notebook={sampleNotebook}
+        onOpen={onOpen}
+        onTogglePin={() => {}}
+        onEdit={() => {}}
+        onToggleArchive={() => {}}
+        onDelete={() => {}}
+      />
+    );
+    expect(screen.getByTestId('notebook-card-tags-overflow')).toHaveTextContent('+2');
+    const moreBtn = screen.getByLabelText('回归校验笔记本 更多操作');
+    fireEvent.keyDown(moreBtn, { key: 'Enter' });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByTestId('notebook-card-nb_reg_1'), { key: 'Enter' });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    unmountCard();
+
+    // 3. AskTab disables session switcher and delete button while streaming
+    act(() => {
+      useChatStore.getState().resetForNotebook();
+      useChatStore.getState().setActiveSession('sess_arch_01');
+      useChatStore.getState().beginStream(new AbortController(), {
+        provider_id: 'deepseek',
+        model_id: 'deepseek-chat',
+      });
+    });
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <AskTab notebookId="nb_01JF0A11" />
+      </QueryClientProvider>
+    );
+    expect(screen.getByLabelText('切换对话会话')).toBeDisabled();
+    expect(screen.getByLabelText('删除当前会话')).toBeDisabled();
+    act(() => {
+      useChatStore.getState().endStream();
+    });
   });
 });

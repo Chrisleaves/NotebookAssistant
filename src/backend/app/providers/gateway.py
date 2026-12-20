@@ -653,7 +653,12 @@ class ProviderGateway:
             timeout=timeout,
         )
 
-        async def _call(*, use_json_format: bool, include_temperature: bool):
+        async def _call(
+            *,
+            use_json_format: bool,
+            include_temperature: bool,
+            token_param: str | None,
+        ):
             kwargs: dict[str, Any] = {
                 "model": target.model,
                 "messages": messages,
@@ -663,8 +668,8 @@ class ProviderGateway:
                 kwargs["temperature"] = temperature
             if use_json_format:
                 kwargs["response_format"] = {"type": "json_object"}
-            if max_tokens is not None:
-                kwargs["max_tokens"] = max_tokens
+            if max_tokens is not None and token_param:
+                kwargs[token_param] = max_tokens
 
             async for attempt in AsyncRetrying(
                 stop=stop_after_attempt(3),
@@ -678,9 +683,14 @@ class ProviderGateway:
         try:
             use_json = json_mode
             use_temp = True
+            token_param: str | None = "max_tokens" if max_tokens is not None else None
             while True:
                 try:
-                    resp = await _call(use_json_format=use_json, include_temperature=use_temp)
+                    resp = await _call(
+                        use_json_format=use_json,
+                        include_temperature=use_temp,
+                        token_param=token_param,
+                    )
                     break
                 except openai.BadRequestError as exc:
                     err_lower = str(exc).lower()
@@ -689,6 +699,14 @@ class ProviderGateway:
                         continue
                     if use_temp and "temperature" in err_lower:
                         use_temp = False
+                        continue
+                    if token_param == "max_tokens" and (
+                        "max_completion_tokens" in err_lower or "max_tokens" in err_lower
+                    ):
+                        token_param = "max_completion_tokens"
+                        continue
+                    if token_param == "max_completion_tokens" and "max_completion_tokens" in err_lower:
+                        token_param = None
                         continue
                     raise
 

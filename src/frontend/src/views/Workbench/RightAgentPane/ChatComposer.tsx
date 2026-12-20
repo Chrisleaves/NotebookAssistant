@@ -244,7 +244,7 @@ export const ChatComposer = React.memo(function ChatComposer({
                 role="listbox"
                 aria-label="切换对话模型"
                 data-testid="chat-model-switcher-menu"
-                className="absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-elevated shadow-floating"
+                className="absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-elevated shadow-popover"
               >
                 <div className="max-h-64 overflow-y-auto p-1.5 space-y-2">
                   {modelGroups.length === 0 ? (
@@ -260,7 +260,7 @@ export const ChatComposer = React.memo(function ChatComposer({
                       return (
                         <div key={group.providerId} className="space-y-0.5">
                           <div className="flex items-center gap-1.5 px-2 py-1 text-[11.5px] font-semibold text-muted-foreground">
-                            <VendorBrandLogo vendorKey={vKey} size="sm" className="h-4.5 w-4.5 rounded" />
+                            <VendorBrandLogo vendorKey={vKey} size="sm" className="h-4 w-4 rounded" />
                             <span className="truncate">{group.providerName}</span>
                           </div>
                           {group.models.map((modelId) => {

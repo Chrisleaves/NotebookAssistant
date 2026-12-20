@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -245,6 +245,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   const draggingRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
     null
   );
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const autoFittedKeyRef = useRef<string | null>(null);
   const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
   const panRafRef = useRef<number | null>(null);
 
@@ -312,9 +314,42 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     setCollapsedMap({});
   };
 
+  const fitToStage = useCallback(() => {
+    if (!layout) return;
+    const stageEl = stageRef.current;
+    if (!stageEl || stageEl.clientWidth <= 40 || stageEl.clientHeight <= 40) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const pad = 28;
+    const availW = Math.max(240, stageEl.clientWidth - pad);
+    const availH = Math.max(200, stageEl.clientHeight - pad);
+    const rawFit = Math.min(availW / layout.canvasWidth, availH / layout.canvasHeight, 1);
+    const nextZoom = Number(Math.max(0.35, Math.min(1, rawFit)).toFixed(2));
+    const scaledH = layout.canvasHeight * nextZoom;
+    const scaledW = layout.canvasWidth * nextZoom;
+    const nextX = scaledW < stageEl.clientWidth ? Math.round((stageEl.clientWidth - scaledW) / 2) : 0;
+    const nextY = scaledH < stageEl.clientHeight ? Math.round((stageEl.clientHeight - scaledH) / 2) : 0;
+    setZoom(nextZoom);
+    setPan({ x: nextX, y: nextY });
+  }, [layout]);
+
+  // Auto-fit once when a mindmap finishes loading so child branches aren't clipped off-screen
+  useEffect(() => {
+    if (!layout || isStreaming) return;
+    const fitKey = `${activeArtifactId || tabId}:${mindmap?.title || ''}`;
+    if (autoFittedKeyRef.current === fitKey) return;
+    autoFittedKeyRef.current = fitKey;
+    if (typeof requestAnimationFrame === 'function') {
+      const id = requestAnimationFrame(() => fitToStage());
+      return () => cancelAnimationFrame(id);
+    }
+    fitToStage();
+  }, [layout, isStreaming, activeArtifactId, tabId, mindmap?.title, fitToStage]);
+
   const handleResetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    fitToStage();
   };
 
   const renderOutlineNode = (node: MindmapNode, depth = 0) => (
@@ -380,7 +415,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           <Button
             size="icon-sm"
             variant="ghost"
-            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.15).toFixed(2))))}
             aria-label="缩小导图"
             title="缩小"
           >
@@ -403,7 +438,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             variant="ghost"
             onClick={handleResetView}
             aria-label="重置视图居中"
-            title="重置视图 (100%)"
+            title="自适应居中"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -498,6 +533,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
         )}
 
         <div
+          ref={stageRef}
           data-testid="mindmap-stage"
           onMouseDown={(e) => {
             if ((e.target as HTMLElement).closest('button')) return;
@@ -556,7 +592,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
               const delta = e.deltaY > 0 ? -0.1 : 0.1;
-              setZoom((z) => Math.min(2, Math.max(0.5, Number((z + delta).toFixed(2)))));
+              setZoom((z) => Math.min(2, Math.max(0.35, Number((z + delta).toFixed(2)))));
             }
           }}
           className="relative flex-1 overflow-auto cursor-grab active:cursor-grabbing select-none"

@@ -812,21 +812,23 @@ async def run_grounded_chat_stream(
         pricing_overrides=pricing_overrides,
     )
 
-    db.add_message(
-        message_id=message_id,
-        session_id=session_id,
-        role="assistant",
-        content=final_content,
-        reasoning_content=final_reasoning,
-        scoped_source_ids=packed.scoped_source_ids,
-        grounding_mode=packed.grounding_mode,
-        citations=citations,
-        critic_report=critic_report,
-        provider_id=target.provider_id,
-        model_id=target.model,
-        prompt_tokens=total_prompt_tokens,
-        completion_tokens=total_completion_tokens,
-    )
+    # Guard against mid-stream session deletion so SQLite FK constraint never crashes SSE finalization
+    if db.get_session(session_id) is not None:
+        db.add_message(
+            message_id=message_id,
+            session_id=session_id,
+            role="assistant",
+            content=final_content,
+            reasoning_content=final_reasoning,
+            scoped_source_ids=packed.scoped_source_ids,
+            grounding_mode=packed.grounding_mode,
+            citations=citations,
+            critic_report=critic_report,
+            provider_id=target.provider_id,
+            model_id=target.model,
+            prompt_tokens=total_prompt_tokens,
+            completion_tokens=total_completion_tokens,
+        )
 
     db.log_token_usage(
         task_type="chat",

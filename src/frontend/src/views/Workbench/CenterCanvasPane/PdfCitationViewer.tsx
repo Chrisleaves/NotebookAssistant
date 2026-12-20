@@ -183,7 +183,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
       ref={(el) => registerPageRef(pageNumber, el)}
       data-pdf-page={pageNumber}
       className={cn(
-        'relative mx-auto mb-5 overflow-hidden rounded-lg border border-border bg-white shadow-card transition-shadow',
+        'relative mx-auto mb-5 scroll-mt-4 overflow-hidden rounded-lg border border-border bg-white shadow-card transition-shadow',
         activeHighlight && 'pdf-page-citation-active'
       )}
       style={{ width: displayWidth, height: displayHeight }}
@@ -193,7 +193,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
       ) : (
         <div
           data-pdf-virtual-placeholder="true"
-          className="flex h-full w-full flex-col items-center justify-center bg-[#FAF8F4] text-[#8E8A82] select-none"
+          className="flex h-full w-full flex-col items-center justify-center bg-[#FAF8F4] text-[#6B6760] select-none"
         >
           <span className="font-mono text-[13px] tabular-nums">第 {pageNumber} 页</span>
         </div>
@@ -209,7 +209,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
         <div
           key={activeHighlight.nonce}
           data-testid="pdf-page-highlight-badge"
-          className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg border border-cinnabar/40 bg-cinnabar px-2.5 py-1 text-[12.5px] font-medium text-white shadow-popover"
+          className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg border border-cinnabar/40 bg-cinnabar px-2.5 py-1 text-[12.5px] font-medium text-accent-foreground shadow-popover"
         >
           <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{activeHighlight.label}</span>
@@ -555,7 +555,7 @@ export function PdfCitationViewer({
     return () => {
       window.clearTimeout(scrollTimer);
     };
-  }, [targetCitation, documentId, pdfDoc, scrollToPage]);
+  }, [targetCitation, documentId, pdfDoc, pageCount, scrollToPage]);
 
   // Build concise chapter outline + 1-row-per-page index (replaces noisy 589-block anchor list)
   const tocNodes: SourceTocNode[] = useMemo(() => preview?.toc_nodes ?? [], [preview?.toc_nodes]);
@@ -622,7 +622,7 @@ export function PdfCitationViewer({
     >
       {/* PDF / Native PPTX Toolbar */}
       <div className="flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-border bg-elevated px-3.5 py-1.5 text-[0.875rem]">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        <div className="flex min-w-[28px] flex-1 items-center gap-2 overflow-hidden pl-0.5">
           <FileTypeBadgeIcon
             kind={isPptxMode ? 'pptx' : 'pdf'}
             className="h-[1.45rem] w-[1.45rem]"
@@ -647,7 +647,7 @@ export function PdfCitationViewer({
           {pageHighlight && (
             <Badge
               variant="accent"
-              className="max-w-[190px] truncate border-cinnabar-border bg-cinnabar-bg text-cinnabar"
+              className="hidden xl:inline-flex max-w-[190px] truncate border-cinnabar-border bg-cinnabar-bg text-cinnabar"
             >
               {pageHighlight.label}
             </Badge>

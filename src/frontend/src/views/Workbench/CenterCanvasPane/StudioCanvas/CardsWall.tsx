@@ -88,7 +88,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
   }, [isStreaming, streamState?.cards, detailQuery.data?.content]);
 
   const { ref: containerRef, width: containerWidth } = useContainerWidth(720);
-  const useTwoColCards = containerWidth >= 600;
+  const useTwoColCards = containerWidth >= 660;
   const [viewMode, setViewMode] = useState<CardViewMode>('flashcard');
   const [viewModeInitialized, setViewModeInitialized] = useState(false);
   const [search, setSearch] = useState('');
@@ -575,7 +575,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
               const flipped = Boolean(flippedIds[card.id]);
               const mastered = Boolean(masteredIds[card.id]);
               return (
-                <div key={card.id} className="flashcard-scene min-h-[218px]">
+                <div key={card.id} className="flashcard-scene min-h-[268px]">
                   <div
                     role="button"
                     tabIndex={0}
@@ -590,14 +590,14 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     }}
                     data-testid={`flashcard-${card.id}`}
                     className={cn(
-                      'flashcard-inner relative h-full min-h-[218px] w-full cursor-pointer',
+                      'flashcard-inner relative h-full min-h-[268px] w-full cursor-pointer',
                       flipped && 'is-flipped'
                     )}
                   >
                     {/* Front Face */}
-                    <div className="flashcard-face flex flex-col justify-between rounded-xl border border-border bg-elevated p-4 shadow-subtle hover:border-accent/45 transition-colors">
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge variant="accent" className="text-[12px]">
+                    <div className="flashcard-face flex flex-col justify-between overflow-hidden rounded-xl border border-border bg-elevated p-4 shadow-subtle hover:border-accent/45 transition-colors">
+                      <div className="flex shrink-0 items-center justify-between gap-2">
+                        <Badge variant="accent" className="shrink-0 whitespace-nowrap text-[12px]">
                           问 · 点击翻转
                         </Badge>
                         <button
@@ -607,18 +607,18 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                             toggleMastered(card.id);
                           }}
                           className={cn(
-                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] transition-colors cursor-pointer',
+                            'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] transition-colors cursor-pointer',
                             mastered
                               ? 'bg-grounding-zeroloss-bg text-grounding-zeroloss font-medium'
                               : 'text-muted-foreground hover:bg-muted'
                           )}
                         >
-                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                           {mastered ? '已掌握' : '标记掌握'}
                         </button>
                       </div>
 
-                      <div className="my-2 space-y-1.5">
+                      <div className="my-2 min-h-0 flex-1 overflow-y-auto space-y-1.5">
                         <div className="text-[12px] font-medium text-muted-foreground">
                           {card.title}
                         </div>
@@ -627,7 +627,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
+                      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 pt-2">
                         <div className="flex flex-wrap gap-1">
                           {card.tags.map((t) => (
                             <Badge key={t} variant="neutral" className="text-[12px]">
@@ -640,9 +640,9 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     </div>
 
                     {/* Back Face */}
-                    <div className="flashcard-face flashcard-back flex flex-col justify-between rounded-xl border border-accent/45 bg-elevated p-4 shadow-subtle">
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge variant="zeroloss" className="text-[12px]">
+                    <div className="flashcard-face flashcard-back flex flex-col justify-between overflow-hidden rounded-xl border border-accent/45 bg-elevated p-4 shadow-subtle">
+                      <div className="flex shrink-0 items-center justify-between gap-2">
+                        <Badge variant="zeroloss" className="shrink-0 whitespace-nowrap text-[12px]">
                           答 · 溯源解析
                         </Badge>
                         <span className="truncate text-[12px] text-muted-foreground">
@@ -650,17 +650,17 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                         </span>
                       </div>
 
-                      <p className="my-2 text-xs leading-relaxed text-foreground/95">
+                      <p className="my-2 min-h-0 flex-1 overflow-y-auto text-xs leading-relaxed text-foreground/95">
                         {card.back}
                       </p>
 
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/70 pt-2">
+                      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-border/70 pt-2">
                         <div className="flex flex-wrap gap-1">
                           {card.citations.map((c, ci) => (
                             <StudioCitationChip key={`${card.id}-bc-${ci}`} citation={c} compact />
                           ))}
                         </div>
-                        <span className="text-[12px] text-muted-foreground">点击翻回</span>
+                        <span className="whitespace-nowrap text-[12px] text-muted-foreground">点击翻回</span>
                       </div>
                     </div>
                   </div>

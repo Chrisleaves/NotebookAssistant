@@ -70,12 +70,12 @@ def get_pptx_render_dir(notebook_root: Path, document_id: str) -> Path:
 
 
 def cleanup_pptx_render_cache(notebook_root: Path, document_id: str) -> None:
-    render_dir = get_pptx_render_dir(notebook_root, document_id)
-    if render_dir.exists() and render_dir.is_dir():
-        shutil.rmtree(render_dir, ignore_errors=True)
-    key = (str(notebook_root.resolve()), document_id)
-    with _RENDER_LOCKS_GUARD:
-        _RENDER_LOCKS.pop(key, None)
+    """Safely remove rendered PPTX cache while serialized against concurrent renders."""
+    lock = _get_doc_lock(notebook_root, document_id)
+    with lock:
+        render_dir = get_pptx_render_dir(notebook_root, document_id)
+        if render_dir.exists() and render_dir.is_dir():
+            shutil.rmtree(render_dir, ignore_errors=True)
 
 
 def _validate_pdf_file(pdf_path: Path) -> int:

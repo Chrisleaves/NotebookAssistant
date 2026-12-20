@@ -785,4 +785,136 @@ class TestAdvancedContractEdgeCases:
             test_app.state.chat_stream_override = None
             test_app.state.chat_title_override = None
 
+    @pytest.mark.asyncio
+    async def test_mid_stream_session_delete_safe_and_max_completion_tokens_fallback(
+        self,
+        test_app,
+        api_client: AsyncClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # 1) Deleting a session mid-stream must not raise SQLite FOREIGN KEY IntegrityError
+        await api_client.put(
+            "/api/v1/providers/deepseek/secret",
+            headers=auth_headers,
+            json={"api_key": "sk-fk-guard-test-1234"},
+        )
+        r_nb = await api_client.post(
+            "/api/v1/notebooks",
+            headers=auth_headers,
+            json={"title": "流式删会话回归本"},
+        )
+        nb_id = r_nb.json()["data"]["id"]
+        sample_pdf = tmp_path / "fk_guard.pdf"
+        make_sample_pdf(sample_pdf)
+        r_imp = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/sources/import",
+            headers=auth_headers,
+            json={"file_paths": [str(sample_pdf)], "target_dir": "sources"},
+        )
+        assert r_imp.status_code == 200
+        await _wait_for_job(api_client, auth_headers, nb_id, r_imp.json()["data"]["job_id"])
+        doc_id = r_imp.json()["data"]["imported"][0]["document_id"]
+
+        r_s = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/sessions",
+            headers=auth_headers,
+            json={"title": "即将被删除的会话"},
+        )
+        sess_id = r_s.json()["data"]["id"]
+        _, _, db = test_app.state.container.workspace.get_notebook_db(nb_id)
+
+        from app.providers.gateway import StreamDelta
+
+        async def mock_stream_deleting_session(*args, **kwargs):
+            yield StreamDelta(kind="token", text="测试内容 [S1-P1-B1]")
+            # Simulate concurrent user deletion of session before final persistence
+            db.delete_session(sess_id)
+            yield StreamDelta(kind="usage", prompt_tokens=30, completion_tokens=10)
+
+        test_app.state.chat_stream_override = mock_stream_deleting_session
+        try:
+            r_stream = await api_client.post(
+                f"/api/v1/notebooks/{nb_id}/sessions/{sess_id}/chat/stream",
+                headers=auth_headers,
+                json={"query": "测试中途删会话", "source_ids": [doc_id]},
+            )
+            assert r_stream.status_code == 200
+            assert "event: done" in r_stream.text
+            assert "FOREIGN KEY" not in r_stream.text
+        finally:
+            test_app.state.chat_stream_override = None
+
+        # 2) complete_chat retries with max_completion_tokens on OpenAI o-series style 400 error
+        import httpx
+        import openai
+
+        calls: list[dict[str, object]] = []
+
+        class _FallbackCompletions:
+            async def create(self, **kwargs):
+                calls.append(dict(kwargs))
+                if "max_tokens" in kwargs:
+                    req = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+                    resp = httpx.Response(400, request=req)
+                    raise openai.BadRequestError(
+                        "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+                        response=resp,
+                        body=None,
+                    )
+
+                class _Msg:
+                    content = "测试标题"
+
+                class _Choice:
+                    message = _Msg()
+
+                class _Usage:
+                    prompt_tokens = 12
+                    completion_tokens = 4
+
+                class _Resp:
+                    choices = [_Choice()]
+                    usage = _Usage()
+
+                return _Resp()
+
+        class _FallbackClient:
+            class chat:
+                completions = _FallbackCompletions()
+
+            async def close(self):
+                pass
+
+        await api_client.put(
+            "/api/v1/providers/openai/secret",
+            headers=auth_headers,
+            json={"api_key": "sk-test-o-series-fallback-9999"},
+        )
+        monkeypatch.setattr(
+            test_app.state.container.gateway,
+            "create_async_client",
+            lambda **kwargs: _FallbackClient(),
+        )
+        target = ResolvedModelTarget(
+            provider_id="openai",
+            provider_name="OpenAI",
+            base_url="https://api.openai.com/v1",
+            model="o3-mini",
+            api_key="sk-test-o-series-fallback-9999",
+        )
+        res = await test_app.state.container.gateway.complete_chat(
+            target=target,
+            messages=[{"role": "user", "content": "hi"}],
+            max_tokens=64,
+        )
+        assert res.content == "测试标题"
+        assert res.prompt_tokens == 12
+        assert len(calls) == 2
+        assert "max_tokens" in calls[0]
+        assert "max_completion_tokens" in calls[1]
+        assert calls[1]["max_completion_tokens"] == 64
+
+
 

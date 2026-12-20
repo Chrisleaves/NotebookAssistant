@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -65,9 +65,9 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
   };
 
   return (
-    <header className="ink-glass flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none">
+    <header className="ink-glass relative z-30 flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none">
       {/* Left: Left-Pane Toggle + Back + Notebook Switcher */}
-      <div className="flex items-center gap-1.5 min-w-0 shrink-0 max-w-[300px]">
+      <div className="flex items-center gap-1.5 min-w-0 shrink max-w-[300px]">
         <Button
           variant="ghost"
           size="icon"
@@ -114,11 +114,8 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
               className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[0.94rem] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[240px]"
             >
               <span
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
-                style={{
-                  backgroundColor: `${notebook?.accent_color || '#3B7DDD'}1C`,
-                  color: notebook?.accent_color || '#3B7DDD',
-                }}
+                className="nb-accent-icon flex h-5 w-5 shrink-0 items-center justify-center rounded-md border"
+                style={{ '--nb-accent': notebook?.accent_color || '#3B7DDD' } as CSSProperties}
               >
                 <ActiveIcon className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               </span>
@@ -152,7 +149,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
       <InlineGlobalSearch
         compact
         placeholder="全局检索文档与笔记..."
-        className="hidden sm:block flex-1 min-w-[10rem] max-w-[20rem]"
+        className="hidden sm:block flex-1 min-w-[9rem] max-w-[20rem]"
       />
 
       {/* Right: Theme + Settings + Right-Pane Toggle */}

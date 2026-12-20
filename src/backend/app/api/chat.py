@@ -28,6 +28,11 @@ router = APIRouter(
     dependencies=[Depends(require_auth)],
 )
 
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+_REASONING_MODEL_HINT_RE = re.compile(
+    r"(reasoner|thinking|\br1\b|qwq|\bo[134](-|$)|gpt-5|deepseek-r)", re.IGNORECASE
+)
+
 _UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\r\n]+')
 _DEFAULT_UNTITLED_SET = {"", "新对话", "new chat", "untitled"}
 _TITLE_EDGE_PUNCT_RE = re.compile(r'^[\s"\'“”‘’《》【】\[\]「」『』#*\-·•:：]+|[\s"\'“”‘’《》【】\[\]「」『』.。!！?？,，;；:：]+$')
@@ -93,6 +98,19 @@ async def _auto_name_session_with_ai(
                 fallback="reasoning",
                 model_override=model_override,
             )
+            # If chatting on a slow reasoning model, prefer fast default chat slot for title if available
+            if _REASONING_MODEL_HINT_RE.search(target.model or ""):
+                try:
+                    fast_target = gateway.resolve_slot_with_fallback(
+                        primary="chat",
+                        fallback="chat",
+                        model_override=None,
+                    )
+                    if fast_target and not _REASONING_MODEL_HINT_RE.search(fast_target.model or ""):
+                        target = fast_target
+                except Exception:
+                    pass
+            is_reasoning_target = bool(_REASONING_MODEL_HINT_RE.search(target.model or ""))
             comp = await gateway.complete_chat(
                 target=target,
                 messages=[
@@ -100,7 +118,7 @@ async def _auto_name_session_with_ai(
                     {"role": "user", "content": query[:400]},
                 ],
                 temperature=0.2,
-                max_tokens=36,
+                max_tokens=None if is_reasoning_target else 128,
                 timeout=15.0,
             )
             raw_title = comp.content
@@ -247,6 +265,14 @@ async def chat_stream(
                 title_override=title_override,
             )
         )
+        _BACKGROUND_TASKS.add(title_task)
+
+        def _cleanup_title_task(t: asyncio.Task[str | None]) -> None:
+            _BACKGROUND_TASKS.discard(t)
+            if not t.cancelled():
+                t.exception()
+
+        title_task.add_done_callback(_cleanup_title_task)
 
     async def sse_generator():
         try:
@@ -275,9 +301,7 @@ async def chat_stream(
                         pass
                 yield _sse_frame(event_name, data)
         finally:
-            if title_task is not None and not title_task.done():
-                # Let title task complete quietly in background without crashing
-                title_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+            pass
 
     return StreamingResponse(
         sse_generator(),

@@ -155,7 +155,7 @@ export function AppSettingsModal() {
         <div className="border-b border-border px-6 pt-5 pb-3.5">
           <DialogHeader className="mb-0">
             <DialogTitle className="flex items-center gap-2 text-[16px]">
-              <Settings className="h-4.5 w-4.5 text-accent" strokeWidth={1.65} aria-hidden="true" />
+              <Settings className="h-[18px] w-[18px] text-accent" strokeWidth={1.65} aria-hidden="true" />
               应用设置
             </DialogTitle>
             <DialogDescription>

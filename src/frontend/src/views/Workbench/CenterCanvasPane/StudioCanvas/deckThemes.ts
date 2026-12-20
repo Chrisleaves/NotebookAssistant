@@ -37,7 +37,7 @@ export const DECK_THEMES: Record<DeckThemePreset, ThemeVisualStyle> = {
   'modern-slate': {
     id: 'modern-slate',
     label: '商务深蓝',
-    swatch: '#0F172A',
+    swatch: '#1E3A8A',
     canvasBg: 'bg-[#111827] text-[#F1F5F9]',
     coverBg: 'bg-gradient-to-br from-[#0F172A] via-[#1E293B] to-[#172554] text-[#F8FAFC]',
     titleColor: 'text-[#F8FAFC]',

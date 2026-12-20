@@ -53,6 +53,7 @@ export function OfficePreviewer({
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
     },
     onError: (err: Error) => {
+      void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, documentId] });
       pushToast('重新渲染失败', 'error', err.message);
     },
   });
@@ -265,7 +266,7 @@ export function OfficePreviewer({
                     第 {unit.page_no} 页
                   </span>
                 </div>
-                <div className="nb-prose text-[15.5px] leading-[1.78]">
+                <div className="nb-prose overflow-x-auto text-[15.5px] leading-[1.78]">
                   <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{unit.content}</ReactMarkdown>
                 </div>
               </div>

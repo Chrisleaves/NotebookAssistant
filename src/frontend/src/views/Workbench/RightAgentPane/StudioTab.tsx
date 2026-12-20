@@ -629,7 +629,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       : allArtifacts.filter((a) => a.artifact_type === filterType);
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto p-3.5 space-y-5">
+    <div className="flex h-full flex-col overflow-y-auto p-3.5 pr-4 space-y-5">
       {/* Live Streaming Progress Card */}
       {activeJob && (
         <div
@@ -695,12 +695,12 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 className="flex w-full items-start gap-3 rounded-xl border border-border bg-elevated p-3.5 text-left shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/35 cursor-pointer"
               >
                 <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-canvas border border-border">
-                  <Icon className={`h-4.5 w-4.5 ${item.color}`} strokeWidth={1.65} aria-hidden="true" />
+                  <Icon className={`h-[18px] w-[18px] ${item.color}`} strokeWidth={1.65} aria-hidden="true" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[14px] font-semibold text-foreground">{item.title}</span>
-                    <Badge variant="accent">{item.cta}</Badge>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[14px] font-semibold leading-snug text-foreground">{item.title}</span>
+                    <Badge variant="accent" className="shrink-0 whitespace-nowrap">{item.cta}</Badge>
                   </div>
                   <p className="mt-1 text-[12.5px] leading-relaxed text-secondary-foreground">
                     {item.desc}
@@ -786,8 +786,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[12px] text-muted-foreground">
-                    <span>{formatRelativeTime(art.updated_at)}</span>
-                    <div className="flex items-center gap-1">
+                    <span className="shrink-0">{formatRelativeTime(art.updated_at)}</span>
+                    <div className="flex flex-wrap items-center justify-end gap-1">
                       <Button size="xs" variant="ghost" onClick={() => handleOpenArtifact(art)}>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         打开
@@ -841,7 +841,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <FileText className="h-4.5 w-4.5 text-accent" aria-hidden="true" />
+              <FileText className="h-[18px] w-[18px] text-accent" aria-hidden="true" />
               新建深度研读报告（两阶段）
             </DialogTitle>
             <DialogDescription>
@@ -915,7 +915,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Presentation className="h-4.5 w-4.5 text-warning" aria-hidden="true" />
+              <Presentation className="h-[18px] w-[18px] text-warning" aria-hidden="true" />
               生成演示文稿 PPT
             </DialogTitle>
             <DialogDescription>
@@ -1009,7 +1009,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   >
                     <div className="flex w-full items-center justify-between">
                       <span
-                        className="h-3.5 w-3.5 rounded-full border border-black/15"
+                        className="h-3.5 w-3.5 rounded-full border border-border-strong"
                         style={{ backgroundColor: t.swatch }}
                       />
                       <span className="font-mono text-[12px] opacity-75">16:9</span>
@@ -1041,7 +1041,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <GitBranch className="h-4.5 w-4.5 text-grounding-zeroloss" aria-hidden="true" />
+              <GitBranch className="h-[18px] w-[18px] text-grounding-zeroloss" aria-hidden="true" />
               生成知识卡片 / 思维导图
             </DialogTitle>
             <DialogDescription>

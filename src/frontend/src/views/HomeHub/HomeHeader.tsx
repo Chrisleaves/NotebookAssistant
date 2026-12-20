@@ -17,11 +17,11 @@ export function HomeHeader({ onCreateClick }: HomeHeaderProps) {
   };
 
   return (
-    <header className="ink-glass sticky top-0 z-20 flex h-[calc(var(--topbar-height)+4px)] shrink-0 items-center justify-between gap-4 border-b border-border px-5">
+    <header className="ink-glass sticky top-0 z-30 flex h-[calc(var(--topbar-height)+4px)] shrink-0 items-center justify-between gap-3 border-b border-border px-5">
       {/* Brand (Clean Logo + Title, no status badge clutter) */}
-      <div className="flex shrink-0 items-center gap-2.5">
+      <div className="flex min-w-0 shrink items-center gap-2.5">
         <BrandLogo className="h-8 w-8 shrink-0 shadow-subtle rounded-lg" />
-        <span className="whitespace-nowrap text-[1.08rem] font-semibold tracking-tight text-foreground">
+        <span className="hidden sm:inline truncate whitespace-nowrap text-[1.08rem] font-semibold tracking-tight text-foreground">
           NotebookAssistant
         </span>
       </div>

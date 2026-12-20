@@ -5,6 +5,8 @@ import { BookOpen, Loader2, Search, X } from 'lucide-react';
 import { globalSearch } from '@/api/endpoints/notebooks';
 import type { GlobalSearchItem } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
+import { useChatStore } from '@/stores/useChatStore';
+import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
@@ -34,6 +36,8 @@ export function InlineGlobalSearch({
   );
   const { setSearchOpen, openNotebook } = useAppStore.getState();
   const { openDocumentTab, resetForNotebook } = useWorkbenchStore.getState();
+  const resetChatForNotebook = useChatStore.getState().resetForNotebook;
+  const resetStudioForNotebook = useStudioStore.getState().resetForNotebook;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -99,6 +103,8 @@ export function InlineGlobalSearch({
   const handleSelect = (item: GlobalSearchItem) => {
     if (activeNotebookId !== item.notebook_id) {
       resetForNotebook();
+      resetChatForNotebook();
+      resetStudioForNotebook();
       openNotebook(item.notebook_id, { title: item.notebook_title });
     }
     openDocumentTab({
@@ -183,7 +189,7 @@ export function InlineGlobalSearch({
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         ) : (
-          <kbd className="shrink-0 rounded-md border border-border bg-canvas px-1.5 py-0.5 font-mono text-[11.5px] text-muted-foreground">
+          <kbd className="hidden md:inline-block shrink-0 rounded-md border border-border bg-canvas px-1.5 py-0.5 font-mono text-[11.5px] text-muted-foreground">
             Ctrl+K
           </kbd>
         )}
@@ -193,7 +199,13 @@ export function InlineGlobalSearch({
       {open && (
         <div
           data-testid="global-search-dropdown"
-          className="ink-menu-surface absolute left-0 right-0 top-[calc(100%+6px)] z-50 min-w-[340px] overflow-hidden rounded-xl border border-border bg-elevated shadow-popover"
+          data-state="open"
+          className={cn(
+            'ink-menu-surface absolute top-[calc(100%+6px)] z-50 overflow-hidden rounded-xl border border-border bg-elevated shadow-popover',
+            compact
+              ? 'left-1/2 -translate-x-1/2 w-[min(420px,calc(100vw-2rem))]'
+              : 'left-0 right-0 min-w-[min(340px,calc(100vw-2rem))]'
+          )}
         >
           <div className="max-h-80 overflow-y-auto p-1.5">
             {searchQuery.isLoading ? (

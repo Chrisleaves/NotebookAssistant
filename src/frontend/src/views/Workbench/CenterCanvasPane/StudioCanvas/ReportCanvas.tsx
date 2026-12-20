@@ -281,22 +281,25 @@ export function ReportCanvas({
   const deferredMarkdownContent = useDeferredValue(rawMarkdownContent);
   const markdownContent = isStreaming ? deferredMarkdownContent : rawMarkdownContent;
 
-  const citations: CitationObject[] = useMemo(() => {
+  const allCitations: CitationObject[] = useMemo(() => {
     const raw =
       draft && draft.citations.length > 0
         ? draft.citations
         : detailQuery.data?.citations ?? [];
+    return raw.map((item) => toFullCitation(item));
+  }, [draft, detailQuery.data?.citations]);
+
+  const citations: CitationObject[] = useMemo(() => {
     const seen = new Set<string>();
     const out: CitationObject[] = [];
-    for (const item of raw) {
-      const full = toFullCitation(item);
+    for (const full of allCitations) {
       const key = `${full.document_id}::${full.page_no}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(full);
     }
     return out;
-  }, [draft, detailQuery.data?.citations]);
+  }, [allCitations]);
 
   const criticReport: CriticReport | null =
     draft?.criticReport ?? detailQuery.data?.critic_report ?? null;
@@ -716,7 +719,7 @@ export function ReportCanvas({
             )}
 
             {markdownContent ? (
-              <GroundedMarkdown content={markdownContent} citations={citations} />
+              <GroundedMarkdown content={markdownContent} citations={allCitations} />
             ) : (
               <div className="py-12 text-center text-xs text-muted-foreground">
                 正在等待报告流式输出...

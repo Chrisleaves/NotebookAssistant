@@ -41,6 +41,11 @@
     font-size: 1rem;
   }
 
+  /* Ensure native <select> option text vertically centers cleanly on Windows/WebView2 */
+  select {
+    line-height: normal;
+  }
+
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
@@ -426,6 +431,32 @@
 .nb-prose th {
   background: hsl(var(--surface-sidebar));
   font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Theme-aware high-contrast notebook accent icon & tag chips (WCAG AA/AAA in Light & Dark) */
+.nb-accent-icon {
+  color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 82%, #0f172a);
+  border-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 28%, transparent);
+  background-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 10%, hsl(var(--surface-elevated)));
+}
+
+.nb-accent-chip {
+  background-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 9%, transparent);
+  border-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 26%, transparent);
+  color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 80%, #0f172a);
+}
+
+.dark .nb-accent-icon {
+  color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 42%, #ffffff);
+  border-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 42%, rgba(255, 255, 255, 0.16));
+  background-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 18%, hsl(var(--surface-elevated)));
+}
+
+.dark .nb-accent-chip {
+  background-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 20%, transparent);
+  border-color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 44%, rgba(255, 255, 255, 0.16));
+  color: color-mix(in srgb, var(--nb-accent, #3b7ddd) 36%, #ffffff);
 }
 
 /* Citation inline badge — crisp Daiqing pill */

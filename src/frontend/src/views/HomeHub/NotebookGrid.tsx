@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 interface NotebookGridProps {
   notebooks: NotebookSummary[];
   loading: boolean;
+  showArchived?: boolean;
   onOpen: (id: string, meta?: OpenNotebookTransitionMeta) => void;
   onCreate: () => void;
   onTogglePin: (nb: NotebookSummary) => void;
@@ -18,6 +19,7 @@ interface NotebookGridProps {
 export function NotebookGrid({
   notebooks,
   loading,
+  showArchived = false,
   onOpen,
   onCreate,
   onTogglePin,
@@ -44,14 +46,20 @@ export function NotebookGrid({
         <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-secondary-foreground">
           <BookOpen className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
         </div>
-        <h3 className="text-[16px] font-semibold text-foreground">暂无符合条件的笔记本</h3>
+        <h3 className="text-[16px] font-semibold text-foreground">
+          {showArchived ? '暂无已归档笔记本' : '暂无符合条件的笔记本'}
+        </h3>
         <p className="mt-1.5 max-w-sm text-[13.5px] text-muted-foreground">
-          新建一个本地优先的 Notebook，或挂载您已有的文档与 Obsidian 笔记文件夹。
+          {showArchived
+            ? '在笔记本卡片的更多菜单中选择「归档此笔记本」后，将显示在这里。'
+            : '新建一个本地优先的 Notebook，或挂载您已有的文档与 Obsidian 笔记文件夹。'}
         </p>
-        <Button className="mt-5" size="md" onClick={onCreate}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          新建 Notebook
-        </Button>
+        {!showArchived && (
+          <Button className="mt-5" size="md" onClick={onCreate}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            新建 Notebook
+          </Button>
+        )}
       </div>
     );
   }

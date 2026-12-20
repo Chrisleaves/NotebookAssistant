@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import mimetypes
 import os
 import re
@@ -50,11 +51,30 @@ from app.storage.atomic_io import (
     safe_delete_path,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/api/v1/notebooks/{notebook_id}",
     tags=["tree"],
     dependencies=[Depends(require_auth)],
 )
+
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _pin_bg_task(coro: Any) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+
+    def _on_done(t: asyncio.Task[Any]) -> None:
+        _BACKGROUND_TASKS.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                logger.warning("Background index task failed: %s", exc)
+
+    task.add_done_callback(_on_done)
+    return task
 
 
 # ----------------------------------------------------------------------
@@ -498,7 +518,7 @@ async def import_sources(
         embed_override = getattr(request.app.state, "embed_override", None)
         is_test_mode = bool(container.config.test_mode)
         render_override = getattr(request.app.state, "pptx_render_override", None)
-        asyncio.create_task(
+        _pin_bg_task(
             run_batch_index_job(
                 job_id=job.job_id,
                 notebook_id=notebook_id,
@@ -598,7 +618,7 @@ async def upload_sources(
         embed_override = getattr(request.app.state, "embed_override", None)
         is_test_mode = bool(container.config.test_mode)
         render_override = getattr(request.app.state, "pptx_render_override", None)
-        asyncio.create_task(
+        _pin_bg_task(
             run_batch_index_job(
                 job_id=job.job_id,
                 notebook_id=notebook_id,
@@ -662,10 +682,12 @@ async def reindex_source(
         except AppError:
             need_full_reindex = True
 
+    is_pptx_doc = str(doc.get("file_ext") or "").lower() == ".pptx"
     if need_full_reindex:
-        if str(doc.get("file_ext") or "").lower() == ".pptx":
+        if is_pptx_doc:
             cleanup_pptx_render_cache(nb_root, document_id)
         is_test_mode = bool(container.config.test_mode)
+        render_override = getattr(request.app.state, "pptx_render_override", None)
         updated = await asyncio.to_thread(
             index_single_document,
             db=db,
@@ -675,6 +697,7 @@ async def reindex_source(
             rel_path=doc["rel_path"],
             job_bus=None if payload.enable_vision else container.job_bus,
             allow_pptx_prerender=not is_test_mode,
+            pptx_render_override=render_override,
         )
     else:
         updated = doc
@@ -684,7 +707,8 @@ async def reindex_source(
     vision_dpi = int(settings["grounding_defaults"].get("vision_render_dpi", 150))
     scanned_pages = updated.get("scanned_pages") or []
 
-    if not payload.enable_vision and len(scanned_pages) > threshold:
+    # PPTX reindex/re-render should succeed directly without blocking on legacy vision-confirmation 409
+    if not payload.enable_vision and not is_pptx_doc and len(scanned_pages) > threshold:
         raise AppError(
             ErrorCode.VISION_CONFIRMATION_REQUIRED,
             f"检测到 {len(scanned_pages)} 页扫描/图示页（超过阈值 {threshold}），请确认后启用视觉识别",

@@ -2484,13 +2484,20 @@ export const mockAdapter = {
     if (!raw_url && entry.pdfType) {
       raw_url = getMockPdfUrl(entry.pdfType);
     }
+    const rendered_pdf_url =
+      entry.rendered_pdf_url ??
+      (entry.file_ext === '.pptx' ? getMockPdfUrl('architecture') : null);
     return {
       document_id: entry.document_id,
       name: entry.name,
       file_ext: entry.file_ext,
       raw_url,
+      rendered_pdf_url,
+      render_engine: entry.render_engine ?? (rendered_pdf_url ? 'libreoffice' : null),
       page_count: entry.page_count,
       scanned_pages: [...entry.scanned_pages],
+      toc_nodes: entry.toc_nodes ? structuredClone(entry.toc_nodes) : [],
+      media_images: entry.media_images ? structuredClone(entry.media_images) : [],
       units: structuredClone(entry.units),
     };
   },

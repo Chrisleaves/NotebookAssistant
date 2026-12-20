@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
 融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.8-2563EB.svg)](#路线图)
+[![Version](https://img.shields.io/badge/version-v0.0.9-2563EB.svg)](#路线图)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
@@ -117,13 +117,13 @@ flowchart LR
     │   ├── app/                  # api (+ graph) / agent (grounded + critic) / core / parsers (+ pptx_renderer)
     │   │                         # providers (+ /models/fetch·embeddings) / retrieval (+ tree_navigator·hybrid_search) / storage / studio (+ templates)
     │   ├── scripts/              # 可复用构建脚本（含 bundle_libreoffice.py 裁剪内置 PPTX 渲染运行时）
-    │   └── tests/                # pytest 自动化测试套件 (82 tests)
+    │   └── tests/                # pytest 自动化测试套件 (83 tests)
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
         ├── index.html            # 内联 B3 手写闪光开屏动画、防闪烁主题/字号档位脚本与自适应 Favicon
         ├── public/               # B3 钢笔花体矢量 Logo 与 13 家大模型官方产品 SVG 图标 (vendor-icons/)
         ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / 3D 矢量文件徽章 / 三档缩放
-        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (60 tests)
+        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (61 tests)
         └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / 3 cargo tests) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
@@ -149,7 +149,7 @@ conda activate NAenv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 
-# 运行后端全量自动化测试 (82 tests)
+# 运行后端全量自动化测试 (83 tests)
 python -m pytest -v
 
 # 可选：从本机 LibreOffice 裁剪生成内置无头 PPTX 渲染引擎（落地至 gitignored 的 vendor/libreoffice）
@@ -181,7 +181,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、60 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、61 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -223,6 +223,10 @@ npm run verify
   - **纯白像素猫头形象、时段问候与 AI 首句自动命名**：自绘纯 90° 8-bit 纯白像素猫头（常态眨眼 / 思考期佩戴蓝白像素学士帽 4 帧轮播 / 首页静态戴帽开心态），配合 15 句分时段暖心问候语、默认进入空白新对话（完整保留历史列表）、后端并行 AI 首句自动命名与兜底策略；
   - **对话与全局交互精修**：输入框内嵌实时模型切换器、无框大号模型名排版与美化后的「思考过程」折叠栏、流式生成智能滚轮防拉底 +「回到最新生成」悬浮胶囊；顶栏搜索改为就地直输 + 正下方实时下拉匹配；大模型/应用设置弹窗新增 `ResizeObserver` 动态高度平滑伸缩与内容渐入渐出；
   - **纯净白底视觉与现代精装书封首页**：全界面回归纯净白底并清除显式风格文案，放大居中 `Notebook Assistant` 欢迎横幅，并基于 `ui-ux-pro-max` 精修为与大厅柔波视觉高度统一的精装书封笔记本卡片（浅/深双主题实测验收，后端 `82` + 前端 `60` + Rust `3` 自动化测试全通）。
+- [x] **全栈实机 Bug 体检与深色/窄屏交互全面加固（`v0.0.9`）**：
+  - **后端并发与健壮性修复**：PPTX `/reindex` 绕过 409 视觉确认弹窗并即时重建缓存、先入库再预渲染、缓存清理加文档锁防竞态、后台任务强引用防 GC、流式中途删会话 SQLite FK 崩溃防护、推理模型/OpenAI o 系列会话自动命名与 `max_completion_tokens` 自动降级重试；
+  - **工作台交互与叠层修复**：工作台顶栏提升 `z-30` 根治行内搜索下拉框被遮挡、跨本跳转清理聊天/Studio 残留与 `Ctrl+K` 可见性守卫、弹窗切 Tab 滚动复位、AskTab 流式锁与防误脱钩智能回底、清理全部失效 Tailwind v3 类并修复 Windows `<select>` 文字垂直基线；
+  - **Studio 画布、响应式与深色对比度精修**：重构 `useContainerWidth` 混合回调 ref 彻底解决异步挂载后窄屏卡宽屏列数问题，修复深度报告同页多引用（如 `[2]`）变纯文本、PPT 窄屏顶部缩略条与封面标题防裁切、闪卡墙防竖折与滚动、导图自动缩放居中、PDF 首次引用直达与高对比深色徽标、TabBar 自动滚动露出激活标签及主页卡片 `color-mix()` 双主题 WCAG AA/AAA 对比度（浅/深双主题零报错复验，后端 `83` + 前端 `61` + Rust `3` 自动化测试全通）。
 - [ ] **Phase 3B（独立 Windows `.exe` 交付）**：后端冻结入口与用户可写默认工作区、Python Sidecar 守护封装（动态端口 / 随机 Token / Windows Job Object）与独立 Windows `.exe`（NSIS/MSI）安装包构建与装机验收。
 
 ---

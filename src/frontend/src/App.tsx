@@ -79,10 +79,17 @@ function AppShell() {
     applyFontScaleToDom(fontScale);
   }, [fontScale]);
 
-  // Global Ctrl+K shortcut for GlobalSearchPalette
+  // Global Ctrl+K shortcut for visible InlineGlobalSearch
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        const st = useAppStore.getState();
+        if (st.notebookTransition?.direction === 'exit') return;
+        const inputs = Array.from(
+          document.querySelectorAll<HTMLInputElement>('[data-testid="global-search-input"]')
+        );
+        const hasVisibleInput = inputs.some((el) => el.offsetParent !== null);
+        if (!hasVisibleInput) return;
         e.preventDefault();
         setSearchOpen(true);
       }

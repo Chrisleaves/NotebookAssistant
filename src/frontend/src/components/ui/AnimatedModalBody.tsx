@@ -13,8 +13,8 @@ interface AnimatedModalBodyProps {
 
 /**
  * Smoothly morphs modal body height (stretching taller / contracting shorter)
- * when switching tabs or wizard steps via ResizeObserver, paired with a gentle
- * opacity + vertical slide entrance for the new content.
+ * when switching tabs or wizard steps via ResizeObserver, resets scroll position on tab switch,
+ * re-clamps on window vertical resize, and pairs with a gentle opacity + vertical slide entrance.
  */
 export function AnimatedModalBody({
   contentKey,
@@ -23,6 +23,7 @@ export function AnimatedModalBody({
   innerClassName,
   children,
 }: AnimatedModalBodyProps) {
+  const outerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const lastHeightRef = useRef<number | null>(null);
   const morphTimerRef = useRef<number | null>(null);
@@ -54,6 +55,10 @@ export function AnimatedModalBody({
   };
 
   useLayoutEffect(() => {
+    // Always reset scrollTop to top when switching modal tabs or wizard steps
+    if (outerRef.current) {
+      outerRef.current.scrollTop = 0;
+    }
     measure();
     if (!animateHeight) {
       const raf =
@@ -77,13 +82,20 @@ export function AnimatedModalBody({
     if (!el) return;
     measure();
 
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      measure();
-    });
-    observer.observe(el);
+    const handleWindowResize = () => measure();
+    window.addEventListener('resize', handleWindowResize);
+
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            measure();
+          })
+        : null;
+    observer?.observe(el);
+
     return () => {
-      observer.disconnect();
+      window.removeEventListener('resize', handleWindowResize);
+      observer?.disconnect();
       if (morphTimerRef.current !== null) {
         window.clearTimeout(morphTimerRef.current);
       }
@@ -93,9 +105,10 @@ export function AnimatedModalBody({
 
   return (
     <div
+      ref={outerRef}
       data-testid="animated-modal-body"
       onTransitionEnd={(e) => {
-        if (e.propertyName === 'height') {
+        if (e.target === e.currentTarget && e.propertyName === 'height') {
           setIsMorphing(false);
         }
       }}

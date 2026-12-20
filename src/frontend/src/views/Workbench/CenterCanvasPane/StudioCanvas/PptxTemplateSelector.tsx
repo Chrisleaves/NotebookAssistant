@@ -181,7 +181,7 @@ export function PptxTemplateSelector({
           : '导出 .pptx 时套用自定义企业/学术母版（可选）'
       }
       className={cn(
-        'inline-flex h-7 flex-nowrap items-center gap-1 rounded-md border px-1.5 transition-colors',
+        'inline-flex h-8 flex-nowrap items-center gap-1 rounded-md border px-1.5 transition-colors',
         selectedTemplate
           ? 'border-accent/45 bg-accent-soft/50'
           : 'border-border bg-canvas'
@@ -200,7 +200,7 @@ export function PptxTemplateSelector({
         disabled={disabled}
         value={selectedTemplate ? selectedTemplate.id : ''}
         onChange={(e) => onSelectTemplateId(e.target.value || null)}
-        className="h-6 max-w-[146px] min-w-0 truncate whitespace-nowrap bg-transparent pr-1 text-[12px] font-medium leading-none text-foreground outline-none cursor-pointer"
+        className="h-7 max-w-[146px] min-w-0 truncate whitespace-nowrap bg-transparent py-0 pr-1 text-[12px] font-medium leading-normal text-foreground outline-none cursor-pointer"
       >
         <option value="">内置主题母版</option>
         {templates.map((tpl) => (

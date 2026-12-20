@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type CSSProperties } from 'react';
 import {
   Archive,
   ArrowUpRight,
@@ -63,6 +63,7 @@ export function NotebookCard({
   const isRecentlyReturned = useAppStore((s) => s.recentlyReturnedNotebookId === notebook.id);
   const accentColor = notebook.accent_color || '#3B7DDD';
   const visibleTags = notebook.tags.slice(0, 6);
+  const extraTagCount = Math.max(0, notebook.tags.length - visibleTags.length);
   const waveGradId = `nb-cover-wave-${uid}`;
 
   const triggerOpen = () => {
@@ -133,6 +134,7 @@ export function NotebookCard({
           ref={cardRef}
           onClick={triggerOpen}
           onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               triggerOpen();
@@ -143,6 +145,7 @@ export function NotebookCard({
           data-testid={`notebook-card-${notebook.id}`}
           data-recently-returned={isRecentlyReturned ? 'true' : undefined}
           aria-label={`打开笔记本 ${notebook.title}`}
+          style={{ '--nb-accent': accentColor } as CSSProperties}
           className={cn(
             'group relative flex min-h-[292px] flex-row overflow-hidden rounded-l-[7px] rounded-r-[18px] border border-border bg-elevated shadow-card transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1 hover:border-border-strong hover:shadow-popover active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
             isRecentlyReturned && 'border-accent/45 ring-2 ring-accent/25 shadow-popover'
@@ -192,13 +195,7 @@ export function NotebookCard({
 
               {/* Top Controls Row: Compact Icon + Pin & More Menu */}
               <div className="relative z-10 flex items-center justify-between gap-2">
-                <div
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border bg-elevated/90 shadow-subtle transition-transform duration-200 group-hover:scale-[1.04]"
-                  style={{
-                    borderColor: `${accentColor}30`,
-                    color: accentColor,
-                  }}
-                >
+                <div className="nb-accent-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border shadow-subtle transition-transform duration-200 group-hover:scale-[1.04]">
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.85} aria-hidden="true" />
                 </div>
 
@@ -217,6 +214,7 @@ export function NotebookCard({
                         type="button"
                         aria-label={`${notebook.title} 更多操作`}
                         onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
                         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-80 transition-colors hover:bg-elevated/90 hover:text-foreground group-hover:opacity-100 cursor-pointer"
                       >
                         <MoreHorizontal className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
@@ -252,18 +250,22 @@ export function NotebookCard({
                   {visibleTags.map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex max-w-[120px] items-center gap-0.5 truncate rounded-full border px-2.5 py-0.5 text-[0.78rem] font-medium leading-tight transition-colors"
-                      style={{
-                        backgroundColor: `${accentColor}10`,
-                        borderColor: `${accentColor}2A`,
-                        color: accentColor,
-                      }}
+                      className="nb-accent-chip inline-flex max-w-[120px] items-center gap-0.5 truncate rounded-full border px-2.5 py-0.5 text-[0.78rem] font-medium leading-tight transition-colors"
                       title={tag}
                     >
                       <Hash className="h-2.5 w-2.5 shrink-0 opacity-75" strokeWidth={2} aria-hidden="true" />
                       <span className="truncate">{tag}</span>
                     </span>
                   ))}
+                  {extraTagCount > 0 && (
+                    <span
+                      data-testid="notebook-card-tags-overflow"
+                      className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2 py-0.5 font-mono text-[0.75rem] font-medium leading-tight text-secondary-foreground tabular-nums"
+                      title={`其余 ${extraTagCount} 个标签：${notebook.tags.slice(6).join('、')}`}
+                    >
+                      +{extraTagCount}
+                    </span>
+                  )}
                 </div>
               )}
             </div>

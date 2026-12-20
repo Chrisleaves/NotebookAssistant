@@ -80,6 +80,25 @@ def index_single_document(
         stat = abs_path.stat()
         digest = sha256_file(abs_path)
 
+        # Persist parsed text/units/tree to SQLite FIRST so AI Q&A and search work immediately
+        # even while native PPTX slide pre-rendering runs right after.
+        status = "ready"
+
+        db.save_parsed_index(
+            document_id=document_id,
+            sha256=digest,
+            size_bytes=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            page_count=parsed.page_count,
+            token_count=parsed.token_count,
+            index_status=status,
+            scanned_pages=parsed.scanned_pages,
+            error_message=None,
+            units=[u.to_db_dict() for u in parsed.units],
+            tree_nodes=[n.to_db_dict() for n in parsed.tree_nodes],
+            wikilinks=[w.to_db_dict() for w in parsed.wikilinks],
+        )
+
         # Pre-render .pptx slides during upload/import indexing so opening preview is instantaneous
         if abs_path.suffix.lower() == ".pptx" and (
             allow_pptx_prerender or pptx_render_override is not None
@@ -92,6 +111,7 @@ def index_single_document(
                         "document_id": document_id,
                         "rel_path": rel_path,
                         "stage": "rendering_pptx",
+                        "progress": 0.7,
                         "message": f"正在渲染幻灯片预览: {abs_path.name}",
                     },
                 )
@@ -120,25 +140,6 @@ def index_single_document(
                     abs_path.name,
                     render_exc,
                 )
-
-        # Keep status cleanly `ready` without nagging users for mandatory vision fallback;
-        # scanned_pages metadata is still silently preserved for on-demand multimodal main models.
-        status = "ready"
-
-        db.save_parsed_index(
-            document_id=document_id,
-            sha256=digest,
-            size_bytes=stat.st_size,
-            mtime_ns=stat.st_mtime_ns,
-            page_count=parsed.page_count,
-            token_count=parsed.token_count,
-            index_status=status,
-            scanned_pages=parsed.scanned_pages,
-            error_message=None,
-            units=[u.to_db_dict() for u in parsed.units],
-            tree_nodes=[n.to_db_dict() for n in parsed.tree_nodes],
-            wikilinks=[w.to_db_dict() for w in parsed.wikilinks],
-        )
 
         if job_bus:
             job_bus.publish(

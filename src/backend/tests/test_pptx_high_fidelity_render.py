@@ -387,14 +387,24 @@ class TestRenderedPdfEndpointContract:
         await api_client.get(f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/preview", headers=auth_headers)
         assert render_dir.exists()
 
-        # Reindex clears stale render cache before rebuilding
+        # Reindex clears stale render cache and immediately rebuilds fresh slides.pdf
+        # (and bypasses 409 VISION_CONFIRMATION_REQUIRED even when threshold is 0)
+        await api_client.put(
+            "/api/v1/settings",
+            headers=auth_headers,
+            json={"grounding_defaults": {"vision_confirm_page_threshold": 0}},
+        )
+        stale_marker = render_dir / "stale_cache_sentinel.tmp"
+        stale_marker.write_text("stale", encoding="utf-8")
         r_re = await api_client.post(
             f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/reindex",
             headers=auth_headers,
             json={"enable_vision": False},
         )
         assert r_re.status_code == 200
-        assert not render_dir.exists()
+        assert not stale_marker.exists()
+        assert render_dir.exists()
+        assert (render_dir / "slides.pdf").exists()
 
         # Re-populate render cache then delete node -> cleans up cache
         await api_client.get(f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/preview", headers=auth_headers)

@@ -103,10 +103,16 @@ export function HomeHub() {
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: Parameters<typeof updateNotebook>[1] }) =>
       updateNotebook(id, payload),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
       setModalOpen(false);
       setEditingNotebook(null);
+      if (variables.payload.archived !== undefined) {
+        pushToast(
+          variables.payload.archived ? '已归档此笔记本' : '已恢复至活跃大厅',
+          'info'
+        );
+      }
     },
     onError: (err: Error) => pushToast('更新失败', 'error', err.message),
   });
@@ -228,6 +234,7 @@ export function HomeHub() {
           <NotebookGrid
             notebooks={filteredItems}
             loading={notebooksQuery.isLoading}
+            showArchived={showArchived}
             onOpen={handleOpenNotebook}
             onCreate={() => {
               setEditingNotebook(null);
@@ -242,7 +249,6 @@ export function HomeHub() {
             }}
             onToggleArchive={(nb) => {
               updateMutation.mutate({ id: nb.id, payload: { archived: !nb.archived } });
-              pushToast(nb.archived ? '已恢复至活跃大厅' : '已归档此笔记本', 'info');
             }}
             onDelete={(nb) => {
               setDeleteFiles(false);

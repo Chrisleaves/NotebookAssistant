@@ -116,7 +116,7 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
         'mb-3 overflow-hidden rounded-xl border transition-all duration-200',
         open
           ? 'border-accent/25 blue-cream-surface shadow-subtle'
-          : 'border-accent/18 blue-cream-surface hover:border-accent/35'
+          : 'border-accent/20 blue-cream-surface hover:border-accent/35'
       )}
     >
       <button
@@ -125,11 +125,11 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
         aria-expanded={open}
         className="group flex w-full items-center gap-2 px-3 py-2 text-left cursor-pointer select-none"
       >
-        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent/12 text-accent">
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
           <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         </span>
         <span className="text-[0.82rem] font-medium text-foreground/90">思考过程</span>
-        <span className="rounded-full bg-accent/8 px-2 py-0.5 font-mono text-[0.72rem] text-muted-foreground tabular-nums">
+        <span className="rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[0.72rem] text-muted-foreground tabular-nums">
           {trimmed.length} 字
         </span>
         <span className="ml-auto inline-flex items-center gap-1 text-[0.75rem] text-muted-foreground group-hover:text-accent transition-colors">
@@ -144,7 +144,7 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
         </span>
       </button>
       {open && (
-        <div className="border-t border-accent/12 px-3.5 py-2.5">
+        <div className="border-t border-accent/15 px-3.5 py-2.5">
           <div className="max-h-60 overflow-y-auto border-l-2 border-accent/35 pl-3 whitespace-pre-wrap text-[0.82rem] leading-[1.72] text-secondary-foreground/90">
             {trimmed}
           </div>
@@ -547,19 +547,48 @@ export function AskTab({ notebookId }: AskTabProps) {
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const userDetachedRef = useRef(false);
+  const prevScrollTopRef = useRef(0);
+  const programmaticScrollRef = useRef(false);
+  const programmaticTimerRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleMessagesScroll = useCallback(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const scrolledUp = el.scrollTop < prevScrollTopRef.current - 2;
+    prevScrollTopRef.current = el.scrollTop;
+
     if (distanceToBottom <= 28) {
+      programmaticScrollRef.current = false;
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
+        programmaticTimerRef.current = null;
+      }
       userDetachedRef.current = false;
       setShowScrollToBottom(false);
-    } else {
-      userDetachedRef.current = true;
-      setShowScrollToBottom(true);
+      return;
     }
+
+    if (programmaticScrollRef.current) {
+      if (scrolledUp) {
+        programmaticScrollRef.current = false;
+        userDetachedRef.current = true;
+        setShowScrollToBottom(true);
+      }
+      return;
+    }
+
+    userDetachedRef.current = true;
+    setShowScrollToBottom(true);
   }, []);
 
   const handleMessagesWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
@@ -567,6 +596,7 @@ export function AskTab({ notebookId }: AskTabProps) {
     if (!el || el.scrollHeight <= el.clientHeight + 4) return;
     // Instantly detach auto-scroll the moment the user wheels upward during streaming
     if (e.deltaY < 0) {
+      programmaticScrollRef.current = false;
       userDetachedRef.current = true;
       setShowScrollToBottom(true);
     }
@@ -577,10 +607,25 @@ export function AskTab({ notebookId }: AskTabProps) {
     setShowScrollToBottom(false);
     const el = scrollContainerRef.current;
     if (!el) return;
-    if (typeof el.scrollTo === 'function') {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    } else {
+
+    programmaticScrollRef.current = true;
+    if (programmaticTimerRef.current !== null) {
+      window.clearTimeout(programmaticTimerRef.current);
+    }
+
+    if (useChatStore.getState().isStreaming || typeof el.scrollTo !== 'function') {
       el.scrollTop = el.scrollHeight;
+      prevScrollTopRef.current = el.scrollTop;
+      programmaticTimerRef.current = window.setTimeout(() => {
+        programmaticScrollRef.current = false;
+        programmaticTimerRef.current = null;
+      }, 80);
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      programmaticTimerRef.current = window.setTimeout(() => {
+        programmaticScrollRef.current = false;
+        programmaticTimerRef.current = null;
+      }, 500);
     }
   }, []);
 
@@ -715,7 +760,12 @@ export function AskTab({ notebookId }: AskTabProps) {
   }, [setActiveSession]);
 
   const deleteSessionMutation = useMutation({
-    mutationFn: (sid: string) => deleteChatSession(notebookId, sid),
+    mutationFn: (sid: string) => {
+      if (useChatStore.getState().isStreaming) {
+        abortStream();
+      }
+      return deleteChatSession(notebookId, sid);
+    },
     onSuccess: () => {
       setActiveSession(null);
       setGreeting((prev) => pickTimeGreeting(new Date(), prev));
@@ -953,7 +1003,9 @@ export function AskTab({ notebookId }: AskTabProps) {
         <select
           aria-label="切换对话会话"
           value={activeSessionId || ''}
+          disabled={isStreaming}
           onChange={(e) => {
+            if (useChatStore.getState().isStreaming) return;
             const nextId = e.target.value;
             if (!nextId) {
               handleStartFreshChat();
@@ -961,7 +1013,7 @@ export function AskTab({ notebookId }: AskTabProps) {
               setActiveSession(nextId);
             }
           }}
-          className="h-8 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 text-[0.86rem] leading-none text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-9 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 py-1.5 pr-7 text-[0.86rem] leading-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
         >
           <option value="">新对话</option>
           {sessions.map((s) => (
@@ -988,7 +1040,11 @@ export function AskTab({ notebookId }: AskTabProps) {
             size="icon-sm"
             title="删除当前历史会话"
             aria-label="删除当前会话"
-            onClick={() => deleteSessionMutation.mutate(activeSessionId)}
+            disabled={isStreaming || deleteSessionMutation.isPending}
+            onClick={() => {
+              if (useChatStore.getState().isStreaming) return;
+              deleteSessionMutation.mutate(activeSessionId);
+            }}
             className="text-muted-foreground hover:text-destructive"
           >
             <Trash2 className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
@@ -1005,6 +1061,7 @@ export function AskTab({ notebookId }: AskTabProps) {
           onWheel={handleMessagesWheel}
           className={cn(
             'flex-1 overflow-y-auto px-4 py-4',
+            showScrollToBottom && (messages.length > 0 || hasStreamingDraft) && 'pb-12',
             messages.length === 0 && !hasStreamingDraft && !streamError
               ? 'flex flex-col'
               : 'space-y-3.5'

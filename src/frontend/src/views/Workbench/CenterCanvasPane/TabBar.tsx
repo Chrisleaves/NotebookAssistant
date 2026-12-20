@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Columns2, Network, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
@@ -33,12 +34,23 @@ export function TabBar() {
     }))
   );
   const { setActiveTab, closeTab, toggleSplitView } = useWorkbenchStore.getState();
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const list = tabListRef.current;
+    if (!list || !activeTabId) return;
+    const activeEl = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+  }, [activeTabId, tabs.length]);
 
   if (tabs.length === 0) return null;
 
   return (
     <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between border-b border-border bg-sidebar/85 select-none">
       <div
+        ref={tabListRef}
         role="tablist"
         aria-label="已打开的文档标签"
         className="flex h-full flex-1 items-center overflow-x-auto"

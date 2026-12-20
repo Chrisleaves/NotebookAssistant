@@ -1,15 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+
+export type ContainerWidthRef<T extends HTMLElement> = ((node: T | null) => void) & {
+  current: T | null;
+};
 
 /**
  * Tracks the rendered pixel width of a center-pane canvas container so Studio
  * views adapt to actual center-pane space instead of global window breakpoints.
+ * Returns a hybrid callback ref (callable + `.current`) so containers mounted
+ * after an async loading state still attach their ResizeObserver reliably while
+ * preserving direct `.current` DOM reads.
  */
 export function useContainerWidth<T extends HTMLElement = HTMLDivElement>(fallback = 800) {
-  const ref = useRef<T | null>(null);
+  const [el, setEl] = useState<T | null>(null);
   const [width, setWidth] = useState<number>(fallback);
 
+  const ref = useMemo<ContainerWidthRef<T>>(() => {
+    const fn = ((node: T | null) => {
+      fn.current = node;
+      setEl((prev) => (prev === node ? prev : node));
+    }) as ContainerWidthRef<T>;
+    fn.current = null;
+    return fn;
+  }, []);
+
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
 
     let rafId: number | null = null;
@@ -50,7 +65,7 @@ export function useContainerWidth<T extends HTMLElement = HTMLDivElement>(fallba
         cancelAnimationFrame(rafId);
       }
     };
-  }, []);
+  }, [el]);
 
   return { ref, width };
 }

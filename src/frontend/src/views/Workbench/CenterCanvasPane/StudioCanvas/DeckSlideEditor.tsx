@@ -141,7 +141,7 @@ export function DeckSlideEditor({
   });
 
   const { ref: containerRef, width: containerWidth } = useContainerWidth(800);
-  const useSideRail = containerWidth >= 660;
+  const useSideRail = containerWidth >= 780;
   const [localDeck, setLocalDeck] = useState<DeckSchema | null>(null);
   const [dirty, setDirty] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState<number>(1);
@@ -370,11 +370,11 @@ export function DeckSlideEditor({
                   'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] whitespace-nowrap transition-colors cursor-pointer',
                   themeKey === t.id
                     ? 'bg-accent-soft font-semibold text-accent'
-                    : 'text-secondary-foreground hover:bg-muted'
+                    : 'text-secondary-foreground hover:bg-muted hover:text-foreground'
                 )}
               >
                 <span
-                  className="h-2 w-2 rounded-full border border-black/15"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-border-strong"
                   style={{ backgroundColor: t.swatch }}
                 />
                 {t.label}
@@ -557,7 +557,7 @@ export function DeckSlideEditor({
         </aside>
 
         {/* Center Stage: 16:9 Editable Slide + Speaker Notes */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto p-5 space-y-4">
+        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto p-4 sm:p-5 space-y-4">
           {!activeSlide ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
               <Sparkles className="h-6 w-6 text-accent opacity-70" aria-hidden="true" />
@@ -567,14 +567,14 @@ export function DeckSlideEditor({
             <div className="mx-auto w-full max-w-4xl space-y-4">
               {/* Slide Metadata Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <Badge variant="accent" className="font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Badge variant="accent" className="shrink-0 font-mono tabular-nums">
                     Slide {activeSlide.slide_index} / {deck?.slides.length ?? 0}
                   </Badge>
-                  <Badge variant="neutral">{LAYOUT_LABELS[activeSlide.layout]}</Badge>
-                  <span>点击画面内文字即可直接编辑微调（Ctrl+S 保存）</span>
+                  <Badge variant="neutral" className="shrink-0">{LAYOUT_LABELS[activeSlide.layout]}</Badge>
+                  <span className="hidden xl:inline truncate">点击画面内文字即可直接编辑微调（Ctrl+S 保存）</span>
                 </div>
-                <span className="font-mono text-[12px]">主题：{theme.label}</span>
+                <span className="shrink-0 font-mono text-[12px]">主题：{theme.label}</span>
               </div>
 
               {/* 16:9 Slide Card */}
@@ -582,7 +582,7 @@ export function DeckSlideEditor({
                 data-testid="deck-active-slide"
                 data-layout={activeSlide.layout}
                 className={cn(
-                  'relative flex aspect-[16/9] w-full flex-col justify-between overflow-hidden rounded-xl border shadow-popover transition-colors',
+                  'relative flex aspect-[16/9] min-h-[296px] w-full flex-col justify-between overflow-hidden rounded-xl border shadow-popover transition-colors',
                   activeSlide.layout === 'cover' ? theme.coverBg : theme.canvasBg,
                   theme.cardBorder
                 )}
@@ -591,7 +591,7 @@ export function DeckSlideEditor({
                 <div className={cn('h-1.5 w-full shrink-0', theme.accentBar)} />
 
                 {/* Layout Body */}
-                <div className="flex min-h-0 flex-1 flex-col px-6 py-5 sm:px-8 sm:py-6 overflow-y-auto">
+                <div className="flex min-h-0 flex-1 flex-col px-5 py-4 sm:px-8 sm:py-6 overflow-y-auto">
                   {activeSlide.layout === 'cover' ? (
                     <div className="my-auto flex flex-col items-start justify-center space-y-3">
                       <div className={cn('h-1 w-14 rounded-full', theme.accentBar)} />
@@ -601,7 +601,8 @@ export function DeckSlideEditor({
                         onChange={(e) => updateActiveSlide({ title: e.target.value })}
                         aria-label="幻灯片标题"
                         className={cn(
-                          'w-full bg-transparent text-3xl font-bold tracking-tight outline-none focus:ring-1 focus:ring-accent/50 rounded px-1 -mx-1',
+                          'w-full bg-transparent font-bold tracking-tight outline-none focus:ring-1 focus:ring-accent/50 rounded px-1 -mx-1',
+                          containerWidth >= 560 ? 'text-3xl' : 'text-[1.4rem]',
                           theme.titleColor
                         )}
                       />
@@ -892,7 +893,7 @@ export function DeckSlideEditor({
                 {/* Slide Footer: Citations + Page Number */}
                 <div
                   className={cn(
-                    'flex shrink-0 items-center justify-between gap-2 border-t px-8 py-2 text-[12px]',
+                    'flex shrink-0 items-center justify-between gap-2 border-t px-5 py-2 sm:px-8 text-[12px]',
                     theme.cardBorder,
                     theme.isDarkSlide ? 'bg-black/20' : 'bg-black/[0.02]'
                   )}

@@ -3951,19 +3951,79 @@ export const mockAdapter = {
       return;
     }
 
+    const mockQuizPool: CardItem[] = [
+      {
+        id: 'quiz_01',
+        question_type: 'single_choice',
+        title: '核心网关全年 SLA 指标',
+        front: '根据《架构方案.pdf》，核心网关集群要求的全年可用性 SLA 目标是多少？',
+        options: ['A. ≥ 99.9%', 'B. ≥ 99.95%', 'C. ≥ 99.99%', 'D. ≥ 99.5%'],
+        correct_answers: ['B'],
+        back: '原文明确规定核心网关集群须保障全年 SLA ≥ 99.95%、RTO ≤ 30 秒且 RPO = 0。',
+        tags: [],
+        citations: [ARCH_CITATIONS[0]],
+      },
+      {
+        id: 'quiz_02',
+        question_type: 'multiple_choice',
+        title: '同城双活核心特征（多选）',
+        front: '关于同城双活容灾架构，以下哪些表述符合来源文档结论？（多选）',
+        options: [
+          'A. 年度总成本约 72 万元，低于 120 万元预算上限',
+          'B. 12 月混沌演练实测入口切流耗时 11.4 秒',
+          'C. 相较异地多活方案成本节省 54.4%',
+          'D. 需要投入 158 万元/年专线与算力成本',
+        ],
+        correct_answers: ['A', 'B', 'C'],
+        back: '同城双活年度总成本 72 万（节省 54.4%），混沌演练 11.4 秒完成切流；158 万/年对应的是异地多活方案。',
+        tags: [],
+        citations: [ARCH_CITATIONS[2], ARCH_CITATIONS[3]],
+      },
+      {
+        id: 'quiz_03',
+        question_type: 'fill_blank',
+        title: '故障隔离与切流时限',
+        front: '当核心节点连续 3 次 500ms 心跳异常触发隔离后，系统将在 ____ 秒内完成 100% 入口切流。',
+        options: [],
+        correct_answers: ['12', '12秒'],
+        back: '原文指出连续 3 次 500ms 心跳异常会触发节点隔离，并在 12 秒内完成 100% 入口流量切换。',
+        tags: [],
+        citations: [ARCH_CITATIONS[1]],
+      },
+    ];
+
     onEvent({
       event: 'status',
-      data: { stage: 'generating', detail: `正在生成 ${payload.count} 张带出处溯源的知识卡片...` },
+      data: {
+        stage: 'generating',
+        detail:
+          payload.mode === 'quiz'
+            ? `正在生成 ${payload.count} 道带溯源解析的问答自测题...`
+            : `正在生成 ${payload.count} 张带出处溯源的概念知识卡...`,
+      },
     });
     await sleep(160, signal);
 
-    const templateItems = structuredClone(INITIAL_CARDS_SCHEMA.items);
-    const count = Math.max(3, Math.min(12, payload.count || 6));
+    const allowedTypes =
+      payload.mode === 'quiz' && payload.question_types && payload.question_types.length > 0
+        ? new Set(payload.question_types)
+        : null;
+    const filteredQuizPool =
+      allowedTypes
+        ? mockQuizPool.filter((q) => q.question_type && allowedTypes.has(q.question_type))
+        : mockQuizPool;
+    const templateItems =
+      payload.mode === 'quiz'
+        ? filteredQuizPool.length > 0
+          ? filteredQuizPool
+          : mockQuizPool
+        : structuredClone(INITIAL_CARDS_SCHEMA.items);
+    const count = Math.max(1, Math.min(20, payload.count || 6));
     const items: CardItem[] = [];
     for (let i = 0; i < count; i++) {
       await sleep(140, signal);
       const item = structuredClone(templateItems[i % templateItems.length]);
-      item.id = `card_${Date.now()}_${i + 1}`;
+      item.id = `${payload.mode === 'quiz' ? 'quiz' : 'card'}_${Date.now()}_${i + 1}`;
       items.push(item);
       onEvent({
         event: 'item_ready',
@@ -3972,12 +4032,14 @@ export const mockAdapter = {
     }
 
     const artifactId = uid('art_cards');
-    const safeSlug = (payload.title || '知识卡片').replace(/[\\/:*?"<>|]/g, '-').slice(0, 28);
+    const safeSlug = (payload.title || (payload.mode === 'quiz' ? '问答自测' : '概念知识卡'))
+      .replace(/[\\/:*?"<>|]/g, '-')
+      .slice(0, 28);
     const relPath = `studio/cards/${safeSlug}-${artifactId.slice(-4)}.cards.json`;
     const cardsSchema: CardsSchema = {
       schema_version: 1,
       mode: payload.mode,
-      title: payload.title || '核心知识卡片',
+      title: payload.title || (payload.mode === 'quiz' ? '知识点问答自测' : '核心概念知识卡'),
       source_ids: payload.source_ids,
       columns: INITIAL_CARDS_SCHEMA.columns,
       items,
@@ -3990,6 +4052,7 @@ export const mockAdapter = {
       export_rel_path: null,
       source_ids: payload.source_ids,
       status: 'ready',
+      meta: { mode: payload.mode, item_count: items.length },
       created_at: now,
       updated_at: now,
     };

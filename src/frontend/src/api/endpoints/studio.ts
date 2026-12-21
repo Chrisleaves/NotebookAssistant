@@ -126,6 +126,11 @@ export function normalizeCardItem(raw: unknown, fallbackIdx = 1): CardItem {
       ? ((raw as Record<string, unknown>).item as Record<string, unknown>)
       : ((raw ?? {}) as Record<string, unknown>);
 
+  const rawQType = typeof obj.question_type === 'string' ? obj.question_type.trim().toLowerCase() : '';
+  const question_type =
+    rawQType === 'single_choice' || rawQType === 'multiple_choice' || rawQType === 'fill_blank'
+      ? rawQType
+      : undefined;
   return {
     id: String(obj.id ?? `card_${fallbackIdx}`),
     title: String(obj.title ?? ''),
@@ -138,6 +143,9 @@ export function normalizeCardItem(raw: unknown, fallbackIdx = 1): CardItem {
       obj.values && typeof obj.values === 'object' && !Array.isArray(obj.values)
         ? (obj.values as Record<string, string>)
         : undefined,
+    question_type,
+    options: Array.isArray(obj.options) ? obj.options.map(String) : undefined,
+    correct_answers: Array.isArray(obj.correct_answers) ? obj.correct_answers.map(String) : undefined,
   };
 }
 

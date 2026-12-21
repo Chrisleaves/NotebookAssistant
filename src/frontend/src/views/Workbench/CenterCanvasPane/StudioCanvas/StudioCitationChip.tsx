@@ -17,6 +17,38 @@ export function inferStudioTypeFromPath(relPath: string, fileExt?: string): Stud
   return null;
 }
 
+export function getStudioTypeDisplayLabel(
+  studioType?: StudioArtifactType | null,
+  cardsMode?: string | null
+): string {
+  if (studioType === 'report') return '深度研读报告';
+  if (studioType === 'deck') return '演示文稿 PPT';
+  if (studioType === 'mindmap') return '层级思维导图';
+  if (studioType === 'cards') {
+    if (cardsMode === 'quiz') return '问答自测';
+    if (cardsMode === 'concept' || cardsMode === 'flashcard') return '概念知识卡';
+    return '概念知识卡';
+  }
+  return 'Studio 产物';
+}
+
+export function formatStudioTabTitle(
+  rawTitleOrFilename: string,
+  studioType?: StudioArtifactType | null,
+  cardsMode?: string | null
+): string {
+  const cleaned = rawTitleOrFilename
+    .replace(/\.(deck|cards|mindmap)\.json$/i, '')
+    .replace(/\.(json|md)$/i, '')
+    .trim();
+  const base = cleaned || '未命名产物';
+  const typeLabel = getStudioTypeDisplayLabel(studioType, cardsMode);
+  if (base.endsWith(typeLabel) || base.includes(` · ${typeLabel}`)) {
+    return base;
+  }
+  return `${base} · ${typeLabel}`;
+}
+
 export function resolveArtifactId(
   artifacts: StudioArtifactSummary[] | undefined,
   candidateId: string,

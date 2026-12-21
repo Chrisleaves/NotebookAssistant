@@ -20,8 +20,11 @@ import { CreateNotebookModal } from '@/views/HomeHub/CreateNotebookModal';
 import { NOTEBOOK_COVERS } from '@/views/HomeHub/notebookIcons';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
-import { StudioTab } from '@/views/Workbench/RightAgentPane/StudioTab';
+import { RightAgentPane } from '@/views/Workbench/RightAgentPane/RightAgentPane';
+import { Toaster, pushToast } from '@/components/ui/toast';
 import { WindowControls } from '@/components/WindowControls';
+import { useStudioStore } from '@/stores/useStudioStore';
+import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import * as treeApi from '@/api/endpoints/tree';
 import { mockAdapter } from '@/api/mockAdapter';
 import { resetBackendConfigCache } from '@/api/tauriBridge';
@@ -492,7 +495,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(screen.getByTestId('window-close-btn')).toBeInTheDocument();
   });
 
-  it('redesigns CreateNotebookModal with 5 scenic covers (no mount/color stripe) and splits Studio into 5 independent launchers without compare matrix', () => {
+  it('redesigns CreateNotebookModal with 5 scenic covers (no mount/color stripe) and splits Studio into 5 independent launchers with silent background UX & top-right toasts', async () => {
     const onCreate = vi.fn();
     const { unmount: unmountModal } = render(
       <CreateNotebookModal
@@ -533,28 +536,110 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     );
     unmountModal();
 
-    // StudioTab renders 5 independent launchers with zero 跨文档对比矩阵
+    // StudioTab renders 5 independent launchers with Studio 生成 / Studio 产物 titles & zero 跨文档对比矩阵
     act(() => {
       useScopeStore.getState().setScope(['doc_arch_pdf'], 9600, 'zero_loss');
+      useStudioStore.getState().resetForNotebook();
+      useWorkbenchStore.getState().resetForNotebook();
     });
     const qc = makeQueryClient();
-    render(
+    const { unmount: unmountStudio } = render(
       <QueryClientProvider client={qc}>
-        <StudioTab notebookId="nb_01JF0A11" />
+        <RightAgentPane notebookId="nb_01JF0A11" />
+        <Toaster />
       </QueryClientProvider>
     );
 
+    act(() => {
+      useWorkbenchStore.getState().setRightTab('studio');
+    });
+
+    expect(screen.getByText('Studio 生成')).toBeInTheDocument();
+    expect(screen.queryByText('Studio 产物引擎')).not.toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-report')).toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-deck')).toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-concept')).toBeInTheDocument();
-    expect(screen.getByTestId('studio-launch-flashcard')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-launch-quiz')).toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-mindmap')).toBeInTheDocument();
     expect(screen.queryByText(/跨文档对比矩阵/)).not.toBeInTheDocument();
 
-    // Clicking each split launcher opens its dedicated direct dialog (no 4-option mode switcher)
-    fireEvent.click(screen.getByTestId('studio-launch-concept'));
-    const directModal = screen.getByTestId('studio-direct-cards-modal');
-    expect(within(directModal).getByText('生成概念知识卡')).toBeInTheDocument();
-    expect(within(directModal).queryByText(/跨文档对比矩阵/)).not.toBeInTheDocument();
+    // Clicking mindmap, typing inputs, closing, then opening quiz MUST reset title & focus cleanly (no stale form leak)
+    fireEvent.click(screen.getByTestId('studio-launch-mindmap'));
+    const mmModal = screen.getByTestId('studio-direct-cards-modal');
+    fireEvent.change(within(mmModal).getByLabelText('标题'), { target: { value: '古典密码' } });
+    fireEvent.change(within(mmModal).getByLabelText('侧重内容（可选）'), {
+      target: { value: '按照古典密码的内容来生成' },
+    });
+    fireEvent.click(within(mmModal).getByRole('button', { name: '取消' }));
+
+    fireEvent.click(screen.getByTestId('studio-launch-quiz'));
+    const quizModal = screen.getByTestId('studio-direct-cards-modal');
+    expect(within(quizModal).getByText('生成问答自测')).toBeInTheDocument();
+    expect((within(quizModal).getByLabelText('标题') as HTMLInputElement).value).toBe('');
+    expect(
+      (within(quizModal).getByLabelText('侧重内容（可选）') as HTMLTextAreaElement).value
+    ).toBe('');
+    // Quiz supports 1 or 2 questions and selectable question types (single/multi/fill-blank)
+    const countInput = within(quizModal).getByLabelText('题目数量') as HTMLInputElement;
+    fireEvent.change(countInput, { target: { value: '2' } });
+    fireEvent.blur(countInput);
+    expect(within(quizModal).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(quizModal).getByTestId('quiz-type-selector')).toBeInTheDocument();
+    const multiToggle = within(quizModal).getByTestId('quiz-type-toggle-multiple_choice');
+    expect(multiToggle).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(multiToggle);
+    expect(multiToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(within(quizModal).getByTestId('studio-source-picker-toggle')).toBeInTheDocument();
+    fireEvent.click(within(quizModal).getByRole('button', { name: '取消' }));
+
+    // Active aurora card has shrink-0 so it never gets compressed by sibling flex items
+    act(() => {
+      useStudioStore.getState().startBackgroundJob({
+        tabId: 'bg_test_aurora',
+        type: 'cards',
+        typeLabel: '概念知识卡',
+        title: '古典密码',
+        stageDetail: '正在生成概念知识卡...',
+        current: 0,
+        total: 6,
+        abortController: new AbortController(),
+      });
+    });
+    const auroraCard = screen.getByTestId('studio-active-progress');
+    expect(auroraCard.className).toContain('studio-aurora-card');
+    expect(auroraCard.className).toContain('shrink-0');
+    act(() => {
+      useStudioStore.getState().clearActiveJob('bg_test_aurora');
+    });
+
+    // Global toaster renders at top-right (top-14 right-4)
+    act(() => {
+      pushToast('测试右上角通知', 'success');
+    });
+    const toaster = screen.getByTestId('global-toaster');
+    expect(toaster.className).toContain('top-14');
+    expect(toaster.className).toContain('right-4');
+    expect(toaster.className).not.toContain('bottom-4');
+
+    // Unseen newly-generated artifact highlights Studio tab dot & card, clears on first click, and opens friendly title (no .json)
+    act(() => {
+      useStudioStore.getState().markArtifactUnseen('studio_cards_01');
+    });
+    expect(screen.getByTestId('studio-tab-unseen-dot')).toBeInTheDocument();
+    const unseenCard = await screen.findByTestId('studio-artifact-studio_cards_01');
+    expect(unseenCard).toHaveAttribute('data-unseen', 'true');
+    expect(screen.getByTestId('studio-artifact-unseen-studio_cards_01')).toBeInTheDocument();
+    // File path small text (studio/cards/...) is removed from artifact cards
+    expect(unseenCard.textContent).not.toContain('studio/cards/');
+
+    // First click opens tab with friendly title (no .json) and clears both card & tab highlights
+    fireEvent.click(within(unseenCard).getByRole('button', { name: '打开' }));
+    expect(screen.queryByTestId('studio-tab-unseen-dot')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('studio-artifact-unseen-studio_cards_01')).not.toBeInTheDocument();
+    const openedTab = useWorkbenchStore.getState().tabs.find((t) => t.id === 'studio_cards_01');
+    expect(openedTab).toBeTruthy();
+    expect(openedTab!.title).not.toContain('.json');
+    expect(openedTab!.title).toContain('·');
+    unmountStudio();
   });
 });

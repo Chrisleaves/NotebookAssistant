@@ -4,7 +4,7 @@ import { BrandLogo } from '@/components/BrandLogo';
 import { useAppStore } from '@/stores/useAppStore';
 import { cn } from '@/lib/utils';
 
-export const APP_DISPLAY_VERSION = 'v0.0.10';
+export const APP_DISPLAY_VERSION = 'v0.0.11';
 
 export function BrandVersionMenu() {
   const [open, setOpen] = useState(false);

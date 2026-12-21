@@ -39,8 +39,9 @@ export function Toaster() {
 
   return (
     <div
+      data-testid="global-toaster"
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-[70] flex w-80 flex-col gap-2 pointer-events-none"
+      className="fixed top-14 right-4 z-[70] flex w-80 flex-col gap-2 pointer-events-none"
     >
       {items.map((item) => (
         <div

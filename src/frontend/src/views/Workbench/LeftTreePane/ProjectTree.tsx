@@ -10,7 +10,6 @@ import {
   Network,
   NotebookPen,
   RefreshCw,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 import {
@@ -32,7 +31,6 @@ import type { NotebookTreeResponse, TreeFileNode, TreeNode } from '@/api/types';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { TreeNodeRow } from '@/views/Workbench/LeftTreePane/TreeNodeRow';
-import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -87,7 +85,7 @@ export const ProjectTree = memo(function ProjectTree({
     'sources/specs': true,
     'sources/papers': true,
   });
-  const [zoneOpen, setZoneOpen] = useState({ sources: true, notes: true, studio: true });
+  const [zoneOpen, setZoneOpen] = useState({ sources: true, notes: true });
   const [dragOver, setDragOver] = useState(false);
 
   // Dialog states
@@ -266,17 +264,12 @@ export const ProjectTree = memo(function ProjectTree({
 
   const handleOpenFile = useCallback(
     (file: TreeFileNode) => {
-      const studioType =
-        file.zone === 'studio'
-          ? inferStudioTypeFromPath(file.rel_path, file.file_ext) ?? undefined
-          : undefined;
       openDocumentTab({
         documentId: file.id,
         title: file.name,
         zone: file.zone,
         fileExt: file.file_ext,
         relPath: file.rel_path,
-        studioType,
       });
     },
     [openDocumentTab]
@@ -581,34 +574,6 @@ export const ProjectTree = memo(function ProjectTree({
                     renderNodes(tree.zones.notes)
                   ) : (
                     <p className="px-4 py-2 text-[12.5px] text-muted-foreground">暂无 Markdown 笔记</p>
-                  )}
-                </div>
-              )}
-            </section>
-
-            {/* Zone 3: Studio */}
-            <section>
-              <div className="flex items-center justify-between px-1.5 py-1">
-                <button
-                  type="button"
-                  onClick={() => setZoneOpen((z) => ({ ...z, studio: !z.studio }))}
-                  className="flex items-center gap-1.5 text-[0.86rem] font-semibold text-secondary-foreground hover:text-foreground cursor-pointer"
-                >
-                  {zoneOpen.studio ? (
-                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <Sparkles className="h-4 w-4 text-warning" aria-hidden="true" />
-                  <span>Studio 产物</span>
-                </button>
-              </div>
-              {zoneOpen.studio && (
-                <div className="mt-1 space-y-0.5">
-                  {tree && tree.zones.studio.length > 0 ? (
-                    renderNodes(tree.zones.studio)
-                  ) : (
-                    <p className="px-4 py-2 text-[12.5px] text-muted-foreground">暂无 Studio 产物</p>
                   )}
                 </div>
               )}

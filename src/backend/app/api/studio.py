@@ -79,7 +79,8 @@ class ReportExportRequest(BaseModel):
 
 class DeckGenerateRequest(BaseModel):
     title: str = "演示文稿汇报"
-    audience: str = "技术管理层"
+    audience: str = ""
+    focus: str = ""
     slide_count: int = 10
     theme_preset: str = "clean-editorial"
     source_ids: list[str] | None = None
@@ -103,7 +104,9 @@ class ImportTemplateRequest(BaseModel):
 class CardsGenerateRequest(BaseModel):
     mode: str = "flashcard"
     title: str = ""
+    focus: str = ""
     count: int = 12
+    question_types: list[str] | None = None
     source_ids: list[str] | None = None
 
 
@@ -436,6 +439,7 @@ async def stream_generate_deck(
             gateway=container.gateway,
             title=payload.title,
             audience=payload.audience,
+            focus=payload.focus,
             slide_count=payload.slide_count,
             theme_preset=payload.theme_preset,
             source_ids=source_ids,
@@ -643,7 +647,9 @@ async def stream_generate_cards(
             gateway=container.gateway,
             mode=mode_clean,
             title=payload.title,
+            focus=payload.focus,
             count=payload.count,
+            question_types=payload.question_types,
             source_ids=source_ids,
             zero_loss_token_limit=limit,
             pricing_overrides=pricing_overrides,

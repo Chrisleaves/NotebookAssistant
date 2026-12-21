@@ -29,8 +29,10 @@ from app.studio.common import (
     sanitize_slug,
 )
 
-CardMode = Literal["concept", "flashcard", "compare", "mindmap"]
-VALID_CARD_MODES = {"concept", "flashcard", "compare", "mindmap"}
+CardMode = Literal["concept", "flashcard", "compare", "quiz", "mindmap"]
+QuizQuestionType = Literal["single_choice", "multiple_choice", "fill_blank"]
+VALID_CARD_MODES = {"concept", "flashcard", "compare", "quiz", "mindmap"}
+VALID_QUIZ_TYPES = {"single_choice", "multiple_choice", "fill_blank"}
 
 CARDS_SYSTEM_PROMPT = """你是严谨的知识工程卡片提炼专家，必须严格基于限定来源原文生成结构化知识卡片 JSON。
 严格输出如下 JSON 结构：
@@ -83,6 +85,30 @@ MINDMAP_SYSTEM_PROMPT = """你是严谨的知识图谱与思维导图构建专�
 2. 每个关键事实分支与叶节点必须标注合法原文页级锚点（如 S1-P1 / S1-SL5），严禁编造不存在的锚点或数据；
 3. 只输出合法 JSON 对象，不附加额外解释。"""
 
+QUIZ_SYSTEM_PROMPT = """你是严谨的 AI 出题与评测专家，必须严格基于限定来源原文设计高质量自测题集 JSON，覆盖「单选题（single_choice）」「多选题（multiple_choice）」「填空题（fill_blank）」三种题型。
+严格输出如下 JSON 结构：
+{
+  "title": "自测题集标题",
+  "items": [
+    {
+      "id": "q_01",
+      "question_type": "single_choice",
+      "title": "简短考点名称",
+      "front": "清晰明确的题干（填空题请用 ____ 标出待填位置）",
+      "options": ["A. 选项一", "B. 选项二", "C. 选项三", "D. 选项四"],
+      "correct_answers": ["A"],
+      "back": "严格依据原文的详细解析与判断依据，附页级锚点 [S1-P1]",
+      "citations": ["S1-P1"]
+    }
+  ]
+}
+铁律：
+1. 必须合理搭配 single_choice（单选题）、multiple_choice（多选题，至少 2 个正确选项）与 fill_blank（填空题）三种题型；
+2. single_choice / multiple_choice 必须给出 4 个格式为 "A. ..."、"B. ..."、"C. ..."、"D. ..." 的选项，correct_answers 只放对应大写字母（如 ["B"] 或 ["A", "C"]）；
+3. fill_blank 的 options 必须为空数组 []，correct_answers 放 1~3 个等价标准短答案（如 ["99.95%", "99.95"]），不要放长段句子；
+4. 所有题干、选项、正确答案与解析必须严格忠于来源原文，并标注合法原文页级锚点（如 S1-P1 / S1-SL5），严禁编造；
+5. 只输出合法 JSON 对象，不附加额外解释。"""
+
 
 class CardItemSchema(BaseModel):
     id: str
@@ -91,11 +117,14 @@ class CardItemSchema(BaseModel):
     back: str
     tags: list[str] = Field(default_factory=list)
     citations: list[dict[str, Any]] = Field(default_factory=list)
+    question_type: QuizQuestionType | None = None
+    options: list[str] = Field(default_factory=list)
+    correct_answers: list[str] = Field(default_factory=list)
 
 
 class CardsSchema(BaseModel):
     schema_version: int = 1
-    mode: Literal["concept", "flashcard", "compare"]
+    mode: Literal["concept", "flashcard", "compare", "quiz"]
     title: str
     source_ids: list[str] = Field(default_factory=list)
     items: list[CardItemSchema] = Field(min_length=1)
@@ -152,6 +181,32 @@ def _validate_card_item(
     else:
         final_cits = hydrated
 
+    raw_qtype = str(raw.get("question_type") or "").strip().lower()
+    question_type: QuizQuestionType | None = (
+        raw_qtype if raw_qtype in VALID_QUIZ_TYPES else None  # type: ignore[assignment]
+    )
+    raw_options = raw.get("options") or []
+    options = [str(opt).strip() for opt in raw_options if str(opt).strip()][:6] if isinstance(raw_options, list) else []
+    raw_answers = raw.get("correct_answers")
+    if raw_answers is None and raw.get("answer") is not None:
+        raw_answers = [raw.get("answer")] if not isinstance(raw.get("answer"), list) else raw.get("answer")
+    correct_answers: list[str] = []
+    if isinstance(raw_answers, list):
+        for ans in raw_answers:
+            val = str(ans).strip()
+            if not val:
+                continue
+            if question_type in ("single_choice", "multiple_choice"):
+                letter = val[0].upper()
+                if letter in ("A", "B", "C", "D", "E", "F"):
+                    if letter not in correct_answers:
+                        correct_answers.append(letter)
+                    continue
+            if val not in correct_answers:
+                correct_answers.append(val)
+    if question_type == "fill_blank":
+        options = []
+
     card = CardItemSchema(
         id=item_id,
         title=title,
@@ -159,6 +214,9 @@ def _validate_card_item(
         back=back,
         tags=tags,
         citations=final_cits,
+        question_type=question_type,
+        options=options,
+        correct_answers=correct_answers,
     )
     return card.model_dump()
 
@@ -209,26 +267,35 @@ async def generate_cards_or_mindmap_stream(
     gateway: ProviderGateway,
     mode: str,
     title: str,
+    focus: str = "",
     count: int,
+    question_types: list[str] | None = None,
     source_ids: list[str],
     zero_loss_token_limit: int = 48000,
     pricing_overrides: dict[str, dict[str, float]] | None = None,
     studio_llm_override: StudioLlmOverrideFn | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Stream validated cards (concept/flashcard/compare) or mindmap branches via `item_ready`."""
+    """Stream validated cards (concept/flashcard/compare/quiz) or mindmap branches via `item_ready`."""
     mode_clean = mode.strip().lower()
     if mode_clean not in VALID_CARD_MODES:
         yield (
             "error",
             {
                 "code": ErrorCode.VALIDATION_ERROR.value,
-                "message": f"不支持的卡片生成模式: {mode}，支持 concept/flashcard/compare/mindmap",
+                "message": f"不支持的卡片生成模式: {mode}，支持 concept/flashcard/compare/quiz/mindmap",
                 "retryable": False,
             },
         )
         return
 
-    safe_count = max(3, min(30, int(count)))
+    safe_count = max(1, min(30, int(count)))
+    allowed_quiz_types = [
+        qt.strip().lower()
+        for qt in (question_types or [])
+        if isinstance(qt, str) and qt.strip().lower() in VALID_QUIZ_TYPES
+    ]
+    if not allowed_quiz_types:
+        allowed_quiz_types = ["single_choice", "multiple_choice", "fill_blank"]
 
     try:
         target = gateway.resolve_slot_with_fallback(primary="chat", fallback="reasoning")
@@ -253,18 +320,20 @@ async def generate_cards_or_mindmap_stream(
     total_tokens = sum(int(d["token_count"] or 0) for d in docs)
     grounding_mode = choose_grounding_mode(total_tokens, zero_loss_token_limit)
 
+    focus_text = focus.strip()
+    retrieval_query = " ".join(part for part in (title, focus_text) if part) or mode_clean
     if grounding_mode == "zero_loss":
         packed = pack_scoped_context(
             db=db,
             scoped_source_ids=valid_ids,
-            query=title or mode_clean,
+            query=retrieval_query,
             zero_loss_token_limit=zero_loss_token_limit,
         )
     else:
         nav_res = await navigate_scoped_trees(
             db=db,
             scoped_source_ids=valid_ids,
-            query=title or mode_clean,
+            query=retrieval_query,
             token_budget=zero_loss_token_limit,
             gateway=gateway,
             target=None,
@@ -291,24 +360,47 @@ async def generate_cards_or_mindmap_stream(
         "concept": "概念提炼卡：front 写核心概念/术语，back 写原文精准定义、机制与应用场景",
         "flashcard": "问答复习闪卡：front 写高频考题或自测问题，back 写直接、准确的溯源答案",
         "compare": "对比矩阵卡：front 写两个或多个方案/概念的对比维度，back 用精炼要点或 Markdown 表格列出差异与取舍",
+        "quiz": "AI 问答自测题集：合理分配 single_choice（单选）、multiple_choice（多选）与 fill_blank（填空）三种题型，附准确标准答案与溯源解析",
         "mindmap": "层级思维导图：构建中心主题 -> 一级核心模块 -> 二三级关键指标与事实的知识树",
     }[mode_clean]
 
     default_title = {
-        "concept": "核心概念卡片",
+        "concept": "核心概念知识卡",
         "flashcard": "知识点复习闪卡",
         "compare": "多维方案对比卡",
+        "quiz": "知识点问答自测",
         "mindmap": "知识结构思维导图",
     }[mode_clean]
     artifact_title = title.strip() or default_title
 
-    system_prompt = MINDMAP_SYSTEM_PROMPT if mode_clean == "mindmap" else CARDS_SYSTEM_PROMPT
+    system_prompt = (
+        MINDMAP_SYSTEM_PROMPT
+        if mode_clean == "mindmap"
+        else QUIZ_SYSTEM_PROMPT
+        if mode_clean == "quiz"
+        else CARDS_SYSTEM_PROMPT
+    )
+    focus_line = f"侧重内容与重点方向：{focus_text}\n" if focus_text else ""
+    quiz_type_labels = {
+        "single_choice": "单选题（single_choice）",
+        "multiple_choice": "多选题（multiple_choice）",
+        "fill_blank": "填空题（fill_blank）",
+    }
+    quiz_types_line = (
+        f"指定出题题型（严格仅限以下题型）：{'、'.join(quiz_type_labels[t] for t in allowed_quiz_types)}\n"
+        if mode_clean == "quiz"
+        else ""
+    )
     user_prompt = (
         f"产物标题：{artifact_title}\n"
+        f"{focus_line}"
+        f"{quiz_types_line}"
         f"模式说明：{mode_guidance}\n"
         f"目标数量/主分支规模：{safe_count}\n\n"
         f"{packed.context_text}\n\n"
-        "请严格基于上述来源原文生成合法 JSON，并确保每个知识点均绑定真实原文短锚点。"
+        f"请严格基于上述来源原文"
+        f"{'并优先聚焦侧重内容方向，' if focus_text else ''}"
+        "生成合法 JSON，并确保每个知识点均绑定真实原文短锚点。"
     )
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},

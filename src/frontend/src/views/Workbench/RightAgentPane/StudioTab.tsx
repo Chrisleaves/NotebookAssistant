@@ -1,17 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import {
   BookmarkPlus,
+  ChevronDown,
   Download,
   ExternalLink,
-  FileText,
-  FlipHorizontal2,
-  GitBranch,
-  Layers,
-  LayoutGrid,
+  ListFilter,
   Loader2,
-  Presentation,
   Sparkles,
   Square,
   Trash2,
@@ -25,14 +21,15 @@ import {
   promoteArtifactToNote,
   streamCardsGenerate,
   streamDeckGenerate,
+  streamReportGenerate,
 } from '@/api/endpoints/studio';
+import { fetchNotebookTree } from '@/api/endpoints/tree';
 import { openWithDefaultApp } from '@/api/tauriBridge';
 import type {
   CardsMode,
   DeckThemePreset,
-  NotebookTreeResponse,
+  QuizQuestionType,
   StudioArtifactSummary,
-  StudioArtifactType,
   TreeFileNode,
   TreeNode,
 } from '@/api/types';
@@ -41,10 +38,20 @@ import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { DECK_THEMES } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/deckThemes';
 import { PptxTemplateSelector } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/PptxTemplateSelector';
+import {
+  formatStudioTabTitle,
+  getStudioTypeDisplayLabel,
+} from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
+import {
+  resolveStudioVisualKind,
+  StudioKindIcon,
+  type StudioVisualKind,
+} from '@/components/StudioKindIcon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/controls';
+import { Checkbox, Switch } from '@/components/ui/controls';
 import {
   Dialog,
   DialogContent,
@@ -61,56 +68,45 @@ interface StudioTabProps {
   notebookId: string;
 }
 
-type LauncherKind = 'report' | 'deck' | 'concept' | 'flashcard' | 'mindmap';
-type DirectCardsLauncherKind = 'concept' | 'flashcard' | 'mindmap';
+type LauncherKind = 'report' | 'deck' | 'concept' | 'quiz' | 'mindmap';
+type DirectCardsLauncherKind = 'concept' | 'quiz' | 'mindmap';
+type ArtifactFilterKind = 'all' | StudioVisualKind;
 
 const STUDIO_GENERATORS: Array<{
   id: LauncherKind;
   title: string;
   desc: string;
   cta: string;
-  icon: typeof FileText;
-  color: string;
 }> = [
   {
     id: 'report',
     title: '深度研读报告',
-    desc: '两阶段大纲审阅与编辑 → 流式溯源撰写 → 导出 .docx / .pdf / 转存 Notes',
+    desc: '结构化长文分析与原文溯源，支持导出 Word 与 PDF',
     cta: '新建报告',
-    icon: FileText,
-    color: 'text-accent',
   },
   {
     id: 'deck',
     title: '演示文稿 PPT',
-    desc: '逐页流式 16:9 幻灯片实时微调与单页重写 → 导出原生 .pptx',
+    desc: '16:9 专业图文幻灯片，支持多套配色与自定义母版导出',
     cta: '生成 PPT',
-    icon: Presentation,
-    color: 'text-warning',
   },
   {
     id: 'concept',
     title: '概念知识卡',
-    desc: '提炼核心定义、关键指标与原文出处页码，支持标签检索与一键转存笔记',
+    desc: '单卡居中翻转学习，正面核心术语、背面原文解析与页码出处',
     cta: '生成概念卡',
-    icon: LayoutGrid,
-    color: 'text-grounding-zeroloss',
   },
   {
-    id: 'flashcard',
-    title: '问答翻转闪卡',
-    desc: '正面提问与背面溯源解析 3D 翻转自测，记录掌握进度助力高效复习',
-    cta: '生成闪卡',
-    icon: FlipHorizontal2,
-    color: 'text-accent',
+    id: 'quiz',
+    title: '问答自测',
+    desc: 'AI 基于来源出题（单选、多选与填空），提交即时批改判分并附解析',
+    cta: '生成问答',
   },
   {
     id: 'mindmap',
     title: '层级思维导图',
-    desc: '自动构建可缩放折叠的知识脉络树，节点绑定来源页码支持一键回跳',
+    desc: '可视化层级知识脉络，支持缩放折叠与节点原文直达',
     cta: '生成导图',
-    icon: GitBranch,
-    color: 'text-grounding-hybrid',
   },
 ];
 
@@ -118,55 +114,55 @@ const CARDS_MODAL_META: Record<
   DirectCardsLauncherKind,
   {
     title: string;
-    desc: string;
-    icon: typeof LayoutGrid;
-    color: string;
     placeholder: string;
+    focusPlaceholder: string;
     defaultSuffix: string;
     countLabel: string;
     submitLabel: string;
+    typeLabel: string;
   }
 > = {
   concept: {
     title: '生成概念知识卡',
-    desc: '从已勾选来源中提炼结构化核心概念与关键事实，每张卡片均绑定原文页码出处。',
-    icon: LayoutGrid,
-    color: 'text-grounding-zeroloss',
     placeholder: '例如：核心概念复习卡（留空自动命名）',
+    focusPlaceholder: '例如：重点提炼核心算法定义、适用场景与关键指标（可留空）',
     defaultSuffix: '概念知识卡',
     countLabel: '目标数量',
     submitLabel: '开始生成概念卡',
+    typeLabel: '概念知识卡',
   },
-  flashcard: {
-    title: '生成问答翻转闪卡',
-    desc: '围绕已勾选来源生成正面自测提问与背面溯源解析，支持 3D 翻转与掌握进度追踪。',
-    icon: FlipHorizontal2,
-    color: 'text-accent',
-    placeholder: '例如：核心考点问答闪卡（留空自动命名）',
-    defaultSuffix: '问答翻转闪卡',
-    countLabel: '目标数量',
-    submitLabel: '开始生成闪卡',
+  quiz: {
+    title: '生成问答自测',
+    placeholder: '例如：核心考点综合自测（留空自动命名）',
+    focusPlaceholder: '例如：侧重易混概念辨析、计算推理与核心原理考查（可留空）',
+    defaultSuffix: '问答自测',
+    countLabel: '题目数量',
+    submitLabel: '开始生成问答',
+    typeLabel: '问答自测',
   },
   mindmap: {
     title: '生成层级思维导图',
-    desc: '梳理已勾选来源的层级知识脉络，支持画布缩放折叠、节点溯源跳转与转存笔记。',
-    icon: GitBranch,
-    color: 'text-grounding-hybrid',
     placeholder: '例如：核心架构知识导图（留空自动命名）',
+    focusPlaceholder: '例如：按模块架构、核心机制与关键演进脉络展开（可留空）',
     defaultSuffix: '层级思维导图',
     countLabel: '核心分支数',
     submitLabel: '开始生成思维导图',
+    typeLabel: '层级思维导图',
   },
 };
 
-const ARTIFACT_TYPE_META: Record<
-  StudioArtifactType,
-  { label: string; icon: typeof FileText; color: string }
-> = {
-  report: { label: '报告', icon: FileText, color: 'text-accent' },
-  deck: { label: 'PPT', icon: Presentation, color: 'text-warning' },
-  cards: { label: '卡片', icon: Layers, color: 'text-grounding-zeroloss' },
-  mindmap: { label: '导图', icon: GitBranch, color: 'text-grounding-hybrid' },
+const QUIZ_TYPE_OPTIONS: Array<{ id: QuizQuestionType; label: string }> = [
+  { id: 'single_choice', label: '单选题' },
+  { id: 'multiple_choice', label: '多选题' },
+  { id: 'fill_blank', label: '填空题' },
+];
+
+const ARTIFACT_BADGE_LABEL: Record<StudioVisualKind, string> = {
+  report: '报告',
+  deck: 'PPT',
+  concept: '概念卡',
+  quiz: '问答',
+  mindmap: '导图',
 };
 
 function flattenTreeFiles(nodes: TreeNode[]): TreeFileNode[] {
@@ -198,20 +194,139 @@ function parseValidatedRange(
   return { value: num, error: null };
 }
 
+function extractCardsModeFromMeta(art: StudioArtifactSummary): string | null {
+  const raw = art.meta?.mode;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+interface ModalSourcePickerProps {
+  sources: TreeFileNode[];
+  selectedIds: string[];
+  open: boolean;
+  onToggleOpen: () => void;
+  onChangeSelected: (next: string[]) => void;
+}
+
+function ModalSourcePicker({
+  sources,
+  selectedIds,
+  open,
+  onToggleOpen,
+  onChangeSelected,
+}: ModalSourcePickerProps) {
+  const allSelected =
+    sources.length > 0 && sources.every((src) => selectedIds.includes(src.id));
+
+  const toggleOne = (id: string) => {
+    if (selectedIds.includes(id)) {
+      onChangeSelected(selectedIds.filter((sid) => sid !== id));
+    } else {
+      onChangeSelected([...selectedIds, id]);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[13.5px] font-medium text-foreground">参考来源</span>
+        <button
+          type="button"
+          data-testid="studio-source-picker-toggle"
+          aria-expanded={open}
+          onClick={onToggleOpen}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+            selectedIds.length > 0
+              ? 'border-accent/40 bg-accent-soft/60 text-accent hover:bg-accent-soft'
+              : 'border-warning-border bg-warning-bg text-warning hover:opacity-90'
+          )}
+        >
+          <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>
+            选择来源（已选 {selectedIds.length} / {sources.length} 份）
+          </span>
+          <ChevronDown
+            className={cn('h-3.5 w-3.5 transition-transform duration-200', open && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+
+      {open && (
+        <div
+          data-testid="studio-source-picker-list"
+          className="rounded-xl border border-border bg-canvas/80 p-2.5 space-y-2"
+        >
+          {sources.length === 0 ? (
+            <p className="py-2 text-center text-[12px] text-muted-foreground">
+              当前笔记本暂无来源文档，请先在左栏导入资料
+            </p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between border-b border-border/70 pb-1.5 text-[12px]">
+                <span className="text-muted-foreground">勾选本次生成需要参考的来源</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeSelected(allSelected ? [] : sources.map((src) => src.id))
+                  }
+                  className="font-medium text-accent hover:underline cursor-pointer"
+                >
+                  {allSelected ? '清空选择' : '全选来源'}
+                </button>
+              </div>
+              <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                {sources.map((src) => {
+                  const checked = selectedIds.includes(src.id);
+                  return (
+                    <label
+                      key={src.id}
+                      className={cn(
+                        'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] transition-colors cursor-pointer',
+                        checked ? 'bg-accent-soft/55 text-foreground' : 'hover:bg-muted/70 text-secondary-foreground'
+                      )}
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => toggleOne(src.id)}
+                        aria-label={`选择来源 ${src.name}`}
+                      />
+                      <FileTypeBadgeIcon
+                        ext={src.file_ext}
+                        name={src.name}
+                        className="h-4 w-4 shrink-0"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{src.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function StudioTab({ notebookId }: StudioTabProps) {
   const queryClient = useQueryClient();
   const selectedSourceIds = useScopeStore((s) => s.selectedSourceIds);
-  const { openDocumentTab, replaceTabIdentity, closeTab, setActiveTab } =
-    useWorkbenchStore.getState();
-  const { activeJob, preferredPptxTemplateId } = useStudioStore(
+  const { openDocumentTab, closeTab } = useWorkbenchStore.getState();
+  const { activeJob, unseenArtifactIds, preferredPptxTemplateId } = useStudioStore(
     useShallow((s) => ({
       activeJob: s.activeJob,
+      unseenArtifactIds: s.unseenArtifactIds,
       preferredPptxTemplateId: s.preferredPptxTemplateId,
     }))
   );
   const {
     setPreferredPptxTemplateId,
-    initReportOutline,
+    markArtifactUnseen,
+    markArtifactSeen,
+    startBackgroundJob,
+    updateActiveJob,
+    clearActiveJob,
     startDeckStream,
     setDeckStage,
     appendDeckSlide,
@@ -230,42 +345,59 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     abortActiveJob,
   } = useStudioStore.getState();
 
-  const [filterType, setFilterType] = useState<'all' | StudioArtifactType>('all');
+  const [filterType, setFilterType] = useState<ArtifactFilterKind>('all');
   const [openModal, setOpenModal] = useState<LauncherKind | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudioArtifactSummary | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
 
-  // Report launcher form (empty defaults — placeholder hints only)
+  // Per-modal source selection state
+  const [modalSourceIds, setModalSourceIds] = useState<string[]>([]);
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
+
+  // Report launcher form (reset cleanly on every open)
   const [reportTitle, setReportTitle] = useState('');
-  const [reportInstruction, setReportInstruction] = useState('');
+  const [reportFocus, setReportFocus] = useState('');
   const [reportStrictVerify, setReportStrictVerify] = useState(true);
 
-  // Deck launcher form (empty defaults + free numeric text input for slide count)
+  // Deck launcher form (reset cleanly on every open)
   const [deckTitle, setDeckTitle] = useState('');
-  const [deckAudience, setDeckAudience] = useState('');
+  const [deckFocus, setDeckFocus] = useState('');
   const [deckSlideCountText, setDeckSlideCountText] = useState('7');
   const [deckCountError, setDeckCountError] = useState<string | null>(null);
   const [deckTheme, setDeckTheme] = useState<DeckThemePreset>('clean-editorial');
 
-  // Concept / Flashcard / Mindmap launcher form (empty defaults + free numeric text input)
+  // Concept / Quiz / Mindmap launcher form (reset cleanly on every open)
   const [cardsTitle, setCardsTitle] = useState('');
+  const [cardsFocus, setCardsFocus] = useState('');
   const [cardsCountText, setCardsCountText] = useState('6');
   const [cardsCountError, setCardsCountError] = useState<string | null>(null);
+  const [quizQuestionTypes, setQuizQuestionTypes] = useState<QuizQuestionType[]>([
+    'single_choice',
+    'multiple_choice',
+    'fill_blank',
+  ]);
+
+  const treeQuery = useQuery({
+    queryKey: ['tree', notebookId],
+    queryFn: () => fetchNotebookTree(notebookId),
+    staleTime: 10_000,
+  });
+
+  const allSources = useMemo(
+    () => (treeQuery.data ? flattenTreeFiles(treeQuery.data.zones.sources) : []),
+    [treeQuery.data]
+  );
 
   const artifactsQuery = useQuery({
     queryKey: ['studio-artifacts', notebookId],
     queryFn: () => listStudioArtifacts(notebookId),
   });
 
-  const deriveAutoTitle = (fallbackSuffix: string): string => {
-    const cachedTree = queryClient.getQueryData<NotebookTreeResponse>(['tree', notebookId]);
-    if (cachedTree) {
-      const sourceFiles = flattenTreeFiles(cachedTree.zones.sources);
-      const firstSelected = sourceFiles.find((f) => selectedSourceIds.includes(f.id));
-      if (firstSelected) {
-        const stem = firstSelected.name.replace(/\.[^.]+$/, '').trim();
-        if (stem) return `${stem} · ${fallbackSuffix}`;
-      }
+  const deriveAutoTitle = (sourceIds: string[], fallbackSuffix: string): string => {
+    const firstSelected = allSources.find((f) => sourceIds.includes(f.id));
+    if (firstSelected) {
+      const stem = firstSelected.name.replace(/\.[^.]+$/, '').trim();
+      if (stem) return stem;
     }
     return fallbackSuffix;
   };
@@ -279,46 +411,15 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     }
   };
 
-  // Stage 1 Report Outline mutation
-  const outlineMutation = useMutation({
-    mutationFn: (resolvedTitle: string) =>
-      generateReportOutline(notebookId, {
-        title: resolvedTitle,
-        instruction: reportInstruction.trim(),
-        source_ids: selectedSourceIds,
-      }),
-    onSuccess: (res) => {
-      const tabId = `draft_report_${Date.now()}`;
-      initReportOutline({
-        tabId,
-        outlineId: res.outline_id,
-        title: res.title,
-        instruction: reportInstruction.trim(),
-        sourceIds: selectedSourceIds,
-        strictVerify: reportStrictVerify,
-        sections: res.sections,
-      });
-      openDocumentTab({
-        documentId: tabId,
-        title: `[大纲] ${res.title}`,
-        zone: 'studio',
-        fileExt: '.md',
-        relPath: `studio/reports/${tabId}.draft.md`,
-        studioType: 'report',
-      });
-      setOpenModal(null);
-      pushToast('报告大纲已生成，请在中栏审阅调整后开始撰写', 'success');
-    },
-    onError: (err: Error) => {
-      if (!triggerApiKeyAlertIfMatched(err)) {
-        pushToast('生成报告大纲失败', 'error', err.message);
-      }
-    },
-  });
-
-  const handleStartReportOutline = async () => {
-    if (selectedSourceIds.length === 0) {
-      pushToast('请先在左栏勾选至少一份来源文档', 'warning');
+  // ① Silent Background Deep Report Generation (Auto Outline -> Full Grounded Report)
+  const handleStartReport = async () => {
+    if (modalSourceIds.length === 0) {
+      pushToast('请先选择至少一份参考来源', 'warning');
+      setSourcePickerOpen(true);
+      return;
+    }
+    if (activeJob) {
+      pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
       return;
     }
     const modelReady = await ensureModelConfigured(queryClient, 'chat');
@@ -326,14 +427,87 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       setOpenModal(null);
       return;
     }
-    const resolvedTitle = reportTitle.trim() || deriveAutoTitle('深度研读报告');
-    outlineMutation.mutate(resolvedTitle);
+
+    const chosenSources = [...modalSourceIds];
+    const cleanTitle = reportTitle.trim() || deriveAutoTitle(chosenSources, '深度研读报告');
+    const displayLabel = formatStudioTabTitle(cleanTitle, 'report');
+    const focusText = reportFocus.trim();
+    const tabId = `bg_report_${Date.now()}`;
+    const controller = new AbortController();
+
+    startBackgroundJob({
+      tabId,
+      type: 'report',
+      typeLabel: '深度研读报告',
+      title: cleanTitle,
+      stageDetail: '正在依据选定来源规划报告章节大纲...',
+      current: 0,
+      total: 4,
+      abortController: controller,
+    });
+    setOpenModal(null);
+
+    try {
+      const outlineRes = await generateReportOutline(notebookId, {
+        title: cleanTitle,
+        instruction: focusText,
+        source_ids: chosenSources,
+      });
+      if (controller.signal.aborted) {
+        clearActiveJob(tabId);
+        return;
+      }
+
+      updateActiveJob(tabId, {
+        title: outlineRes.title || cleanTitle,
+        total: Math.max(1, outlineRes.sections.length),
+        stageDetail: `大纲已就绪（共 ${outlineRes.sections.length} 节），正在逐节撰写深度报告...`,
+      });
+
+      await streamReportGenerate(
+        notebookId,
+        {
+          title: outlineRes.title || cleanTitle,
+          source_ids: chosenSources,
+          sections: outlineRes.sections,
+          strict_verify: reportStrictVerify,
+        },
+        (evt) => {
+          if (evt.event === 'status') {
+            updateActiveJob(tabId, { stageDetail: evt.data.detail });
+          } else if (evt.event === 'error') {
+            clearActiveJob(tabId);
+            if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
+              pushToast('深度研读报告生成失败', 'error', evt.data.message);
+            }
+          } else if (evt.event === 'done') {
+            clearActiveJob(tabId);
+            markArtifactUnseen(evt.data.artifact_id);
+            invalidateAfterStudioChange(true);
+            pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
+          }
+        },
+        controller.signal
+      );
+      clearActiveJob(tabId);
+    } catch (err) {
+      clearActiveJob(tabId);
+      if ((err as { name?: string })?.name === 'AbortError') {
+        pushToast('已中止深度研读报告生成', 'info');
+      } else {
+        const msg = (err as Error).message || '深度研读报告生成异常中断';
+        if (!triggerApiKeyAlertIfMatched(err)) {
+          pushToast('深度研读报告生成失败', 'error', msg);
+        }
+      }
+    }
   };
 
-  // Start Deck Streaming
+  // ② Silent Background Deck (PPT) Generation
   const handleStartDeck = async () => {
-    if (selectedSourceIds.length === 0) {
-      pushToast('请先在左栏勾选至少一份来源文档', 'warning');
+    if (modalSourceIds.length === 0) {
+      pushToast('请先选择至少一份参考来源', 'warning');
+      setSourcePickerOpen(true);
       return;
     }
     if (activeJob) {
@@ -347,33 +521,27 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     }
     setDeckCountError(null);
 
-    // Preflight API Key check BEFORE opening any draft tab
     const modelReady = await ensureModelConfigured(queryClient, 'chat');
     if (!modelReady) {
       setOpenModal(null);
       return;
     }
 
-    const cleanTitle = deckTitle.trim() || deriveAutoTitle('演示文稿');
-    const tabId = `draft_deck_${Date.now()}`;
+    const chosenSources = [...modalSourceIds];
+    const cleanTitle = deckTitle.trim() || deriveAutoTitle(chosenSources, '演示文稿');
+    const displayLabel = formatStudioTabTitle(cleanTitle, 'deck');
+    const focusText = deckFocus.trim();
+    const tabId = `bg_deck_${Date.now()}`;
     const controller = new AbortController();
 
     startDeckStream({
       tabId,
       title: cleanTitle,
-      audience: deckAudience.trim(),
+      audience: '',
       themePreset: deckTheme,
-      sourceIds: selectedSourceIds,
+      sourceIds: chosenSources,
       expectedSlides: slideCount,
       controller,
-    });
-    openDocumentTab({
-      documentId: tabId,
-      title: `${cleanTitle}.deck.json`,
-      zone: 'studio',
-      fileExt: '.json',
-      relPath: `studio/decks/${tabId}.draft.deck.json`,
-      studioType: 'deck',
     });
     setOpenModal(null);
 
@@ -382,10 +550,11 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         notebookId,
         {
           title: cleanTitle,
-          audience: deckAudience.trim(),
+          audience: '',
+          focus: focusText,
           slide_count: slideCount,
           theme_preset: deckTheme,
-          source_ids: selectedSourceIds,
+          source_ids: chosenSources,
         },
         (evt) => {
           if (evt.event === 'status') {
@@ -395,22 +564,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           } else if (evt.event === 'error') {
             failDeckStream(tabId, evt.data.message);
             if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
-              pushToast('PPT 生成失败', 'error', evt.data.message);
+              pushToast('演示文稿 PPT 生成失败', 'error', evt.data.message);
             }
           } else if (evt.event === 'done') {
             finishDeckStream(tabId, evt.data.artifact_id, evt.data.rel_path, evt.data.deck);
-            replaceTabIdentity(tabId, {
-              id: evt.data.artifact_id,
-              documentId: evt.data.artifact_id,
-              artifactId: evt.data.artifact_id,
-              title: evt.data.rel_path.split('/').pop() || `${cleanTitle}.deck.json`,
-              relPath: evt.data.rel_path,
-              zone: 'studio',
-              fileExt: '.json',
-              studioType: 'deck',
-            });
+            markArtifactUnseen(evt.data.artifact_id);
             invalidateAfterStudioChange(true);
-            pushToast('PPT 演示文稿已生成，可直接微调或导出 .pptx', 'success');
+            pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
           }
         },
         controller.signal
@@ -423,16 +583,17 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         const msg = (err as Error).message || 'PPT 生成异常中断';
         failDeckStream(tabId, msg);
         if (!triggerApiKeyAlertIfMatched(err)) {
-          pushToast('PPT 生成失败', 'error', msg);
+          pushToast('演示文稿 PPT 生成失败', 'error', msg);
         }
       }
     }
   };
 
-  // Start Concept Cards, Flashcards, or Mindmap Streaming
+  // ③ Silent Background Concept Cards, Quiz, or Mindmap Generation
   const handleStartCardsOrMindmap = async (mode: DirectCardsLauncherKind) => {
-    if (selectedSourceIds.length === 0) {
-      pushToast('请先在左栏勾选至少一份来源文档', 'warning');
+    if (modalSourceIds.length === 0) {
+      pushToast('请先选择至少一份参考来源', 'warning');
+      setSourcePickerOpen(true);
       return;
     }
     if (activeJob) {
@@ -440,39 +601,42 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       return;
     }
     const meta = CARDS_MODAL_META[mode];
-    const { value: countVal, error } = parseValidatedRange(cardsCountText, 3, 20, meta.countLabel);
+    const minCount = mode === 'mindmap' ? 2 : 1;
+    const { value: countVal, error } = parseValidatedRange(cardsCountText, minCount, 20, meta.countLabel);
     if (error || countVal === null) {
       setCardsCountError(error);
       return;
     }
     setCardsCountError(null);
+    if (mode === 'quiz' && quizQuestionTypes.length === 0) {
+      pushToast('请至少选择一种出题题型', 'warning');
+      return;
+    }
 
-    // Preflight API Key check BEFORE opening any draft tab
     const modelReady = await ensureModelConfigured(queryClient, 'chat');
     if (!modelReady) {
       setOpenModal(null);
       return;
     }
 
-    const cleanTitle = cardsTitle.trim() || deriveAutoTitle(meta.defaultSuffix);
+    const chosenSources = [...modalSourceIds];
+    const cleanTitle = cardsTitle.trim() || deriveAutoTitle(chosenSources, meta.defaultSuffix);
+    const focusText = cardsFocus.trim();
+    const displayLabel = formatStudioTabTitle(
+      cleanTitle,
+      mode === 'mindmap' ? 'mindmap' : 'cards',
+      mode
+    );
     const controller = new AbortController();
 
     if (mode === 'mindmap') {
-      const tabId = `draft_mindmap_${Date.now()}`;
+      const tabId = `bg_mindmap_${Date.now()}`;
       startMindmapStream({
         tabId,
         title: cleanTitle,
-        sourceIds: selectedSourceIds,
+        sourceIds: chosenSources,
         expectedCount: countVal,
         controller,
-      });
-      openDocumentTab({
-        documentId: tabId,
-        title: `${cleanTitle}.mindmap.json`,
-        zone: 'studio',
-        fileExt: '.json',
-        relPath: `studio/cards/${tabId}.draft.mindmap.json`,
-        studioType: 'mindmap',
       });
       setOpenModal(null);
 
@@ -482,8 +646,9 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           {
             mode: 'mindmap',
             title: cleanTitle,
+            focus: focusText,
             count: countVal,
-            source_ids: selectedSourceIds,
+            source_ids: chosenSources,
           },
           (evt) => {
             if (evt.event === 'status') {
@@ -497,22 +662,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             } else if (evt.event === 'error') {
               failMindmapStream(tabId, evt.data.message);
               if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
-                pushToast('思维导图生成失败', 'error', evt.data.message);
+                pushToast('层级思维导图生成失败', 'error', evt.data.message);
               }
             } else if (evt.event === 'done') {
               finishMindmapStream(tabId, evt.data.artifact_id, evt.data.rel_path);
-              replaceTabIdentity(tabId, {
-                id: evt.data.artifact_id,
-                documentId: evt.data.artifact_id,
-                artifactId: evt.data.artifact_id,
-                title: evt.data.rel_path.split('/').pop() || `${cleanTitle}.mindmap.json`,
-                relPath: evt.data.rel_path,
-                zone: 'studio',
-                fileExt: '.json',
-                studioType: 'mindmap',
-              });
+              markArtifactUnseen(evt.data.artifact_id);
               invalidateAfterStudioChange(true);
-              pushToast('思维导图已生成并落盘', 'success');
+              pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
             }
           },
           controller.signal
@@ -525,31 +681,23 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           const msg = (err as Error).message || '思维导图生成失败';
           failMindmapStream(tabId, msg);
           if (!triggerApiKeyAlertIfMatched(err)) {
-            pushToast('思维导图生成失败', 'error', msg);
+            pushToast('层级思维导图生成失败', 'error', msg);
           }
         }
       }
       return;
     }
 
-    // Concept / Flashcard
+    // Concept Card / Quiz
     const targetMode: CardsMode = mode;
-    const tabId = `draft_cards_${Date.now()}`;
+    const tabId = `bg_cards_${Date.now()}`;
     startCardsStream({
       tabId,
       title: cleanTitle,
       mode: targetMode,
-      sourceIds: selectedSourceIds,
+      sourceIds: chosenSources,
       expectedCount: countVal,
       controller,
-    });
-    openDocumentTab({
-      documentId: tabId,
-      title: `${cleanTitle}.cards.json`,
-      zone: 'studio',
-      fileExt: '.json',
-      relPath: `studio/cards/${tabId}.draft.cards.json`,
-      studioType: 'cards',
     });
     setOpenModal(null);
 
@@ -559,8 +707,10 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         {
           mode: targetMode,
           title: cleanTitle,
+          focus: focusText,
           count: countVal,
-          source_ids: selectedSourceIds,
+          question_types: targetMode === 'quiz' ? [...quizQuestionTypes] : undefined,
+          source_ids: chosenSources,
         },
         (evt) => {
           if (evt.event === 'status') {
@@ -570,35 +720,26 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           } else if (evt.event === 'error') {
             failCardsStream(tabId, evt.data.message);
             if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
-              pushToast('知识卡片生成失败', 'error', evt.data.message);
+              pushToast(`${meta.typeLabel}生成失败`, 'error', evt.data.message);
             }
           } else if (evt.event === 'done') {
             finishCardsStream(tabId, evt.data.artifact_id, evt.data.rel_path);
-            replaceTabIdentity(tabId, {
-              id: evt.data.artifact_id,
-              documentId: evt.data.artifact_id,
-              artifactId: evt.data.artifact_id,
-              title: evt.data.rel_path.split('/').pop() || `${cleanTitle}.cards.json`,
-              relPath: evt.data.rel_path,
-              zone: 'studio',
-              fileExt: '.json',
-              studioType: 'cards',
-            });
+            markArtifactUnseen(evt.data.artifact_id);
             invalidateAfterStudioChange(true);
-            pushToast('知识卡片已生成并落盘', 'success');
+            pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
           }
         },
         controller.signal
       );
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
-        failCardsStream(tabId, '已手动中止卡片生成');
-        pushToast('已中止知识卡片生成', 'info');
+        failCardsStream(tabId, `已手动中止${meta.typeLabel}生成`);
+        pushToast(`已中止${meta.typeLabel}生成`, 'info');
       } else {
-        const msg = (err as Error).message || '知识卡片生成失败';
+        const msg = (err as Error).message || `${meta.typeLabel}生成失败`;
         failCardsStream(tabId, msg);
         if (!triggerApiKeyAlertIfMatched(err)) {
-          pushToast('知识卡片生成失败', 'error', msg);
+          pushToast(`${meta.typeLabel}生成失败`, 'error', msg);
         }
       }
     }
@@ -624,6 +765,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     mutationFn: (artifactId: string) => deleteStudioArtifact(notebookId, artifactId),
     onSuccess: (_res, artifactId) => {
       closeTab(artifactId);
+      markArtifactSeen(artifactId);
       setDeleteTarget(null);
       invalidateAfterStudioChange();
       pushToast('已删除 Studio 产物', 'info');
@@ -659,10 +801,17 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   };
 
   const handleOpenArtifact = (artifact: StudioArtifactSummary) => {
+    markArtifactSeen(artifact.id);
+    const cardsMode = extractCardsModeFromMeta(artifact);
+    const friendlyTitle = formatStudioTabTitle(
+      artifact.title || artifact.rel_path.split('/').pop() || '',
+      artifact.artifact_type,
+      cardsMode
+    );
     openDocumentTab({
       documentId: artifact.id,
       artifactId: artifact.id,
-      title: artifact.rel_path.split('/').pop() || artifact.title,
+      title: friendlyTitle,
       zone: 'studio',
       fileExt: getExtension(artifact.rel_path) || '.json',
       relPath: artifact.rel_path,
@@ -671,17 +820,27 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   };
 
   const handleLauncherClick = (kind: LauncherKind) => {
-    if (selectedSourceIds.length === 0) {
-      pushToast('请先在左栏勾选至少一份来源文档', 'warning', 'Studio 产物严格基于已勾选来源生成');
-      return;
-    }
     if (activeJob) {
-      pushToast('当前已有 Studio 生成任务在运行', 'info', '请等待完成或先中止当前任务');
-      setActiveTab(activeJob.tabId);
+      pushToast('当前已有 Studio 生成任务在后台运行', 'info', '请等待完成或先停止当前任务');
       return;
     }
+    // Reset all modal fields cleanly so prior inputs never leak into new generations
+    setReportTitle('');
+    setReportFocus('');
+    setDeckTitle('');
+    setDeckFocus('');
+    setDeckSlideCountText('7');
     setDeckCountError(null);
+    setCardsTitle('');
+    setCardsFocus('');
+    setCardsCountText('6');
     setCardsCountError(null);
+    setQuizQuestionTypes(['single_choice', 'multiple_choice', 'fill_blank']);
+
+    const initialSources =
+      selectedSourceIds.length > 0 ? [...selectedSourceIds] : allSources.map((s) => s.id);
+    setModalSourceIds(initialSources);
+    setSourcePickerOpen(initialSources.length === 0);
     setOpenModal(kind);
   };
 
@@ -689,97 +848,95 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const artifacts =
     filterType === 'all'
       ? allArtifacts
-      : allArtifacts.filter((a) => a.artifact_type === filterType);
+      : allArtifacts.filter(
+          (a) => resolveStudioVisualKind(a.artifact_type, extractCardsModeFromMeta(a)) === filterType
+        );
+
+  const activeJobVisualKind: StudioVisualKind = activeJob
+    ? activeJob.type === 'cards' && activeJob.typeLabel === '问答自测'
+      ? 'quiz'
+      : resolveStudioVisualKind(activeJob.type)
+    : 'report';
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-3.5 pr-4 space-y-5">
-      {/* Live Streaming Progress Card */}
+      {/* Background Generation Luminous Aurora Border Card (shrink-0 prevents flex compression bug) */}
       {activeJob && (
         <div
           data-testid="studio-active-progress"
-          className="rounded-xl border border-accent/40 bg-accent-soft/65 p-3.5 space-y-2.5"
+          className="studio-aurora-card shrink-0"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" aria-hidden="true" />
-              <span className="truncate text-[13.5px] font-semibold text-accent">
-                正在生成：{activeJob.title}
-              </span>
+          <div className="studio-aurora-card-inner p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <StudioKindIcon kind={activeJobVisualKind} size="sm" />
+                <div className="min-w-0">
+                  <div className="truncate text-[13.5px] font-semibold text-foreground">
+                    {activeJob.title}
+                  </div>
+                  <div className="text-[11.5px] font-medium text-accent">
+                    {activeJob.typeLabel || getStudioTypeDisplayLabel(activeJob.type)} · 后台生成中
+                  </div>
+                </div>
+              </div>
+              <Button size="xs" variant="destructive" onClick={abortActiveJob}>
+                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                停止
+              </Button>
             </div>
-            <Button size="xs" variant="destructive" onClick={abortActiveJob}>
-              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-              停止
-            </Button>
-          </div>
-          <p className="truncate text-[12.5px] text-secondary-foreground">{activeJob.stageDetail}</p>
-          <div className="flex items-center gap-2.5">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-border">
-              <div
-                className="h-full rounded-full bg-accent transition-all duration-300"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.max(8, Math.round((activeJob.current / Math.max(1, activeJob.total)) * 100))
-                  )}%`,
-                }}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab(activeJob.tabId)}
-              className="shrink-0 text-[12px] font-medium text-accent hover:underline cursor-pointer"
-            >
-              查看画布
-            </button>
+            <p className="truncate text-[12px] text-secondary-foreground">{activeJob.stageDetail}</p>
           </div>
         </div>
       )}
 
-      {/* Studio Launchers */}
-      <section className="space-y-2.5">
+      {/* Studio Generators */}
+      <section className="shrink-0 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[12.5px] font-semibold tracking-wider text-secondary-foreground">
-            Studio 产物引擎
+            Studio 生成
           </span>
-          <Badge variant={selectedSourceIds.length > 0 ? 'zeroloss' : 'warning'}>
+          <Badge variant={selectedSourceIds.length > 0 ? 'zeroloss' : 'neutral'}>
             已选 {selectedSourceIds.length} 份来源
           </Badge>
         </div>
 
         <div className="space-y-2.5">
-          {STUDIO_GENERATORS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`studio-launch-${item.id}`}
-                onClick={() => handleLauncherClick(item.id)}
-                className="flex w-full items-start gap-3 rounded-xl border border-border bg-elevated p-3.5 text-left shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/35 cursor-pointer"
-              >
-                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-canvas border border-border">
-                  <Icon className={`h-[18px] w-[18px] ${item.color}`} strokeWidth={1.65} aria-hidden="true" />
+          {STUDIO_GENERATORS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`studio-launch-${item.id}`}
+              onClick={() => handleLauncherClick(item.id)}
+              className="group flex w-full items-start gap-3 rounded-xl border border-border bg-elevated p-3.5 text-left shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/35 cursor-pointer"
+            >
+              <StudioKindIcon
+                kind={item.id}
+                size="md"
+                className="mt-0.5 transition-transform duration-200 group-hover:scale-[1.04]"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[14px] font-semibold leading-snug text-foreground">
+                    {item.title}
+                  </span>
+                  <Badge variant="accent" className="shrink-0 whitespace-nowrap">
+                    {item.cta}
+                  </Badge>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[14px] font-semibold leading-snug text-foreground">{item.title}</span>
-                    <Badge variant="accent" className="shrink-0 whitespace-nowrap">{item.cta}</Badge>
-                  </div>
-                  <p className="mt-1 text-[12.5px] leading-relaxed text-secondary-foreground">
-                    {item.desc}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+                <p className="mt-1 text-[12.5px] leading-relaxed text-secondary-foreground">
+                  {item.desc}
+                </p>
+              </div>
+            </button>
+          ))}
         </div>
       </section>
 
-      {/* Existing Artifacts List */}
-      <section className="space-y-2.5">
+      {/* Existing Studio Artifacts List */}
+      <section className="shrink-0 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[12.5px] font-semibold tracking-wider text-secondary-foreground">
-            已沉淀产物 ({allArtifacts.length})
+            Studio 产物 ({allArtifacts.length})
           </span>
         </div>
 
@@ -790,7 +947,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               { id: 'all', label: '全部' },
               { id: 'report', label: '报告' },
               { id: 'deck', label: 'PPT' },
-              { id: 'cards', label: '卡片' },
+              { id: 'concept', label: '概念卡' },
+              { id: 'quiz', label: '问答' },
               { id: 'mindmap', label: '导图' },
             ] as const
           ).map((f) => (
@@ -818,33 +976,48 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         ) : (
           <div className="space-y-2.5">
             {artifacts.map((art) => {
-              const meta = ARTIFACT_TYPE_META[art.artifact_type];
-              const TypeIcon = meta.icon;
+              const cardsMode = extractCardsModeFromMeta(art);
+              const visualKind = resolveStudioVisualKind(art.artifact_type, cardsMode);
               const canExport = art.artifact_type === 'report' || art.artifact_type === 'deck';
+              const isUnseen = unseenArtifactIds.includes(art.id);
+              const typeBadgeLabel = ARTIFACT_BADGE_LABEL[visualKind];
               return (
                 <div
                   key={art.id}
                   data-testid={`studio-artifact-${art.id}`}
-                  className="rounded-xl border border-border bg-elevated p-3.5 space-y-2.5 shadow-subtle transition-colors hover:border-border-strong"
+                  data-unseen={isUnseen ? 'true' : undefined}
+                  className={cn(
+                    'rounded-xl border p-3.5 space-y-2.5 shadow-subtle transition-all',
+                    isUnseen
+                      ? 'border-accent/55 bg-accent-soft/30 ring-1 ring-accent/20'
+                      : 'border-border bg-elevated hover:border-border-strong'
+                  )}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => handleOpenArtifact(art)}
                       className="min-w-0 flex-1 text-left cursor-pointer group"
                     >
-                      <div className="flex items-center gap-2">
-                        <TypeIcon className={`h-4 w-4 shrink-0 ${meta.color}`} aria-hidden="true" />
+                      <div className="flex items-center gap-2.5">
+                        <StudioKindIcon kind={visualKind} size="sm" />
                         <span className="truncate text-[14px] font-semibold text-foreground group-hover:text-accent">
                           {art.title}
                         </span>
-                      </div>
-                      <div className="mt-1 truncate font-mono text-[12px] text-muted-foreground">
-                        {art.rel_path}
+                        {isUnseen && (
+                          <span
+                            data-testid={`studio-artifact-unseen-${art.id}`}
+                            title="新生成产物"
+                            className="relative inline-flex h-2 w-2 shrink-0"
+                          >
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+                          </span>
+                        )}
                       </div>
                     </button>
-                    <Badge variant="neutral" className="shrink-0">
-                      {meta.label}
+                    <Badge variant={isUnseen ? 'accent' : 'neutral'} className="shrink-0">
+                      {typeBadgeLabel}
                     </Badge>
                   </div>
 
@@ -901,15 +1074,12 @@ export function StudioTab({ notebookId }: StudioTabProps) {
 
       {/* Modal 1: Deep Report Configuration */}
       <Dialog open={openModal === 'report'} onOpenChange={(v) => !v && setOpenModal(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md" data-testid="studio-report-modal">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <FileText className="h-[18px] w-[18px] text-accent" aria-hidden="true" />
-              新建深度研读报告（两阶段）
+            <DialogTitle className="flex items-center gap-2.5">
+              <StudioKindIcon kind="report" size="sm" />
+              新建深度研读报告
             </DialogTitle>
-            <DialogDescription>
-              基于当前勾选的 {selectedSourceIds.length} 份来源先生成结构化大纲，审阅修改后再逐节流式撰写带引用报告。
-            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3.5 text-[13.5px]">
             <div>
@@ -928,27 +1098,31 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             </div>
             <div>
               <label
-                htmlFor="studio-report-instruction"
+                htmlFor="studio-report-focus"
                 className="mb-1.5 block font-medium text-foreground"
               >
-                分析侧重与写作指令（可选）
+                侧重内容（可选）
               </label>
               <textarea
-                id="studio-report-instruction"
+                id="studio-report-focus"
                 rows={3}
-                value={reportInstruction}
-                onChange={(e) => setReportInstruction(e.target.value)}
+                value={reportFocus}
+                onChange={(e) => setReportFocus(e.target.value)}
                 placeholder="例如：重点关注核心指标对比、成本效益与风险落地建议（可留空）"
                 className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               />
             </div>
+
+            <ModalSourcePicker
+              sources={allSources}
+              selectedIds={modalSourceIds}
+              open={sourcePickerOpen}
+              onToggleOpen={() => setSourcePickerOpen((v) => !v)}
+              onChangeSelected={setModalSourceIds}
+            />
+
             <label className="flex items-center justify-between rounded-xl border border-border bg-canvas/70 px-3.5 py-2.5 cursor-pointer">
-              <div>
-                <div className="font-medium text-foreground">开启严苛核查模式</div>
-                <div className="text-[12px] text-muted-foreground">
-                  撰写结束后自动审计全部断言与原文出处蕴含关系
-                </div>
-              </div>
+              <div className="font-medium text-foreground">开启严苛核查模式</div>
               <Switch
                 checked={reportStrictVerify}
                 onCheckedChange={setReportStrictVerify}
@@ -960,56 +1134,34 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             <Button variant="ghost" onClick={() => setOpenModal(null)}>
               取消
             </Button>
-            <Button
-              disabled={outlineMutation.isPending}
-              onClick={() => void handleStartReportOutline()}
-            >
-              {outlineMutation.isPending && (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              )}
-              生成阶段一大纲
-            </Button>
+            <Button onClick={() => void handleStartReport()}>开始生成报告</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Modal 2: Presentation Deck PPT Configuration */}
       <Dialog open={openModal === 'deck'} onOpenChange={(v) => !v && setOpenModal(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md" data-testid="studio-deck-modal">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Presentation className="h-[18px] w-[18px] text-warning" aria-hidden="true" />
+            <DialogTitle className="flex items-center gap-2.5">
+              <StudioKindIcon kind="deck" size="sm" />
               生成演示文稿 PPT
             </DialogTitle>
-            <DialogDescription>
-              基于当前勾选的 {selectedSourceIds.length} 份来源逐页推送 16:9 幻灯片，支持即时微调与原生 <code>.pptx</code> 导出。
-            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3.5 text-[13.5px]">
-            <div>
-              <label htmlFor="studio-deck-title" className="mb-1.5 block font-medium text-foreground">
-                演示文稿主题
-              </label>
-              <Input
-                id="studio-deck-title"
-                value={deckTitle}
-                onChange={(e) => setDeckTitle(e.target.value)}
-                placeholder="例如：季度技术评审汇报（留空将自动按来源命名）"
-              />
-            </div>
             <div className="grid grid-cols-3 gap-2.5">
               <div className="col-span-2">
                 <label
-                  htmlFor="studio-deck-audience"
+                  htmlFor="studio-deck-title"
                   className="mb-1.5 block font-medium text-foreground"
                 >
-                  目标受众（可选）
+                  演示文稿主题
                 </label>
                 <Input
-                  id="studio-deck-audience"
-                  value={deckAudience}
-                  onChange={(e) => setDeckAudience(e.target.value)}
-                  placeholder="如技术管理层 / 评审专家（可留空）"
+                  id="studio-deck-title"
+                  value={deckTitle}
+                  onChange={(e) => setDeckTitle(e.target.value)}
+                  placeholder="例如：季度技术评审汇报（留空自动命名）"
                 />
               </div>
               <div>
@@ -1044,18 +1196,40 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 />
               </div>
             </div>
-            {deckCountError ? (
+            {deckCountError && (
               <p role="alert" className="text-[12px] text-destructive">
                 {deckCountError}
               </p>
-            ) : (
-              <p className="text-[12px] text-muted-foreground">
-                支持自由输入 3–30 页，受众与主题留空均可直接生成。
-              </p>
             )}
+
+            <div>
+              <label
+                htmlFor="studio-deck-focus"
+                className="mb-1.5 block font-medium text-foreground"
+              >
+                侧重内容（可选）
+              </label>
+              <textarea
+                id="studio-deck-focus"
+                rows={2}
+                value={deckFocus}
+                onChange={(e) => setDeckFocus(e.target.value)}
+                placeholder="例如：重点讲解核心原理、关键实验数据与对比结论（可留空）"
+                className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+              />
+            </div>
+
+            <ModalSourcePicker
+              sources={allSources}
+              selectedIds={modalSourceIds}
+              open={sourcePickerOpen}
+              onToggleOpen={() => setSourcePickerOpen((v) => !v)}
+              onChangeSelected={setModalSourceIds}
+            />
+
             <div>
               <label className="mb-1.5 block font-medium text-foreground">
-                版式主题配色（同步应用于导出 .pptx）
+                版式主题配色
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {Object.values(DECK_THEMES).map((t) => (
@@ -1094,31 +1268,26 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             <Button variant="ghost" onClick={() => setOpenModal(null)}>
               取消
             </Button>
-            <Button onClick={() => void handleStartDeck()}>开始流式生成 PPT</Button>
+            <Button onClick={() => void handleStartDeck()}>开始生成 PPT</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Modal 3: Dedicated Concept / Flashcard / Mindmap Configuration */}
+      {/* Modal 3: Dedicated Concept / Quiz / Mindmap Configuration */}
       {(() => {
         const directMode: DirectCardsLauncherKind | null =
-          openModal === 'concept' || openModal === 'flashcard' || openModal === 'mindmap'
+          openModal === 'concept' || openModal === 'quiz' || openModal === 'mindmap'
             ? openModal
             : null;
         const modalMeta = directMode ? CARDS_MODAL_META[directMode] : null;
-        const ModalIcon = modalMeta?.icon ?? LayoutGrid;
         return (
           <Dialog open={Boolean(directMode)} onOpenChange={(v) => !v && setOpenModal(null)}>
             <DialogContent className="max-w-md" data-testid="studio-direct-cards-modal">
               <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <ModalIcon
-                    className={cn('h-[18px] w-[18px]', modalMeta?.color)}
-                    aria-hidden="true"
-                  />
+                <DialogTitle className="flex items-center gap-2.5">
+                  {directMode && <StudioKindIcon kind={directMode} size="sm" />}
                   {modalMeta?.title}
                 </DialogTitle>
-                <DialogDescription>{modalMeta?.desc}</DialogDescription>
               </DialogHeader>
               <div className="space-y-3.5 text-[13.5px]">
                 <div className="grid grid-cols-3 gap-2.5">
@@ -1156,16 +1325,17 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                         }
                       }}
                       onBlur={() => {
-                        if (!modalMeta) return;
+                        if (!modalMeta || !directMode) return;
+                        const minCount = directMode === 'mindmap' ? 2 : 1;
                         const { error } = parseValidatedRange(
                           cardsCountText,
-                          3,
+                          minCount,
                           20,
                           modalMeta.countLabel
                         );
                         setCardsCountError(error);
                       }}
-                      placeholder="3–20"
+                      placeholder={directMode === 'mindmap' ? '2–20' : '1–20'}
                       aria-invalid={Boolean(cardsCountError)}
                       className={cn(
                         'font-mono tabular-nums',
@@ -1179,6 +1349,75 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     {cardsCountError}
                   </p>
                 )}
+
+                {directMode === 'quiz' && (
+                  <div>
+                    <label className="mb-1.5 block font-medium text-foreground">
+                      出题题型（可多选）
+                    </label>
+                    <div
+                      data-testid="quiz-type-selector"
+                      className="grid grid-cols-3 gap-2"
+                    >
+                      {QUIZ_TYPE_OPTIONS.map((opt) => {
+                        const checked = quizQuestionTypes.includes(opt.id);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`quiz-type-toggle-${opt.id}`}
+                            aria-pressed={checked}
+                            onClick={() => {
+                              setQuizQuestionTypes((prev) => {
+                                if (prev.includes(opt.id)) {
+                                  if (prev.length === 1) {
+                                    pushToast('至少保留一种出题题型', 'warning');
+                                    return prev;
+                                  }
+                                  return prev.filter((t) => t !== opt.id);
+                                }
+                                return [...prev, opt.id];
+                              });
+                            }}
+                            className={cn(
+                              'flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer',
+                              checked
+                                ? 'border-accent bg-accent-soft/80 text-accent shadow-subtle'
+                                : 'border-border bg-canvas text-secondary-foreground hover:bg-muted'
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="studio-cards-focus"
+                    className="mb-1.5 block font-medium text-foreground"
+                  >
+                    侧重内容（可选）
+                  </label>
+                  <textarea
+                    id="studio-cards-focus"
+                    rows={2}
+                    value={cardsFocus}
+                    onChange={(e) => setCardsFocus(e.target.value)}
+                    placeholder={modalMeta?.focusPlaceholder}
+                    className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+                  />
+                </div>
+
+                <ModalSourcePicker
+                  sources={allSources}
+                  selectedIds={modalSourceIds}
+                  open={sourcePickerOpen}
+                  onToggleOpen={() => setSourcePickerOpen((v) => !v)}
+                  onChangeSelected={setModalSourceIds}
+                />
               </div>
               <DialogFooter>
                 <Button variant="ghost" onClick={() => setOpenModal(null)}>
@@ -1187,7 +1426,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 <Button
                   onClick={() => directMode && void handleStartCardsOrMindmap(directMode)}
                 >
-                  {modalMeta?.submitLabel ?? '开始流式生成'}
+                  {modalMeta?.submitLabel ?? '开始生成'}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -1201,7 +1440,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           <DialogHeader>
             <DialogTitle>确认删除 Studio 产物</DialogTitle>
             <DialogDescription>
-              将移除产物「{deleteTarget?.title}」（<code>{deleteTarget?.rel_path}</code>）及其关联元数据，是否继续？
+              将移除产物「{deleteTarget?.title}」及其关联元数据，是否继续？
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

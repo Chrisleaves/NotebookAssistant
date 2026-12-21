@@ -788,7 +788,8 @@ export interface DeckSchema {
 
 export interface DeckGenerateRequest {
   title: string;
-  audience: string;
+  audience?: string;
+  focus?: string;
   slide_count: number;
   theme_preset: DeckThemePreset;
   source_ids: string[];
@@ -841,8 +842,9 @@ export type DeckSseEvent =
     }
   | { event: 'error'; data: { code: string; message: string; retryable: boolean } };
 
-// ③ Knowledge Cards & Mindmap
-export type CardsMode = 'concept' | 'flashcard' | 'compare' | 'mindmap';
+// ③ Knowledge Cards, Quiz & Mindmap
+export type CardsMode = 'concept' | 'flashcard' | 'compare' | 'quiz' | 'mindmap';
+export type QuizQuestionType = 'single_choice' | 'multiple_choice' | 'fill_blank';
 
 export interface CardItem {
   id: string;
@@ -853,11 +855,14 @@ export interface CardItem {
   citations: StudioCitation[];
   dimension?: string;
   values?: Record<string, string>;
+  question_type?: QuizQuestionType | null;
+  options?: string[];
+  correct_answers?: string[];
 }
 
 export interface CardsSchema {
   schema_version: number;
-  mode: 'concept' | 'flashcard' | 'compare';
+  mode: 'concept' | 'flashcard' | 'compare' | 'quiz';
   title: string;
   source_ids: string[];
   items: CardItem[];
@@ -882,7 +887,9 @@ export interface MindmapSchema {
 export interface CardsGenerateRequest {
   mode: CardsMode;
   title: string;
+  focus?: string;
   count: number;
+  question_types?: QuizQuestionType[];
   source_ids: string[];
 }
 

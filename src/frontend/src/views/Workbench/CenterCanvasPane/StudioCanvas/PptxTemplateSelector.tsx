@@ -154,18 +154,13 @@ export function PptxTemplateSelector({
           )}
         </div>
 
-        {selectedTemplate ? (
+        {selectedTemplate && (
           <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
             <Badge variant="accent" className="py-0 text-[12px]">
               套用母版
             </Badge>
-            <span className="truncate font-mono">{selectedTemplate.rel_path}</span>
-            <span>· 保留母版背景/页眉页脚与 Logo</span>
+            <span className="truncate font-mono">{selectedTemplate.name}</span>
           </div>
-        ) : (
-          <p className="text-[12px] text-muted-foreground">
-            导入学校或企业 `.pptx` 母版后，导出将自动保留母版背景与版式装饰（仅存放在当前本 `studio/templates/`）。
-          </p>
         )}
       </div>
     );

@@ -317,9 +317,10 @@ async def generate_deck_stream(
     notebook_root: Path,
     gateway: ProviderGateway,
     title: str,
-    audience: str,
-    slide_count: int,
-    theme_preset: str,
+    audience: str = "",
+    focus: str = "",
+    slide_count: int = 10,
+    theme_preset: str = "clean-editorial",
     source_ids: list[str],
     zero_loss_token_limit: int = 48000,
     pricing_overrides: dict[str, dict[str, float]] | None = None,
@@ -348,11 +349,13 @@ async def generate_deck_stream(
         },
     )
 
+    focus_text = focus.strip()
+    audience_text = audience.strip()
     packed = await _pack_deck_evidence(
         db=db,
         gateway=gateway,
         source_ids=source_ids,
-        query=f"{title} {audience}",
+        query=" ".join(part for part in (title, focus_text, audience_text) if part),
         zero_loss_token_limit=zero_loss_token_limit,
         use_llm_nav=False,
     )
@@ -368,13 +371,18 @@ async def generate_deck_stream(
         return
 
     deck_title = title.strip() or "演示文稿汇报"
+    focus_line = f"侧重内容与重点方向：{focus_text}\n" if focus_text else ""
+    audience_line = f"目标受众：{audience_text}\n" if audience_text else ""
     user_prompt = (
         f"演示文稿标题：{deck_title}\n"
-        f"目标受众：{audience.strip() or '通用专业受众'}\n"
+        f"{focus_line}"
+        f"{audience_line}"
         f"期望页数：{safe_count} 页\n"
         f"配色主题：{safe_theme}\n\n"
         f"{packed.context_text}\n\n"
-        f"请严格基于上述来源原文生成 {safe_count} 页高质量、低幻觉的 DeckSchema JSON。"
+        f"请严格基于上述来源原文"
+        f"{'并紧扣侧重内容方向，' if focus_text else ''}"
+        f"生成 {safe_count} 页高质量、低幻觉的 DeckSchema JSON。"
     )
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": DECK_SYSTEM_PROMPT},

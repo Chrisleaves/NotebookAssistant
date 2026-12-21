@@ -5,7 +5,6 @@ import {
   BookmarkPlus,
   ChevronsDownUp,
   ChevronsUpDown,
-  GitBranch,
   ListTree,
   Loader2,
   Maximize2,
@@ -29,6 +28,7 @@ import {
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+import { StudioKindIcon } from '@/components/StudioKindIcon';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -63,16 +63,16 @@ interface TreeEdge {
   branchIndex: number;
 }
 
-const NODE_H_GAP = 64;
-const NODE_V_GAP = 22;
+const NODE_H_GAP = 68;
+const NODE_V_GAP = 26;
 
 const BRANCH_COLORS = [
-  '#2563EB',
-  '#059669',
-  '#D97706',
-  '#7C3AED',
-  '#E11D48',
-  '#0891B2',
+  '#47728A',
+  '#2B7B6F',
+  '#C47C2C',
+  '#6C5CA8',
+  '#B8546B',
+  '#3B7E8C',
 ];
 
 function countDescendants(node: MindmapNode): number {
@@ -86,10 +86,15 @@ function collectBranchIds(node: MindmapNode, out: string[] = []): string[] {
 }
 
 function estimateNodeSize(node: MindmapNode, depth: number): { width: number; height: number } {
-  const baseWidth = depth === 0 ? 220 : depth === 1 ? 210 : 236;
-  const charLines = Math.max(1, Math.ceil(node.label.length / (depth === 0 ? 13 : 16)));
-  const hasCites = node.citations.length > 0;
-  const height = Math.max(depth === 0 ? 54 : 44, charLines * 18 + (hasCites ? 34 : 18));
+  const baseWidth = depth === 0 ? 228 : depth === 1 ? 220 : 244;
+  const charsPerLine = depth === 0 ? 12 : 14;
+  const charLines = Math.max(1, Math.ceil(node.label.length / charsPerLine));
+  const citeCount = Math.min(2, node.citations.length);
+  const citeRows = citeCount > 0 ? citeCount : 0;
+  const height = Math.max(
+    depth === 0 ? 60 : 50,
+    charLines * 22 + citeRows * 28 + (citeRows > 0 ? 24 : 20)
+  );
   return { width: baseWidth, height };
 }
 
@@ -187,8 +192,8 @@ function computeMindmapLayout(
   return {
     nodes,
     edges,
-    canvasWidth: Math.max(820, maxX + 96),
-    canvasHeight: Math.max(480, maxY + 96),
+    canvasWidth: Math.max(420, maxX + 96),
+    canvasHeight: Math.max(280, maxY + 96),
   };
 }
 
@@ -246,9 +251,15 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     null
   );
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+  const initCollapsedKeyRef = useRef<string | null>(null);
   const autoFittedKeyRef = useRef<string | null>(null);
   const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
   const panRafRef = useRef<number | null>(null);
+
+  zoomRef.current = zoom;
+  panRef.current = pan;
 
   useEffect(() => {
     return () => {
@@ -262,6 +273,46 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     streamState?.artifactId ||
     detailQuery.data?.id ||
     (resolvedId.startsWith('draft_') ? undefined : resolvedId);
+
+  // Default ALL branches collapsed on initial load so user unfolds progressively
+  useEffect(() => {
+    if (!mindmap?.root || isStreaming) return;
+    const initKey = `${activeArtifactId || tabId}:${mindmap.title || ''}`;
+    if (initCollapsedKeyRef.current === initKey) return;
+    initCollapsedKeyRef.current = initKey;
+    const allCollapsed: Record<string, boolean> = {};
+    for (const id of collectBranchIds(mindmap.root)) {
+      allCollapsed[id] = true;
+    }
+    setCollapsedMap(allCollapsed);
+  }, [mindmap, isStreaming, activeArtifactId, tabId]);
+
+  // Direct mouse-wheel zoom anchored smoothly around the cursor pointer (no Ctrl required)
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = stageEl.getBoundingClientRect();
+      const curZoom = zoomRef.current;
+      const curPan = panRef.current;
+      const factor = e.deltaY > 0 ? 0.9 : 1.11;
+      const nextZoom = Number(Math.min(2.2, Math.max(0.35, curZoom * factor)).toFixed(2));
+      if (nextZoom === curZoom) return;
+
+      const pointerX = e.clientX - rect.left;
+      const pointerY = e.clientY - rect.top;
+      const ratio = nextZoom / curZoom;
+      const nextPan = {
+        x: Math.round(pointerX - (pointerX - curPan.x) * ratio),
+        y: Math.round(pointerY - (pointerY - curPan.y) * ratio),
+      };
+      setZoom(nextZoom);
+      setPan(nextPan);
+    };
+    stageEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => stageEl.removeEventListener('wheel', onWheel);
+  }, [mindmap]);
 
   const promoteMutation = useMutation({
     mutationFn: () => {
@@ -304,8 +355,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   const handleCollapseAll = () => {
     if (!mindmap?.root) return;
     const next: Record<string, boolean> = {};
-    for (const ch of mindmap.root.children) {
-      if (ch.children.length > 0) next[ch.id] = true;
+    for (const id of collectBranchIds(mindmap.root)) {
+      next[id] = true;
     }
     setCollapsedMap(next);
   };
@@ -322,23 +373,24 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       setPan({ x: 0, y: 0 });
       return;
     }
-    const pad = 28;
+    const pad = 40;
     const availW = Math.max(240, stageEl.clientWidth - pad);
     const availH = Math.max(200, stageEl.clientHeight - pad);
     const rawFit = Math.min(availW / layout.canvasWidth, availH / layout.canvasHeight, 1);
     const nextZoom = Number(Math.max(0.35, Math.min(1, rawFit)).toFixed(2));
     const scaledH = layout.canvasHeight * nextZoom;
     const scaledW = layout.canvasWidth * nextZoom;
-    const nextX = scaledW < stageEl.clientWidth ? Math.round((stageEl.clientWidth - scaledW) / 2) : 0;
-    const nextY = scaledH < stageEl.clientHeight ? Math.round((stageEl.clientHeight - scaledH) / 2) : 0;
+    const nextX = scaledW < stageEl.clientWidth ? Math.round((stageEl.clientWidth - scaledW) / 2) : 20;
+    const nextY = scaledH < stageEl.clientHeight ? Math.round((stageEl.clientHeight - scaledH) / 2) : 20;
     setZoom(nextZoom);
     setPan({ x: nextX, y: nextY });
   }, [layout]);
 
-  // Auto-fit once when a mindmap finishes loading so child branches aren't clipped off-screen
+  // Center once after initial collapsed layout is ready
   useEffect(() => {
-    if (!layout || isStreaming) return;
-    const fitKey = `${activeArtifactId || tabId}:${mindmap?.title || ''}`;
+    if (!layout || isStreaming || !mindmap?.root) return;
+    const fitKey = `${activeArtifactId || tabId}:${mindmap.title || ''}`;
+    if (initCollapsedKeyRef.current !== fitKey) return;
     if (autoFittedKeyRef.current === fitKey) return;
     autoFittedKeyRef.current = fitKey;
     if (typeof requestAnimationFrame === 'function') {
@@ -346,7 +398,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       return () => cancelAnimationFrame(id);
     }
     fitToStage();
-  }, [layout, isStreaming, activeArtifactId, tabId, mindmap?.title, fitToStage]);
+  }, [layout, isStreaming, activeArtifactId, tabId, mindmap, fitToStage]);
 
   const handleResetView = () => {
     fitToStage();
@@ -391,7 +443,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       {/* Toolbar */}
       <div className="flex min-h-10 flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
-          <GitBranch className="h-4 w-4 shrink-0 text-violet-500" strokeWidth={1.6} aria-hidden="true" />
+          <StudioKindIcon kind="mindmap" size="xs" />
           <span className="truncate text-xs font-semibold text-foreground">
             {mindmap?.title || '思维导图'}
           </span>
@@ -417,7 +469,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             variant="ghost"
             onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.15).toFixed(2))))}
             aria-label="缩小导图"
-            title="缩小"
+            title="缩小（也可直接滚轮缩放）"
           >
             <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -427,9 +479,9 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           <Button
             size="icon-sm"
             variant="ghost"
-            onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
             aria-label="放大导图"
-            title="放大"
+            title="放大（也可直接滚轮缩放）"
           >
             <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -458,8 +510,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             size="icon-sm"
             variant="ghost"
             onClick={handleCollapseAll}
-            aria-label="折叠二级分支"
-            title="折叠分支"
+            aria-label="收起全部分支"
+            title="全部收起"
           >
             <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -468,7 +520,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             variant="ghost"
             onClick={() => setShowOutline((v) => !v)}
             aria-label="切换树形大纲侧栏"
-            title="树形大纲视图（无障碍导航）"
+            title="树形大纲视图"
             className={cn(showOutline && 'bg-accent-soft text-accent')}
           >
             <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
@@ -521,7 +573,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
         </div>
       )}
 
-      {/* Main Split: Optional Outline + Interactive Zoom/Pan Mindmap Canvas */}
+      {/* Main Split: Optional Outline + Free-Pan / Wheel-Zoom Interactive Canvas */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showOutline && mindmap?.root && (
           <aside className="w-60 shrink-0 overflow-y-auto border-r border-border bg-sidebar/75 p-2.5">
@@ -536,7 +588,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           ref={stageRef}
           data-testid="mindmap-stage"
           onMouseDown={(e) => {
-            if ((e.target as HTMLElement).closest('button')) return;
+            if (e.button !== 0) return;
+            if ((e.target as HTMLElement).closest('button, [data-mindmap-node="true"]')) return;
             draggingRef.current = {
               startX: e.clientX,
               startY: e.clientY,
@@ -588,14 +641,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
               pendingPanRef.current = null;
             }
           }}
-          onWheel={(e) => {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              const delta = e.deltaY > 0 ? -0.1 : 0.1;
-              setZoom((z) => Math.min(2, Math.max(0.35, Number((z + delta).toFixed(2)))));
-            }
-          }}
-          className="relative flex-1 overflow-auto cursor-grab active:cursor-grabbing select-none"
+          className="relative flex-1 overflow-hidden cursor-grab active:cursor-grabbing select-none"
           style={{
             backgroundImage:
               'radial-gradient(hsl(var(--border-strong) / 0.45) 1px, transparent 1px)',
@@ -604,11 +650,12 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
         >
           {layout && (
             <div
-              className="relative origin-top-left transition-transform duration-75"
+              className="relative origin-top-left"
               style={{
                 width: layout.canvasWidth,
                 height: layout.canvasHeight,
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                willChange: 'transform',
               }}
             >
               {/* Bezier Connector Layer */}
@@ -627,14 +674,14 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                       d={`M ${edge.fromX} ${edge.fromY} C ${midX} ${edge.fromY}, ${midX} ${edge.toY}, ${edge.toX} ${edge.toY}`}
                       fill="none"
                       stroke={stroke}
-                      strokeOpacity={0.55}
                       strokeWidth={2}
+                      className="mindmap-edge-animated"
                     />
                   );
                 })}
               </svg>
 
-              {/* Interactive HTML Node Cards */}
+              {/* Interactive HTML Node Cards with Smooth Expand/Reflow Animation */}
               {layout.nodes.map((item) => {
                 const { node, depth, x, y, width, height, collapsed, hiddenDescendantCount, branchIndex } =
                   item;
@@ -647,6 +694,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                 return (
                   <div
                     key={node.id}
+                    data-mindmap-node="true"
                     data-testid={`mindmap-node-${node.id}`}
                     onClick={() => setSelectedNodeId(node.id)}
                     style={{
@@ -657,7 +705,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                       borderLeftColor: depth > 0 ? accent : undefined,
                     }}
                     className={cn(
-                      'absolute flex flex-col justify-center rounded-lg border px-3 py-2 text-left transition-shadow cursor-pointer',
+                      'mindmap-node-animated absolute flex flex-col justify-center rounded-xl border px-3.5 py-2.5 text-left cursor-pointer',
                       depth === 0
                         ? 'border-accent bg-accent text-accent-foreground shadow-popover'
                         : 'border-border border-l-[3px] bg-elevated text-foreground shadow-subtle hover:border-border-strong',
@@ -669,10 +717,10 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                       className={cn(
                         'leading-snug',
                         depth === 0
-                          ? 'text-xs font-bold'
+                          ? 'text-[14px] font-bold'
                           : depth === 1
-                            ? 'text-xs font-semibold'
-                            : 'text-[12.5px] font-medium'
+                            ? 'text-[13.5px] font-semibold'
+                            : 'text-[13px] font-medium'
                       )}
                     >
                       {node.label}
@@ -695,17 +743,22 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                       </div>
                     )}
 
-                    {/* Expand / Collapse Branch Toggle */}
-                    {hasChildren && depth > 0 && (
+                    {/* Expand / Collapse Branch Toggle (including Root node!) */}
+                    {hasChildren && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           toggleCollapse(node.id);
                         }}
-                        aria-label={collapsed ? `展开 ${node.label}` : `折叠 ${node.label}`}
+                        aria-label={collapsed ? `展开 ${node.label}` : `收起 ${node.label}`}
                         data-testid={`mindmap-toggle-${node.id}`}
-                        className="absolute -right-3 top-1/2 flex h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-elevated px-1 font-mono text-[12px] font-semibold text-secondary-foreground shadow-subtle hover:border-accent hover:text-accent cursor-pointer"
+                        className={cn(
+                          'absolute -right-3.5 top-1/2 flex h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full border px-1.5 font-mono text-[11.5px] font-semibold shadow-subtle transition-all hover:scale-105 cursor-pointer',
+                          collapsed
+                            ? 'border-accent bg-elevated text-accent hover:bg-accent hover:text-accent-foreground'
+                            : 'border-border bg-elevated text-secondary-foreground hover:border-accent hover:text-accent'
+                        )}
                       >
                         {collapsed ? (
                           <span className="inline-flex items-center gap-0.5">
@@ -739,7 +792,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
               ))
             ) : (
               <span className="text-[12px] text-muted-foreground">
-                根节点 / 分组标题（点击子节点出处徽标可精准定位原文档）
+                滚轮缩放画布 · 拖拽空白平移 · 点击节点 + 展开分支
               </span>
             )}
           </div>

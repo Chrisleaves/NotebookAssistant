@@ -333,7 +333,7 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     expect(useWorkbenchStore.getState().targetCitation?.document_id).toBe('doc_cost_docx');
   });
 
-  it('renders CardsWall with 3D flashcard flip, concept grid (without compare matrix), and citation jump', async () => {
+  it('renders CardsWall in single centered 3D lift-flip concept card mode (zero tags, prev/next arrows, enlarged progress bar, citation jump)', async () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <CardsWall
@@ -345,29 +345,101 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
       </QueryClientProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId('flashcard-card_01')).toBeInTheDocument();
-    });
+    const card = await screen.findByTestId('concept-single-card');
+    expect(screen.getByTestId('concept-flashcard-stage')).toBeInTheDocument();
+    // Zero tag pills / tag filter bar on concept flashcard view
+    expect(screen.queryByPlaceholderText(/筛选卡片或标签/)).not.toBeInTheDocument();
+    expect(card.textContent).not.toContain('#高可用');
 
-    const card = screen.getByTestId('flashcard-card_01');
+    // Silky decoupled lift + flip on click
     expect(card).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(card);
     expect(card).toHaveAttribute('aria-pressed', 'true');
     expect(card.className).toContain('is-flipped');
+    expect(card.parentElement?.className).toContain('lift-arc-a');
 
-    // Cross-document comparison matrix tab has been removed
-    expect(screen.queryByRole('tab', { name: /对比矩阵/ })).not.toBeInTheDocument();
-
-    // Switch to concept card grid and verify citation jump
-    fireEvent.click(screen.getByRole('tab', { name: /概念卡/ }));
-    expect(screen.queryByTestId('flashcard-card_01')).not.toBeInTheDocument();
-
+    // Citation jump on back face
     const citeBtn = screen.getAllByRole('button', { name: /跳转至出处/ })[0];
     fireEvent.click(citeBtn);
     expect(useWorkbenchStore.getState().targetCitation?.document_id).toBe('doc_arch_pdf');
+
+    // Bottom enlarged progressbar & left/right arrows switch cards cleanly
+    expect(screen.getByTestId('flashcard-progress-label').textContent).toMatch(/^1 \/ \d+/);
+    fireEvent.click(screen.getByTestId('flashcard-next-btn'));
+    expect(screen.getByTestId('flashcard-progress-label').textContent).toMatch(/^2 \/ \d+/);
+    // Switching resets card to front face
+    expect(screen.getByTestId('concept-single-card')).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByTestId('flashcard-prev-btn'));
+    expect(screen.getByTestId('flashcard-progress-label').textContent).toMatch(/^1 \/ \d+/);
   });
 
-  it('renders MindmapView with branch collapse/expand and node citation jump', async () => {
+  it('renders interactive non-card AI Quiz view supporting single choice, multi choice, fill-blank and auto grading', async () => {
+    let quizArtifactId = '';
+    await streamCardsGenerate(
+      'nb_01JF0A11',
+      { mode: 'quiz', title: '架构综合自测', count: 3, source_ids: ['doc_arch_pdf'] },
+      (evt) => {
+        if (evt.event === 'done') quizArtifactId = evt.data.artifact_id;
+      }
+    );
+    expect(quizArtifactId).toBeTruthy();
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <CardsWall
+          notebookId="nb_01JF0A11"
+          tabId={quizArtifactId}
+          artifactId={quizArtifactId}
+          relPath="studio/cards/架构综合自测.cards.json"
+        />
+      </QueryClientProvider>
+    );
+
+    const sheet = await screen.findByTestId('quiz-sheet-view');
+    expect(sheet).toBeInTheDocument();
+    // Non-card quiz view has NO flip card
+    expect(screen.queryByTestId('concept-single-card')).not.toBeInTheDocument();
+
+    const detail = await getStudioArtifact('nb_01JF0A11', quizArtifactId);
+    const items = (detail.content as { items: Array<{ id: string }> }).items;
+    expect(items).toHaveLength(3);
+
+    // Single-question navigable Quiz: Q1 -> next -> Q2 -> next -> Q3 -> submit
+    expect(screen.getByTestId(`quiz-question-${items[0].id}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`quiz-question-${items[1].id}`)).not.toBeInTheDocument();
+
+    // Answer Q1 (single_choice -> B correct)
+    fireEvent.click(screen.getByTestId(`quiz-option-${items[0].id}-B`));
+    fireEvent.click(screen.getByTestId('quiz-next-btn'));
+
+    // Answer Q2 (multiple_choice -> A,B,C correct)
+    fireEvent.click(screen.getByTestId(`quiz-option-${items[1].id}-A`));
+    fireEvent.click(screen.getByTestId(`quiz-option-${items[1].id}-B`));
+    fireEvent.click(screen.getByTestId(`quiz-option-${items[1].id}-C`));
+    fireEvent.click(screen.getByTestId('quiz-next-btn'));
+
+    // Answer Q3 (fill_blank -> wrong "99")
+    fireEvent.change(screen.getByTestId(`quiz-fill-input-${items[2].id}`), {
+      target: { value: '99' },
+    });
+
+    fireEvent.click(screen.getByTestId('quiz-submit-btn'));
+    const summary = await screen.findByTestId('quiz-score-summary');
+    expect(summary).toHaveTextContent('67%');
+    expect(screen.getByTestId(`quiz-result-${items[2].id}`)).toHaveTextContent('回答错误');
+    expect(screen.getByTestId('quiz-explanation-box')).toBeInTheDocument();
+
+    // Navigate back to Q1 via left arrow and verify Q1 result badge
+    fireEvent.click(screen.getByTestId('quiz-prev-btn'));
+    fireEvent.click(screen.getByTestId('quiz-prev-btn'));
+    expect(screen.getByTestId(`quiz-result-${items[0].id}`)).toHaveTextContent('回答正确');
+
+    // Retry resets submitted state
+    fireEvent.click(screen.getByTestId('quiz-retry-btn'));
+    expect(screen.queryByTestId('quiz-score-summary')).not.toBeInTheDocument();
+  });
+
+  it('renders MindmapView fully collapsed by default, unfolds branches progressively, and zooms directly on wheel', async () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <MindmapView
@@ -379,21 +451,30 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
       </QueryClientProvider>
     );
 
+    // Initial load: root is visible and all branches are collapsed
     await waitFor(() => {
-      expect(screen.getByTestId('mindmap-node-mm_ha_sla')).toBeInTheDocument();
+      expect(screen.getByTestId('mindmap-node-mm_root')).toBeInTheDocument();
     });
-
-    // Collapse branch mm_ha -> hides child mm_ha_sla
-    fireEvent.click(screen.getByTestId('mindmap-toggle-mm_ha'));
+    expect(screen.queryByTestId('mindmap-node-mm_ha')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mindmap-node-mm_ha_sla')).not.toBeInTheDocument();
 
-    // Expand again -> restores child
+    // Unfold root -> reveals Level-1 branch mm_ha (still collapsed)
+    fireEvent.click(screen.getByTestId('mindmap-toggle-mm_root'));
+    expect(screen.getByTestId('mindmap-node-mm_ha')).toBeInTheDocument();
+    expect(screen.queryByTestId('mindmap-node-mm_ha_sla')).not.toBeInTheDocument();
+
+    // Unfold mm_ha -> reveals Level-2 child mm_ha_sla
     fireEvent.click(screen.getByTestId('mindmap-toggle-mm_ha'));
     expect(screen.getByTestId('mindmap-node-mm_ha_sla')).toBeInTheDocument();
 
-    // Zoom in updates percentage
-    fireEvent.click(screen.getByRole('button', { name: '放大导图' }));
-    expect(screen.getByText('115%')).toBeInTheDocument();
+    // Collapse mm_ha again -> hides child
+    fireEvent.click(screen.getByTestId('mindmap-toggle-mm_ha'));
+    expect(screen.queryByTestId('mindmap-node-mm_ha_sla')).not.toBeInTheDocument();
+
+    // Direct wheel scroll (no Ctrl key) zooms the mindmap stage
+    const stage = screen.getByTestId('mindmap-stage');
+    fireEvent.wheel(stage, { deltaY: -120 });
+    expect(screen.getByText('111%')).toBeInTheDocument();
   });
 
   it('dedupes SSE vision_needed confirms and toggles scanned pages in VisionConfirmDialog', () => {

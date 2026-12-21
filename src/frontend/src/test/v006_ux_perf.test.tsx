@@ -183,21 +183,24 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
       </QueryClientProvider>
     );
 
-    // 1. Report modal defaults empty
+    // 1. Report modal defaults empty & includes 侧重内容 + 选择来源
     fireEvent.click(screen.getByTestId('studio-launch-report'));
     const reportTitleInput = (await screen.findByLabelText('报告标题')) as HTMLInputElement;
-    const reportInstInput = screen.getByLabelText('分析侧重与写作指令（可选）') as HTMLTextAreaElement;
+    const reportFocusInput = screen.getByLabelText('侧重内容（可选）') as HTMLTextAreaElement;
     expect(reportTitleInput.value).toBe('');
-    expect(reportInstInput.value).toBe('');
+    expect(reportFocusInput.value).toBe('');
+    expect(screen.getByTestId('studio-source-picker-toggle')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
-    // 2. PPT modal defaults empty + free numeric backspace/typing (3-30 range validated on blur)
+    // 2. PPT modal defaults empty (侧重内容 replaces 目标受众) + free numeric backspace/typing (3-30 range validated on blur)
     fireEvent.click(screen.getByTestId('studio-launch-deck'));
     const deckTitleInput = (await screen.findByLabelText('演示文稿主题')) as HTMLInputElement;
-    const deckAudienceInput = screen.getByLabelText('目标受众（可选）') as HTMLInputElement;
+    const deckFocusInput = screen.getByLabelText('侧重内容（可选）') as HTMLTextAreaElement;
     const slideCountInput = screen.getByLabelText('目标页数') as HTMLInputElement;
     expect(deckTitleInput.value).toBe('');
-    expect(deckAudienceInput.value).toBe('');
+    expect(deckFocusInput.value).toBe('');
+    expect(screen.queryByLabelText(/目标受众/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('studio-source-picker-toggle')).toBeInTheDocument();
 
     // Free backspace to empty without forced reset to 7/4
     fireEvent.change(slideCountInput, { target: { value: '' } });
@@ -212,9 +215,9 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     fireEvent.blur(slideCountInput);
     expect(screen.getByRole('alert')).toHaveTextContent('3–30');
 
-    // Fix to 12 and submit -> preflight catches missing API key BEFORE opening any draft tab
+    // Fix to 12 and submit -> preflight catches missing API key BEFORE starting background job or opening tabs
     fireEvent.change(slideCountInput, { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: '开始流式生成 PPT' }));
+    fireEvent.click(screen.getByRole('button', { name: '开始生成 PPT' }));
 
     await screen.findByTestId('api-key-missing-dialog');
     expect(useWorkbenchStore.getState().tabs).toHaveLength(0);

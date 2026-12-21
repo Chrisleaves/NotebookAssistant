@@ -7,19 +7,17 @@ import {
   ChevronLeft,
   ChevronRight,
   FlipHorizontal2,
-  LayoutGrid,
-  Layers,
   Loader2,
   RotateCcw,
-  Search,
   Square,
+  XCircle,
 } from 'lucide-react';
 import {
   getStudioArtifact,
   listStudioArtifacts,
   promoteArtifactToNote,
 } from '@/api/endpoints/studio';
-import type { CardItem, CardsSchema } from '@/api/types';
+import type { CardItem, CardsSchema, QuizQuestionType } from '@/api/types';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import {
@@ -27,7 +25,7 @@ import {
   resolveArtifactId,
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
-import { useContainerWidth } from '@/hooks/useContainerWidth';
+import { StudioKindIcon } from '@/components/StudioKindIcon';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -41,7 +39,67 @@ interface CardsWallProps {
   relPath: string;
 }
 
-type CardViewMode = 'concept' | 'flashcard';
+function normalizeTextAnswer(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[，。；：、！？,.!?;:（）()]/g, '');
+}
+
+function extractOptionKey(opt: string, fallbackIndex: number): string {
+  const m = opt.trim().match(/^([A-Fa-f])[.、．:：\s]/);
+  if (m) return m[1].toUpperCase();
+  return String.fromCharCode(65 + fallbackIndex);
+}
+
+function inferQuizType(item: CardItem): QuizQuestionType {
+  if (item.question_type) return item.question_type;
+  if (item.options && item.options.length > 0) {
+    return (item.correct_answers?.length ?? 0) > 1 ? 'multiple_choice' : 'single_choice';
+  }
+  return 'fill_blank';
+}
+
+function hasAnswer(val: string[] | string | undefined): boolean {
+  if (Array.isArray(val)) return val.length > 0;
+  return typeof val === 'string' && val.trim().length > 0;
+}
+
+function gradeQuizItem(item: CardItem, userAnswer: string[] | string | undefined): boolean {
+  const qType = inferQuizType(item);
+  const expected = (item.correct_answers || []).filter(Boolean);
+  if (expected.length === 0) return false;
+
+  if (qType === 'single_choice') {
+    const picked = Array.isArray(userAnswer) ? userAnswer[0] : userAnswer;
+    if (!picked) return false;
+    return expected.map((e) => e.trim().toUpperCase()).includes(picked.trim().toUpperCase());
+  }
+
+  if (qType === 'multiple_choice') {
+    const pickedArr = Array.isArray(userAnswer) ? userAnswer : userAnswer ? [userAnswer] : [];
+    const pickedSet = new Set(pickedArr.map((p) => p.trim().toUpperCase()));
+    const expectedSet = new Set(expected.map((e) => e.trim().toUpperCase()));
+    if (pickedSet.size !== expectedSet.size) return false;
+    for (const key of expectedSet) {
+      if (!pickedSet.has(key)) return false;
+    }
+    return true;
+  }
+
+  // fill_blank
+  const typed = typeof userAnswer === 'string' ? userAnswer : '';
+  const normTyped = normalizeTextAnswer(typed);
+  if (!normTyped) return false;
+  return expected.some((ans) => normalizeTextAnswer(ans) === normTyped);
+}
+
+const QUIZ_TYPE_LABEL: Record<QuizQuestionType, string> = {
+  single_choice: '单选题',
+  multiple_choice: '多选题',
+  fill_blank: '填空题',
+};
 
 export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallProps) {
   const queryClient = useQueryClient();
@@ -86,23 +144,102 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
     return streamState?.cards ?? null;
   }, [isStreaming, streamState?.cards, detailQuery.data?.content]);
 
-  const { ref: containerRef, width: containerWidth } = useContainerWidth(720);
-  const useTwoColCards = containerWidth >= 660;
-  const [viewMode, setViewMode] = useState<CardViewMode>('flashcard');
-  const [viewModeInitialized, setViewModeInitialized] = useState(false);
-  const [search, setSearch] = useState('');
-  const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
-  const [masteredIds, setMasteredIds] = useState<Record<string, boolean>>({});
-  const [focusDeckMode, setFocusDeckMode] = useState(false);
-  const [focusIdx, setFocusIdx] = useState(0);
+  const allItems = cardsData?.items ?? [];
 
+  // Determine whether this artifact is an Interactive AI Quiz (non-card, graded) or Concept Flashcards (centered single 3D card)
+  const isQuizMode = useMemo(() => {
+    if (cardsData?.mode === 'quiz') return true;
+    return allItems.some((item) => Boolean(item.question_type));
+  }, [cardsData?.mode, allItems]);
+
+  // --- Single Centered Flashcard State (Concept Mode) ---
+  const [cardIdx, setCardIdx] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const [liftArc, setLiftArc] = useState<'none' | 'a' | 'b'>('none');
+
+  // --- Single-Question Interactive Quiz State (Quiz Mode: Single / Multi / Fill-Blank) ---
+  const [quizIdx, setQuizIdx] = useState(0);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, string | string[]>>({});
+  const [quizSubmitted, setQuizSubmitted] = useState(false);
+
+  // Reset local state when switching artifact
   useEffect(() => {
-    if (cardsData && !viewModeInitialized) {
-      setViewMode(cardsData.mode === 'flashcard' ? 'flashcard' : 'concept');
-      setViewModeInitialized(true);
-    }
-  }, [cardsData, viewModeInitialized]);
+    setCardIdx(0);
+    setFlipped(false);
+    setLiftArc('none');
+    setQuizIdx(0);
+    setQuizAnswers({});
+    setQuizSubmitted(false);
+  }, [resolvedId]);
+
+  const safeIdx = Math.min(cardIdx, Math.max(0, allItems.length - 1));
+  const currentCard: CardItem | undefined = allItems[safeIdx];
+
+  const safeQuizIdx = Math.min(quizIdx, Math.max(0, allItems.length - 1));
+  const currentQuestion: CardItem | undefined = allItems[safeQuizIdx];
+
+  const handleFlipCard = () => {
+    setFlipped((prev) => !prev);
+    setLiftArc((prev) => (prev === 'a' ? 'b' : 'a'));
+  };
+
+  const handleGoToCard = (nextIdx: number) => {
+    if (nextIdx < 0 || nextIdx >= allItems.length || nextIdx === safeIdx) return;
+    setCardIdx(nextIdx);
+    setFlipped(false);
+    setLiftArc('none');
+  };
+
+  const handleGoToQuestion = (nextIdx: number) => {
+    if (nextIdx < 0 || nextIdx >= allItems.length || nextIdx === safeQuizIdx) return;
+    setQuizIdx(nextIdx);
+  };
+
+  // Keyboard shortcuts: Left/Right navigates cards or questions; Space flips in concept mode
+  useEffect(() => {
+    if (allItems.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (isQuizMode) {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setQuizIdx((i) => Math.min(allItems.length - 1, i + 1));
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setQuizIdx((i) => Math.max(0, i - 1));
+        }
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setFlipped((prev) => !prev);
+        setLiftArc((prev) => (prev === 'a' ? 'b' : 'a'));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setCardIdx((i) => {
+          const next = Math.min(allItems.length - 1, i + 1);
+          if (next !== i) {
+            setFlipped(false);
+            setLiftArc('none');
+          }
+          return next;
+        });
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setCardIdx((i) => {
+          const next = Math.max(0, i - 1);
+          if (next !== i) {
+            setFlipped(false);
+            setLiftArc('none');
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isQuizMode, allItems.length]);
 
   const activeArtifactId =
     streamState?.artifactId ||
@@ -111,145 +248,106 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
 
   const promoteMutation = useMutation({
     mutationFn: () => {
-      if (!activeArtifactId) throw new Error('卡片尚未完成落盘');
+      if (!activeArtifactId) throw new Error('产物尚未完成落盘');
       return promoteArtifactToNote(notebookId, activeArtifactId);
     },
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
       openDocumentTab({
         documentId: res.document_id,
-        title: res.rel_path.split('/').pop() || '知识卡片笔记.md',
+        title: res.rel_path.split('/').pop() || 'Studio笔记.md',
         zone: 'notes',
         fileExt: '.md',
         relPath: res.rel_path,
       });
-      pushToast('已将知识卡片沉淀为 Obsidian 笔记', 'success', res.rel_path);
+      pushToast('已将产物沉淀为 Obsidian 笔记', 'success', res.rel_path);
     },
     onError: (err: Error) => pushToast('转存笔记失败', 'error', err.message),
   });
 
-  const allItems = cardsData?.items ?? [];
+  // Quiz computed stats
+  const quizAnsweredCount = useMemo(() => {
+    if (!isQuizMode) return 0;
+    return allItems.filter((item) => hasAnswer(quizAnswers[item.id])).length;
+  }, [isQuizMode, allItems, quizAnswers]);
 
-  const allTags = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of allItems) {
-      for (const t of item.tags) set.add(t);
-    }
-    return Array.from(set);
-  }, [allItems]);
+  const quizScore = useMemo(() => {
+    if (!isQuizMode || !quizSubmitted) return { correct: 0, total: allItems.length, pct: 0 };
+    const correct = allItems.filter((item) => gradeQuizItem(item, quizAnswers[item.id])).length;
+    const total = allItems.length;
+    const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+    return { correct, total, pct };
+  }, [isQuizMode, quizSubmitted, allItems, quizAnswers]);
 
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allItems.filter((item) => {
-      if (activeTag && !item.tags.includes(activeTag)) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.front.toLowerCase().includes(q) ||
-        item.back.toLowerCase().includes(q) ||
-        item.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    });
-  }, [allItems, activeTag, search]);
-
-  const masteredCount = useMemo(
-    () => allItems.filter((i) => masteredIds[i.id]).length,
-    [allItems, masteredIds]
-  );
-
-  // Keyboard shortcuts in focus flashcard mode
-  useEffect(() => {
-    if (viewMode !== 'flashcard' || !focusDeckMode || filteredItems.length === 0) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
-      const current = filteredItems[Math.min(focusIdx, filteredItems.length - 1)];
-      if (!current) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setFlippedIds((prev) => ({ ...prev, [current.id]: !prev[current.id] }));
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        setFocusIdx((i) => Math.min(filteredItems.length - 1, i + 1));
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        setFocusIdx((i) => Math.max(0, i - 1));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode, focusDeckMode, filteredItems, focusIdx]);
-
-  const toggleFlip = (id: string) => {
-    setFlippedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const handleToggleSingleChoice = (itemId: string, optionKey: string) => {
+    if (quizSubmitted) return;
+    setQuizAnswers((prev) => ({ ...prev, [itemId]: optionKey }));
   };
 
-  const toggleMastered = (id: string) => {
-    setMasteredIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const handleToggleMultiChoice = (itemId: string, optionKey: string) => {
+    if (quizSubmitted) return;
+    setQuizAnswers((prev) => {
+      const curr = Array.isArray(prev[itemId]) ? (prev[itemId] as string[]) : [];
+      const next = curr.includes(optionKey)
+        ? curr.filter((k) => k !== optionKey)
+        : [...curr, optionKey];
+      return { ...prev, [itemId]: next };
+    });
+  };
+
+  const handleFillBlankChange = (itemId: string, val: string) => {
+    if (quizSubmitted) return;
+    setQuizAnswers((prev) => ({ ...prev, [itemId]: val }));
+  };
+
+  const handleSubmitQuiz = () => {
+    if (allItems.length === 0) return;
+    setQuizSubmitted(true);
+    const correct = allItems.filter((item) => gradeQuizItem(item, quizAnswers[item.id])).length;
+    const pct = Math.round((correct / allItems.length) * 100);
+    pushToast(
+      `测验批改完成：答对 ${correct} / ${allItems.length} 题（${pct}%）`,
+      pct >= 60 ? 'success' : 'info'
+    );
+  };
+
+  const handleRetryQuiz = () => {
+    setQuizAnswers({});
+    setQuizSubmitted(false);
+    setQuizIdx(0);
   };
 
   if (!cardsData && detailQuery.isLoading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-        正在加载知识卡片...
+        正在加载 Studio 产物...
       </div>
     );
   }
 
-  const safeFocusIdx = Math.min(focusIdx, Math.max(0, filteredItems.length - 1));
-  const focusCard: CardItem | undefined = filteredItems[safeFocusIdx];
-
   return (
-    <div ref={containerRef} className="flex h-full flex-col bg-canvas">
+    <div className="flex h-full flex-col bg-canvas">
       {/* Top Toolbar */}
-      <div className="flex min-h-10 flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-3 py-1.5">
+      <div className="flex min-h-10 flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-4 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
-          <Layers className="h-4 w-4 shrink-0 text-emerald-500" strokeWidth={1.6} aria-hidden="true" />
-          <span className="truncate text-xs font-semibold text-foreground">
-            {cardsData?.title || '知识卡片'}
+          <StudioKindIcon kind={isQuizMode ? 'quiz' : 'concept'} size="xs" />
+          <span className="truncate text-[13.5px] font-semibold text-foreground">
+            {cardsData?.title || (isQuizMode ? '问答自测' : '概念知识卡')}
           </span>
           <Badge variant="neutral" className="font-mono tabular-nums">
-            {allItems.length} 项
+            {allItems.length} {isQuizMode ? '题' : '张'}
           </Badge>
         </div>
 
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-          {/* 2-View Switcher (Concept Cards / Flip Flashcards) */}
-          <div
-            role="tablist"
-            aria-label="卡片视图切换"
-            className="flex items-center rounded-md border border-border bg-canvas p-0.5 text-[12px]"
-          >
-            {(
-              [
-                { id: 'concept', label: '概念卡', icon: LayoutGrid },
-                { id: 'flashcard', label: '闪卡自测', icon: FlipHorizontal2 },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = viewMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setViewMode(opt.id)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
-                    active
-                      ? 'bg-elevated text-accent shadow-subtle'
-                      : 'text-secondary-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon className="h-3 w-3" aria-hidden="true" />
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
+        <div className="flex items-center gap-2">
+          {isQuizMode && allItems.length > 0 && (
+            <span className="text-[12.5px] text-secondary-foreground tabular-nums">
+              {quizSubmitted
+                ? `正确率 ${quizScore.pct}%（${quizScore.correct}/${quizScore.total}）`
+                : `已作答 ${quizAnsweredCount} / ${allItems.length}`}
+            </span>
+          )}
           {isStreaming ? (
             <Button size="xs" variant="destructive" onClick={abortActiveJob}>
               <Square className="h-3 w-3 fill-current" aria-hidden="true" />
@@ -273,19 +371,6 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
         </div>
       </div>
 
-      {/* Streaming Banner */}
-      {isStreaming && streamState && (
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-accent-soft/75 px-4 py-1.5 text-xs text-accent">
-          <div className="flex items-center gap-2 min-w-0">
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-            <span className="truncate font-medium">{streamState.stageDetail}</span>
-          </div>
-          <span className="shrink-0 font-mono text-[12px] tabular-nums">
-            {streamState.cards.items.length} / {streamState.expectedCount} 张
-          </span>
-        </div>
-      )}
-
       {/* Error / Aborted Banner */}
       {streamState?.status === 'error' && streamState.error && (
         <div
@@ -297,364 +382,472 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
         </div>
       )}
 
-      {/* Filter & Study Progress Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-sidebar/50 px-4 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="relative w-44">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="筛选卡片或标签..."
-              className="h-7 pl-7 text-[12.5px]"
-              aria-label="筛选知识卡片"
-            />
-          </div>
-          {allTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setActiveTag(null)}
-                className={cn(
-                  'rounded-full border px-2 py-0.5 text-[12px] transition-colors cursor-pointer',
-                  activeTag === null
-                    ? 'border-accent bg-accent-soft text-accent font-medium'
-                    : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+      {/* Main View */}
+      {allItems.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+          {isStreaming ? '正在生成内容...' : '暂无内容'}
+        </div>
+      ) : isQuizMode && currentQuestion ? (
+        /* ================================================================
+           Mode A: Single-Question Navigable AI Quiz (No Flip, Left/Right Arrows, Large Explanation)
+           ================================================================ */
+        (() => {
+          const item = currentQuestion;
+          const qType = inferQuizType(item);
+          const userVal = quizAnswers[item.id];
+          const isCorrect = quizSubmitted ? gradeQuizItem(item, userVal) : null;
+          const expectedSet = new Set(
+            (item.correct_answers || []).map((a) => a.trim().toUpperCase())
+          );
+
+          return (
+            <div
+              data-testid="quiz-sheet-view"
+              className="flex flex-1 flex-col items-center overflow-y-auto px-5 py-6"
+            >
+              <div className="my-auto w-full max-w-[740px] space-y-5">
+                {/* Score Summary Card after Submission */}
+                {quizSubmitted && (
+                  <div
+                    data-testid="quiz-score-summary"
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent/35 bg-accent-soft/55 px-5 py-3.5 shadow-subtle"
+                  >
+                    <div className="flex items-baseline gap-3">
+                      <span className="text-[13px] font-medium text-accent">批改结果</span>
+                      <span className="text-[1.6rem] font-bold tracking-tight text-foreground tabular-nums">
+                        {quizScore.pct}%
+                      </span>
+                      <span className="text-[13.5px] text-secondary-foreground tabular-nums">
+                        答对 <strong className="text-foreground">{quizScore.correct}</strong> / {quizScore.total} 题
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="quiz-retry-btn"
+                      onClick={handleRetryQuiz}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      重新作答
+                    </Button>
+                  </div>
                 )}
-              >
-                全部
-              </button>
-              {allTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => setActiveTag((prev) => (prev === tag ? null : tag))}
+
+                {/* Single Focused Question Panel (No Flip) */}
+                <section
+                  key={item.id}
+                  data-testid={`quiz-question-${item.id}`}
                   className={cn(
-                    'rounded-full border px-2 py-0.5 text-[12px] transition-colors cursor-pointer',
-                    activeTag === tag
-                      ? 'border-accent bg-accent-soft text-accent font-medium'
-                      : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+                    'flashcard-swap-enter rounded-2xl border bg-elevated p-6 shadow-card space-y-5 transition-colors',
+                    quizSubmitted
+                      ? isCorrect
+                        ? 'border-grounding-zeroloss/45'
+                        : 'border-destructive/45'
+                      : 'border-border'
                   )}
                 >
-                  #{tag}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {viewMode === 'flashcard' && allItems.length > 0 && (
-          <div className="flex items-center gap-2.5 text-[12px]">
-            <span className="text-secondary-foreground tabular-nums">
-              已掌握 <strong className="text-grounding-zeroloss">{masteredCount}</strong> / {allItems.length}
-            </span>
-            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-border">
-              <div
-                className="h-full rounded-full bg-grounding-zeroloss transition-all"
-                style={{ width: `${Math.round((masteredCount / Math.max(1, allItems.length)) * 100)}%` }}
-              />
-            </div>
-            <Button
-              size="xs"
-              variant={focusDeckMode ? 'default' : 'outline'}
-              onClick={() => {
-                setFocusDeckMode((v) => !v);
-                setFocusIdx(0);
-              }}
-            >
-              {focusDeckMode ? '返回卡片墙' : '单卡自测模式'}
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-5">
-        {filteredItems.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center text-xs text-muted-foreground">
-            {isStreaming ? '正在等待卡片流式生成...' : '没有匹配当前筛选条件的知识卡片'}
-          </div>
-        ) : viewMode === 'concept' ? (
-          /* View 1: Concept Cards Grid */
-          <div
-            className={cn(
-              'mx-auto grid max-w-5xl gap-4',
-              useTwoColCards ? 'grid-cols-2' : 'grid-cols-1'
-            )}
-          >
-            {filteredItems.map((card, idx) => (
-              <article
-                key={card.id}
-                className="flex flex-col justify-between rounded-xl border border-border bg-elevated p-4 shadow-subtle transition-colors hover:border-accent/40 space-y-3"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-soft font-mono text-[12px] font-bold text-accent tabular-nums">
-                        {idx + 1}
+                  {/* Question Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded-lg bg-accent-soft px-2 font-mono text-[12.5px] font-bold text-accent tabular-nums">
+                        第 {safeQuizIdx + 1} 题
                       </span>
-                      <h3 className="text-[13px] font-semibold leading-snug text-foreground">
-                        {card.title}
-                      </h3>
-                    </div>
-                  </div>
-                  {card.front && card.front !== card.title && (
-                    <p className="rounded-md bg-canvas px-2.5 py-1.5 text-[12.5px] font-medium text-secondary-foreground">
-                      {card.front}
-                    </p>
-                  )}
-                  <p className="text-xs leading-relaxed text-foreground/90">{card.back}</p>
-                </div>
-
-                <div className="space-y-2 border-t border-border/70 pt-2.5">
-                  {card.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {card.tags.map((t) => (
-                        <Badge key={t} variant="neutral" className="text-[12px]">
-                          #{t}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                  {card.citations.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {card.citations.map((c, ci) => (
-                        <StudioCitationChip key={`${card.id}-c-${ci}`} citation={c} compact />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : viewMode === 'flashcard' && focusDeckMode && focusCard ? (
-          /* View 2a: Single Focus Flashcard Self-Test Mode */
-          <div className="mx-auto flex max-w-2xl flex-col items-center space-y-4 py-4">
-            <div className="flex w-full items-center justify-between text-xs text-muted-foreground">
-              <span className="font-mono tabular-nums">
-                卡片 {safeFocusIdx + 1} / {filteredItems.length}
-              </span>
-              <span>提示：点击卡片或按 Space 翻转，← / → 切换上一张/下一张</span>
-            </div>
-
-            <div className="flashcard-scene w-full min-h-[300px]">
-              <div
-                role="button"
-                tabIndex={0}
-                aria-pressed={Boolean(flippedIds[focusCard.id])}
-                onClick={() => toggleFlip(focusCard.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') toggleFlip(focusCard.id);
-                }}
-                data-testid="flashcard-focus-card"
-                className={cn(
-                  'flashcard-inner relative w-full min-h-[300px] cursor-pointer',
-                  flippedIds[focusCard.id] && 'is-flipped'
-                )}
-              >
-                {/* Front */}
-                <div className="flashcard-face flex flex-col justify-between rounded-xl border border-border bg-elevated p-6 shadow-popover">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="accent">正面 · 自测提问</Badge>
-                    {masteredIds[focusCard.id] && (
-                      <Badge variant="zeroloss">
-                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                        已掌握
+                      <Badge variant="neutral" className="shrink-0 whitespace-nowrap">
+                        {QUIZ_TYPE_LABEL[qType]}
                       </Badge>
+                      {item.title && item.title !== item.front && (
+                        <span className="text-[13px] font-medium text-muted-foreground">
+                          {item.title}
+                        </span>
+                      )}
+                    </div>
+
+                    {quizSubmitted && (
+                      <span
+                        data-testid={`quiz-result-${item.id}`}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[12.5px] font-semibold',
+                          isCorrect
+                            ? 'bg-grounding-zeroloss-bg text-grounding-zeroloss'
+                            : 'bg-destructive-bg text-destructive'
+                        )}
+                      >
+                        {isCorrect ? (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            回答正确
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            回答错误
+                          </>
+                        )}
+                      </span>
                     )}
                   </div>
-                  <div className="my-auto py-4 text-center space-y-2.5">
-                    <div className="text-xs font-medium text-muted-foreground">
-                      {focusCard.title}
-                    </div>
-                    <div className="text-lg font-semibold leading-snug text-foreground">
-                      {focusCard.front}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-[12px] text-muted-foreground">
-                    <div className="flex gap-1">
-                      {focusCard.tags.map((t) => (
-                        <Badge key={t} variant="neutral" className="text-[12px]">
-                          #{t}
-                        </Badge>
-                      ))}
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-accent">
-                      <FlipHorizontal2 className="h-3 w-3" aria-hidden="true" />
-                      点击翻看解析
-                    </span>
-                  </div>
-                </div>
 
-                {/* Back */}
-                <div className="flashcard-face flashcard-back flex flex-col justify-between rounded-xl border border-accent/40 bg-elevated p-6 shadow-popover">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="zeroloss">背面 · 溯源解析</Badge>
-                    <span className="text-[12px] text-muted-foreground">{focusCard.title}</span>
-                  </div>
-                  <div className="my-auto py-4 text-sm leading-relaxed text-foreground">
-                    {focusCard.back}
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                    <div className="flex flex-wrap gap-1">
-                      {focusCard.citations.map((c, ci) => (
-                        <StudioCitationChip key={`f-c-${ci}`} citation={c} />
-                      ))}
+                  {/* Question Stem */}
+                  <p className="text-[1.12rem] font-semibold leading-relaxed text-foreground">
+                    {item.front}
+                  </p>
+
+                  {/* Answer Controls */}
+                  {qType === 'fill_blank' ? (
+                    <div className="space-y-2.5">
+                      <Input
+                        data-testid={`quiz-fill-input-${item.id}`}
+                        disabled={quizSubmitted}
+                        value={typeof userVal === 'string' ? userVal : ''}
+                        onChange={(e) => handleFillBlankChange(item.id, e.target.value)}
+                        placeholder="请输入你的答案..."
+                        className={cn(
+                          'max-w-lg text-[15px]',
+                          quizSubmitted &&
+                            (isCorrect
+                              ? 'border-grounding-zeroloss bg-grounding-zeroloss-bg/30'
+                              : 'border-destructive bg-destructive-bg/30')
+                        )}
+                      />
+                      {quizSubmitted && !isCorrect && (item.correct_answers?.length ?? 0) > 0 && (
+                        <div className="text-[14.5px] font-medium text-grounding-zeroloss">
+                          参考答案：{(item.correct_answers || []).join(' / ')}
+                        </div>
+                      )}
                     </div>
-                    <span className="text-[12px] text-muted-foreground">点击翻回正面</span>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(item.options || []).map((opt, oi) => {
+                        const optKey = extractOptionKey(opt, oi);
+                        const selected =
+                          qType === 'single_choice'
+                            ? userVal === optKey
+                            : Array.isArray(userVal) && userVal.includes(optKey);
+                        const isRightOpt = expectedSet.has(optKey);
+
+                        return (
+                          <button
+                            key={`${item.id}-${optKey}`}
+                            type="button"
+                            disabled={quizSubmitted}
+                            data-testid={`quiz-option-${item.id}-${optKey}`}
+                            aria-pressed={selected}
+                            onClick={() =>
+                              qType === 'single_choice'
+                                ? handleToggleSingleChoice(item.id, optKey)
+                                : handleToggleMultiChoice(item.id, optKey)
+                            }
+                            className={cn(
+                              'flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left text-[15px] leading-relaxed transition-all cursor-pointer disabled:cursor-default',
+                              !quizSubmitted &&
+                                (selected
+                                  ? 'border-accent bg-accent-soft/75 text-foreground shadow-subtle'
+                                  : 'border-border bg-canvas/60 text-foreground hover:border-border-strong hover:bg-muted/50'),
+                              quizSubmitted &&
+                                isRightOpt &&
+                                'border-grounding-zeroloss/60 bg-grounding-zeroloss-bg/55 text-foreground',
+                              quizSubmitted &&
+                                selected &&
+                                !isRightOpt &&
+                                'border-destructive/60 bg-destructive-bg/55 text-foreground',
+                              quizSubmitted &&
+                                !selected &&
+                                !isRightOpt &&
+                                'border-border/70 bg-canvas/40 text-muted-foreground opacity-75'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center border font-mono text-[12px] font-bold transition-colors',
+                                qType === 'single_choice' ? 'rounded-full' : 'rounded-md',
+                                !quizSubmitted && selected
+                                  ? 'border-accent bg-accent text-accent-foreground'
+                                  : quizSubmitted && isRightOpt
+                                    ? 'border-grounding-zeroloss bg-grounding-zeroloss text-white'
+                                    : quizSubmitted && selected && !isRightOpt
+                                      ? 'border-destructive bg-destructive text-white'
+                                      : 'border-border-strong bg-elevated text-secondary-foreground'
+                              )}
+                            >
+                              {optKey}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              {opt.replace(/^[A-Fa-f][.、．:：\s]+/, '')}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Enlarged Grounded Explanation (revealed after submission) */}
+                  {quizSubmitted && (
+                    <div
+                      data-testid="quiz-explanation-box"
+                      className="rounded-xl border border-border/80 bg-canvas/80 p-4 space-y-3"
+                    >
+                      <div className="text-[14px] font-semibold text-accent">溯源解析</div>
+                      <p className="text-[1rem] leading-[1.85] text-foreground">
+                        {item.back}
+                      </p>
+                      {item.citations.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {item.citations.map((c, ci) => (
+                            <StudioCitationChip key={`${item.id}-qc-${ci}`} citation={c} />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+
+                {/* Bottom Centered Left/Right Navigation + Enlarged Progress & Quick-Jump Dots */}
+                <div className="flex flex-col items-center space-y-4 pt-1">
+                  <div className="flex w-full max-w-[540px] items-center gap-4">
+                    <button
+                      type="button"
+                      data-testid="quiz-prev-btn"
+                      aria-label="上一题"
+                      disabled={safeQuizIdx <= 0}
+                      onClick={() => handleGoToQuestion(safeQuizIdx - 1)}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-elevated text-foreground shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/50 hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronLeft className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+                    </button>
+
+                    <div className="flex flex-1 flex-col items-center gap-2">
+                      <div
+                        role="progressbar"
+                        aria-valuemin={1}
+                        aria-valuemax={allItems.length}
+                        aria-valuenow={safeQuizIdx + 1}
+                        aria-label="问答自测进度"
+                        className="h-2.5 w-full overflow-hidden rounded-full bg-border/80 shadow-inner"
+                      >
+                        <div
+                          className="h-full rounded-full bg-accent transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                          style={{
+                            width: `${Math.round(((safeQuizIdx + 1) / Math.max(1, allItems.length)) * 100)}%`,
+                          }}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        {allItems.map((qItem, qi) => {
+                          const answered = hasAnswer(quizAnswers[qItem.id]);
+                          const right = quizSubmitted ? gradeQuizItem(qItem, quizAnswers[qItem.id]) : null;
+                          const isCurrent = qi === safeQuizIdx;
+                          return (
+                            <button
+                              key={qItem.id}
+                              type="button"
+                              aria-label={`跳转到第 ${qi + 1} 题`}
+                              onClick={() => handleGoToQuestion(qi)}
+                              className={cn(
+                                'flex h-6 min-w-6 items-center justify-center rounded-full border px-1.5 font-mono text-[11.5px] font-semibold transition-all cursor-pointer tabular-nums',
+                                isCurrent && 'ring-2 ring-accent/35',
+                                quizSubmitted
+                                  ? right
+                                    ? 'border-grounding-zeroloss bg-grounding-zeroloss-bg text-grounding-zeroloss'
+                                    : 'border-destructive bg-destructive-bg text-destructive'
+                                  : isCurrent
+                                    ? 'border-accent bg-accent text-accent-foreground'
+                                    : answered
+                                      ? 'border-accent/50 bg-accent-soft text-accent'
+                                      : 'border-border bg-elevated text-muted-foreground hover:border-border-strong'
+                              )}
+                            >
+                              {qi + 1}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="quiz-next-btn"
+                      aria-label="下一题"
+                      disabled={safeQuizIdx >= allItems.length - 1}
+                      onClick={() => handleGoToQuestion(safeQuizIdx + 1)}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-elevated text-foreground shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/50 hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronRight className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+                    </button>
                   </div>
+
+                  {!quizSubmitted && (
+                    <Button
+                      size="md"
+                      data-testid="quiz-submit-btn"
+                      onClick={handleSubmitQuiz}
+                      className="px-8 shadow-subtle"
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      提交判分（{quizAnsweredCount} / {allItems.length}）
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
-
-            <div className="flex items-center justify-between w-full pt-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={safeFocusIdx <= 0}
-                onClick={() => setFocusIdx((i) => Math.max(0, i - 1))}
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                上一张
-              </Button>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => toggleFlip(focusCard.id)}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  翻转卡片
-                </Button>
-                <Button
-                  size="sm"
-                  variant={masteredIds[focusCard.id] ? 'secondary' : 'default'}
-                  onClick={() => toggleMastered(focusCard.id)}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  {masteredIds[focusCard.id] ? '已标记掌握' : '标记为已掌握'}
-                </Button>
-              </div>
-
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={safeFocusIdx >= filteredItems.length - 1}
-                onClick={() => setFocusIdx((i) => Math.min(filteredItems.length - 1, i + 1))}
-              >
-                下一张
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
-        ) : (
-          /* View 2b: Interactive Flip Flashcards Grid */
+          );
+        })()
+      ) : (
+        /* ================================================================
+           Mode B: Centered Single Concept Flashcard (Zero Tags, Silky Decoupled Lift + Flip)
+           ================================================================ */
+        currentCard && (
           <div
-            className={cn(
-              'mx-auto grid max-w-5xl gap-4',
-              useTwoColCards ? 'grid-cols-2' : 'grid-cols-1'
-            )}
+            data-testid="concept-flashcard-stage"
+            className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8"
           >
-            {filteredItems.map((card) => {
-              const flipped = Boolean(flippedIds[card.id]);
-              const mastered = Boolean(masteredIds[card.id]);
-              return (
-                <div key={card.id} className="flashcard-scene min-h-[268px]">
+            <div className="flex w-full max-w-[620px] flex-col items-center space-y-8">
+              {/* Single Centered Card with Decoupled Outer Lift Arc + Inner Continuous GPU Flip */}
+              <div
+                key={currentCard.id}
+                className="flashcard-scene flashcard-swap-enter w-full h-[360px] sm:h-[380px]"
+              >
+                <div
+                  className={cn(
+                    'flashcard-lift h-full w-full',
+                    liftArc === 'a' && 'lift-arc-a',
+                    liftArc === 'b' && 'lift-arc-b'
+                  )}
+                >
                   <div
                     role="button"
                     tabIndex={0}
                     aria-pressed={flipped}
-                    aria-label={`闪卡 ${card.title}，点击翻转查看答案`}
-                    onClick={() => toggleFlip(card.id)}
+                    aria-label={`概念知识卡 ${currentCard.title}，点击翻转`}
+                    data-testid="concept-single-card"
+                    onClick={handleFlipCard}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (e.key === 'Enter') {
                         e.preventDefault();
-                        toggleFlip(card.id);
+                        handleFlipCard();
                       }
                     }}
-                    data-testid={`flashcard-${card.id}`}
                     className={cn(
-                      'flashcard-inner relative h-full min-h-[268px] w-full cursor-pointer',
+                      'flashcard-inner relative h-full w-full cursor-pointer',
                       flipped && 'is-flipped'
                     )}
                   >
-                    {/* Front Face */}
-                    <div className="flashcard-face flex flex-col justify-between overflow-hidden rounded-xl border border-border bg-elevated p-4 shadow-subtle hover:border-accent/45 transition-colors">
-                      <div className="flex shrink-0 items-center justify-between gap-2">
-                        <Badge variant="accent" className="shrink-0 whitespace-nowrap text-[12px]">
-                          问 · 点击翻转
-                        </Badge>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleMastered(card.id);
-                          }}
-                          className={cn(
-                            'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] transition-colors cursor-pointer',
-                            mastered
-                              ? 'bg-grounding-zeroloss-bg text-grounding-zeroloss font-medium'
-                              : 'text-muted-foreground hover:bg-muted'
-                          )}
-                        >
-                          <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          {mastered ? '已掌握' : '标记掌握'}
-                        </button>
-                      </div>
-
-                      <div className="my-2 min-h-0 flex-1 overflow-y-auto space-y-1.5">
-                        <div className="text-[12px] font-medium text-muted-foreground">
-                          {card.title}
-                        </div>
-                        <p className="text-[13px] font-semibold leading-snug text-foreground">
-                          {card.front}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 pt-2">
-                        <div className="flex flex-wrap gap-1">
-                          {card.tags.map((t) => (
-                            <Badge key={t} variant="neutral" className="text-[12px]">
-                              #{t}
-                            </Badge>
-                          ))}
-                        </div>
-                        <FlipHorizontal2 className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-                      </div>
-                    </div>
-
-                    {/* Back Face */}
-                    <div className="flashcard-face flashcard-back flex flex-col justify-between overflow-hidden rounded-xl border border-accent/45 bg-elevated p-4 shadow-subtle">
-                      <div className="flex shrink-0 items-center justify-between gap-2">
-                        <Badge variant="zeroloss" className="shrink-0 whitespace-nowrap text-[12px]">
-                          答 · 溯源解析
-                        </Badge>
-                        <span className="truncate text-[12px] text-muted-foreground">
-                          {card.title}
+                    {/* Front Face (Clean Concept Term, Zero Tags) */}
+                    <div className="flashcard-face flex flex-col justify-between rounded-2xl border border-border bg-elevated p-7 sm:p-8 shadow-popover">
+                      <div className="flex items-center justify-between">
+                        <span className="rounded-full bg-accent-soft px-3 py-1 text-[12px] font-semibold text-accent">
+                          概念正面
+                        </span>
+                        <span className="font-mono text-[12.5px] text-muted-foreground tabular-nums">
+                          {safeIdx + 1} / {allItems.length}
                         </span>
                       </div>
 
-                      <p className="my-2 min-h-0 flex-1 overflow-y-auto text-xs leading-relaxed text-foreground/95">
-                        {card.back}
-                      </p>
+                      <div className="my-auto flex flex-col items-center justify-center px-3 text-center space-y-3">
+                        <h2 className="text-[1.45rem] sm:text-[1.6rem] font-bold leading-snug tracking-tight text-foreground">
+                          {currentCard.title}
+                        </h2>
+                        {currentCard.front && currentCard.front !== currentCard.title && (
+                          <p className="max-w-lg text-[0.98rem] leading-relaxed text-secondary-foreground">
+                            {currentCard.front}
+                          </p>
+                        )}
+                      </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-border/70 pt-2">
-                        <div className="flex flex-wrap gap-1">
-                          {card.citations.map((c, ci) => (
-                            <StudioCitationChip key={`${card.id}-bc-${ci}`} citation={c} compact />
+                      <div className="flex items-center justify-center">
+                        <span className="inline-flex items-center gap-1.5 text-[12.5px] text-accent/90">
+                          <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          点击卡片或按 Space 翻看解析
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Back Face (Definition & Grounded Citations, Zero Tags) */}
+                    <div className="flashcard-face flashcard-back flex flex-col justify-between rounded-2xl border border-accent/45 bg-elevated p-7 sm:p-8 shadow-popover">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-full bg-grounding-zeroloss-bg px-3 py-1 text-[12px] font-semibold text-grounding-zeroloss">
+                          溯源解析
+                        </span>
+                        <span className="truncate text-[13px] font-medium text-muted-foreground">
+                          {currentCard.title}
+                        </span>
+                      </div>
+
+                      <div className="my-4 min-h-0 flex-1 overflow-y-auto pr-1 text-[1.04rem] leading-[1.85] text-foreground">
+                        {currentCard.back}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/75 pt-3.5">
+                        <div
+                          className="flex flex-wrap gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {currentCard.citations.map((c, ci) => (
+                            <StudioCitationChip key={`${currentCard.id}-c-${ci}`} citation={c} />
                           ))}
                         </div>
-                        <span className="whitespace-nowrap text-[12px] text-muted-foreground">点击翻回</span>
+                        <span className="text-[12px] text-muted-foreground">点击翻回正面</span>
                       </div>
                     </div>
                   </div>
                 </div>
-              );
-            })}
+              </div>
+
+              {/* Bottom Centered Enlarged Progress Bar + Left/Right Navigation Arrows */}
+              <div
+                data-testid="concept-card-controls"
+                className="flex w-full max-w-[520px] items-center gap-4"
+              >
+                <button
+                  type="button"
+                  data-testid="flashcard-prev-btn"
+                  aria-label="上一张闪卡"
+                  disabled={safeIdx <= 0}
+                  onClick={() => handleGoToCard(safeIdx - 1)}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-elevated text-foreground shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/50 hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+                </button>
+
+                <div className="flex flex-1 flex-col items-center gap-2">
+                  <div
+                    role="progressbar"
+                    aria-valuemin={1}
+                    aria-valuemax={allItems.length}
+                    aria-valuenow={safeIdx + 1}
+                    aria-label="闪卡学习进度"
+                    className="h-3 w-full overflow-hidden rounded-full bg-border/80 shadow-inner"
+                  >
+                    <div
+                      className="h-full rounded-full bg-accent transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                      style={{
+                        width: `${Math.round(((safeIdx + 1) / Math.max(1, allItems.length)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span
+                    data-testid="flashcard-progress-label"
+                    className="font-mono text-[13.5px] font-semibold text-secondary-foreground tabular-nums"
+                  >
+                    {safeIdx + 1} / {allItems.length}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="flashcard-next-btn"
+                  aria-label="下一张闪卡"
+                  disabled={safeIdx >= allItems.length - 1}
+                  onClick={() => handleGoToCard(safeIdx + 1)}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-elevated text-foreground shadow-subtle transition-all hover:border-accent/55 hover:bg-accent-soft/50 hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronRight className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
           </div>
-        )}
-      </div>
+        )
+      )}
     </div>
   );
 }

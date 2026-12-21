@@ -309,19 +309,30 @@ class TestStudioDeckAndCardsAPI:
 
         test_app.state.studio_llm_override = mock_deck_llm
 
-        # 1. Stream generate deck
+        # 1. Stream generate deck (verifying focus parameter is accepted and forwarded)
+        captured_prompts: list[str] = []
+        orig_override = mock_deck_llm
+
+        async def capturing_deck_llm(task, target, messages):
+            if task == "deck_generate":
+                captured_prompts.append(messages[-1]["content"])
+            return await orig_override(task, target, messages)
+
+        test_app.state.studio_llm_override = capturing_deck_llm
+
         r_gen = await api_client.post(
             f"/api/v1/notebooks/{nb_id}/studio/decks/generate/stream",
             headers=auth_headers,
             json={
                 "title": "季度技术评审汇报",
-                "audience": "技术管理层",
+                "focus": "重点突出 SLA 与故障切换成本",
                 "slide_count": 3,
                 "theme_preset": "modern-slate",
                 "source_ids": [pdf_id, docx_id],
             },
         )
         assert r_gen.status_code == 200
+        assert captured_prompts and "重点突出 SLA 与故障切换成本" in captured_prompts[0]
         evs = parse_sse_events(r_gen.text)
         slide_events = [p for e, p in evs if e == "slide_ready"]
         assert len(slide_events) == 3
@@ -490,13 +501,82 @@ class TestStudioDeckAndCardsAPI:
         mm_done = next(p for e, p in mm_evs if e == "done")
         assert mm_done["rel_path"].endswith(".mindmap.json")
 
+        # Test quiz mode (single_choice / multiple_choice / fill_blank)
+        async def mock_quiz_llm(task: str, target: ResolvedModelTarget, messages: list[dict[str, str]]) -> str:
+            if task == "cards_quiz":
+                assert "重点考查高可用指标" in messages[-1]["content"]
+                assert "单选题（single_choice）" in messages[-1]["content"]
+                assert "填空题（fill_blank）" in messages[-1]["content"]
+                assert "多选题（multiple_choice）" not in messages[-1]["content"]
+                return json.dumps(
+                    {
+                        "title": "高可用自测题",
+                        "items": [
+                            {
+                                "id": "q_1",
+                                "question_type": "single_choice",
+                                "title": "SLA 指标",
+                                "front": "核心网关全年 SLA 目标是多少？",
+                                "options": ["A. 99.9%", "B. 99.95%", "C. 99.99%", "D. 99.5%"],
+                                "correct_answers": ["b"],
+                                "back": "原文要求 SLA >= 99.95% [S1-P1-B1]。",
+                                "citations": ["S1-P1-B1"],
+                            },
+                            {
+                                "id": "q_2",
+                                "question_type": "multiple_choice",
+                                "title": "双活指标",
+                                "front": "以下哪些属于核心要求？",
+                                "options": ["A. SLA >= 99.95%", "B. RTO <= 30s", "C. 允许丢失数据", "D. 零备份"],
+                                "correct_answers": ["A", "B"],
+                                "back": "要求 SLA 与 RTO [S1-P1-B1]。",
+                                "citations": ["S1-P1-B1"],
+                            },
+                            {
+                                "id": "q_3",
+                                "question_type": "fill_blank",
+                                "title": "月度预算",
+                                "front": "峰值月度基础设施预算为 ____ USD。",
+                                "options": [],
+                                "correct_answers": ["12000"],
+                                "back": "预算为 12000 USD [S1-P2-B1]。",
+                                "citations": ["S1-P2-B1"],
+                            },
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+            return await mock_cards_llm(task, target, messages)
+
+        test_app.state.studio_llm_override = mock_quiz_llm
+        r_quiz = await api_client.post(
+            f"/api/v1/notebooks/{nb_id}/studio/cards/generate/stream",
+            headers=auth_headers,
+            json={
+                "mode": "quiz",
+                "title": "高可用自测",
+                "focus": "重点考查高可用指标",
+                "count": 2,
+                "question_types": ["single_choice", "fill_blank"],
+                "source_ids": [pdf_id, docx_id],
+            },
+        )
+        assert r_quiz.status_code == 200
+        q_evs = parse_sse_events(r_quiz.text)
+        q_items = [p for e, p in q_evs if e == "item_ready"]
+        assert len(q_items) == 2
+        assert q_items[0]["question_type"] == "single_choice"
+        assert q_items[0]["correct_answers"] == ["B"]
+        assert q_items[1]["question_type"] == "multiple_choice"
+        assert q_items[1]["correct_answers"] == ["A", "B"]
+
         # Verify filtering by type=cards vs type=mindmap
         r_list_cards = await api_client.get(
             f"/api/v1/notebooks/{nb_id}/studio/artifacts",
             headers=auth_headers,
             params={"type": "cards"},
         )
-        assert len(r_list_cards.json()["data"]["items"]) == 3
+        assert len(r_list_cards.json()["data"]["items"]) == 4
 
         r_list_mm = await api_client.get(
             f"/api/v1/notebooks/{nb_id}/studio/artifacts",

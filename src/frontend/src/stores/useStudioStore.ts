@@ -72,6 +72,7 @@ export interface MindmapStreamState {
 export interface ActiveStudioJob {
   tabId: string;
   type: StudioArtifactType;
+  typeLabel?: string;
   title: string;
   stageDetail: string;
   current: number;
@@ -122,6 +123,7 @@ function insertMindmapNode(
 
 interface StudioState {
   activeJob: ActiveStudioJob | null;
+  unseenArtifactIds: string[];
   preferredPptxTemplateId: string | null;
   reportDrafts: Record<string, ReportDraftState>;
   deckStreams: Record<string, DeckStreamState>;
@@ -129,6 +131,14 @@ interface StudioState {
   mindmapStreams: Record<string, MindmapStreamState>;
 
   setPreferredPptxTemplateId: (templateId: string | null) => void;
+  markArtifactUnseen: (artifactId: string) => void;
+  markArtifactSeen: (artifactId: string) => void;
+  startBackgroundJob: (job: ActiveStudioJob) => void;
+  updateActiveJob: (
+    tabId: string,
+    patch: Partial<Pick<ActiveStudioJob, 'stageDetail' | 'current' | 'total' | 'title'>>
+  ) => void;
+  clearActiveJob: (tabId?: string) => void;
 
   // Report two-stage lifecycle
   initReportOutline: (params: {
@@ -208,6 +218,7 @@ interface StudioState {
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   activeJob: null,
+  unseenArtifactIds: [],
   preferredPptxTemplateId: null,
   reportDrafts: {},
   deckStreams: {},
@@ -215,6 +226,34 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   mindmapStreams: {},
 
   setPreferredPptxTemplateId: (preferredPptxTemplateId) => set({ preferredPptxTemplateId }),
+
+  markArtifactUnseen: (artifactId) =>
+    set((s) =>
+      artifactId && !s.unseenArtifactIds.includes(artifactId)
+        ? { unseenArtifactIds: [...s.unseenArtifactIds, artifactId] }
+        : s
+    ),
+
+  markArtifactSeen: (artifactId) =>
+    set((s) =>
+      s.unseenArtifactIds.includes(artifactId)
+        ? { unseenArtifactIds: s.unseenArtifactIds.filter((id) => id !== artifactId) }
+        : s
+    ),
+
+  startBackgroundJob: (job) => set({ activeJob: job }),
+
+  updateActiveJob: (tabId, patch) =>
+    set((s) =>
+      s.activeJob?.tabId === tabId
+        ? { activeJob: { ...s.activeJob, ...patch } }
+        : s
+    ),
+
+  clearActiveJob: (tabId) =>
+    set((s) =>
+      !tabId || s.activeJob?.tabId === tabId ? { activeJob: null } : s
+    ),
 
   initReportOutline: ({
     tabId,
@@ -448,8 +487,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeJob: {
         tabId,
         type: 'deck',
+        typeLabel: '演示文稿 PPT',
         title,
-        stageDetail: `正在规划面向「${audience || '通用受众'}」的 ${expectedSlides} 页 PPT 结构...`,
+        stageDetail: `正在规划 ${expectedSlides} 页演示文稿结构...`,
         current: 0,
         total: Math.max(1, expectedSlides),
         abortController: controller,
@@ -571,8 +611,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeJob: {
         tabId,
         type: 'cards',
+        typeLabel: mode === 'quiz' ? '问答自测' : '概念知识卡',
         title,
-        stageDetail: `正在提炼 ${expectedCount} 项知识卡片并绑定原文出处...`,
+        stageDetail: `正在生成 ${expectedCount} ${mode === 'quiz' ? '道问答自测题' : '张概念知识卡'}...`,
         current: 0,
         total: Math.max(1, expectedCount),
         abortController: controller,
@@ -689,6 +730,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeJob: {
         tabId,
         type: 'mindmap',
+        typeLabel: '层级思维导图',
         title,
         stageDetail: '正在梳理文档层级结构并生成思维导图分支...',
         current: 0,
@@ -818,6 +860,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     job?.abortController.abort();
     set({
       activeJob: null,
+      unseenArtifactIds: [],
       preferredPptxTemplateId: null,
       reportDrafts: {},
       deckStreams: {},

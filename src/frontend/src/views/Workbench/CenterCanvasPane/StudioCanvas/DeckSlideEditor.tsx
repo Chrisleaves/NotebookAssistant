@@ -561,7 +561,7 @@ export function DeckSlideEditor({
           {!activeSlide ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
               <Sparkles className="h-6 w-6 text-accent opacity-70" aria-hidden="true" />
-              <span>正在等待首张幻灯片到达（SSE `slide_ready`）...</span>
+              <span>正在生成首张幻灯片，请稍候...</span>
             </div>
           ) : (
             <div className="mx-auto w-full max-w-4xl space-y-4">

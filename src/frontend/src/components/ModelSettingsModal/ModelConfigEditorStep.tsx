@@ -310,7 +310,7 @@ export function ModelConfigEditorStep({
           </Button>
           <span className="h-3.5 w-px bg-border" aria-hidden="true" />
           <span className="text-xs font-semibold text-foreground">
-            {isNew ? '新建大模型设置 · 步骤 2 / 2：密钥、拉取模型与连通实测' : '编辑大模型配置'}
+            {isNew ? '新建AI设置 · 步骤 2 / 2：密钥、拉取模型与连通实测' : '编辑 AI 配置'}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -745,7 +745,7 @@ export function ModelConfigEditorStep({
             ) : (
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            保存大模型设置
+            保存AI设置
           </Button>
         </div>
       </div>

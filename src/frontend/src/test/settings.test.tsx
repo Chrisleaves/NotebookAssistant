@@ -62,9 +62,9 @@ describe('Split AppSettingsModal & ModelSettingsModal progressive wizard', () =>
     fireEvent.click(groundingTab);
     expect(await within(appModal).findByLabelText('全量直注 Token 上限')).toBeInTheDocument();
 
-    // Close AppSettingsModal and click "大模型设置" -> opens ModelSettingsModal
+    // Close AppSettingsModal and click "AI设置" -> opens ModelSettingsModal
     fireEvent.click(within(appModal).getByRole('button', { name: '关闭' }));
-    fireEvent.click(screen.getByRole('button', { name: '大模型设置' }));
+    fireEvent.click(screen.getByRole('button', { name: 'AI设置' }));
     const modelModal = await screen.findByTestId('model-settings-modal');
     expect(within(modelModal).getByRole('tab', { name: /已建模型/ })).toBeInTheDocument();
     expect(within(modelModal).getByRole('tab', { name: /任务槽位/ })).toBeInTheDocument();

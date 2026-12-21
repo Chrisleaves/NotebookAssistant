@@ -9,6 +9,9 @@ import { applyFontScaleToDom, applyThemeToDom, useAppStore } from '@/stores/useA
 import { useChatStore } from '@/stores/useChatStore';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
+import { useWindowMaximized } from '@/components/WindowControls';
+import { isTauriRuntime } from '@/api/tauriBridge';
+import { cn } from '@/lib/utils';
 import {
   NotebookTransitionOverlay,
   WorkbenchExitStage,
@@ -168,9 +171,16 @@ function AppShell() {
   }, [setBackendMeta, setStrictVerify, setTheme]);
 
   const showHomeHub = !activeNotebookId || isExitingToHome;
+  const isMaximized = useWindowMaximized();
+  const showFramelessBorder = isTauriRuntime() && !isMaximized;
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-canvas">
+    <div
+      className={cn(
+        'relative h-full w-full overflow-hidden bg-canvas',
+        showFramelessBorder && 'border border-border-strong/80'
+      )}
+    >
       {showHomeHub && (
         <div
           key="home-hub"

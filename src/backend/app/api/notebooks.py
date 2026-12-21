@@ -26,7 +26,8 @@ class CreateNotebookRequest(BaseModel):
     title: str
     description: str = ""
     icon: str = "book-open"
-    accent_color: str = "#2563EB"
+    accent_color: str = "#47728A"
+    cover_image: str | None = None
     tags: list[str] = Field(default_factory=list)
     mount_path: str | None = None
 
@@ -36,6 +37,7 @@ class UpdateNotebookRequest(BaseModel):
     description: str | None = None
     icon: str | None = None
     accent_color: str | None = None
+    cover_image: str | None = None
     tags: list[str] | None = None
     pinned: bool | None = None
     archived: bool | None = None
@@ -94,6 +96,7 @@ async def create_notebook(
         description=payload.description,
         icon=payload.icon,
         accent_color=payload.accent_color,
+        cover_image=payload.cover_image,
         tags=payload.tags,
         mount_path=payload.mount_path,
     )

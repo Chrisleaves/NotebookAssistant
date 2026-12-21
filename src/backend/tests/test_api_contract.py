@@ -142,7 +142,7 @@ class TestFullMVPWorkflowE2E:
             json={"api_key": "sk-e2e-secret-4321"},
         )
 
-        # 1. Create Notebook & check duplicate 409
+        # 1. Create Notebook with cover_image, verify PATCH cover_image & duplicate 409
         r_create = await api_client.post(
             "/api/v1/notebooks",
             headers=auth_headers,
@@ -150,6 +150,7 @@ class TestFullMVPWorkflowE2E:
                 "title": "AI 架构调研",
                 "description": "MVP 端到端验收",
                 "tags": ["架构", "研读"],
+                "cover_image": "/covers/misty-sea.jpg",
             },
         )
         assert r_create.status_code == 200
@@ -157,6 +158,15 @@ class TestFullMVPWorkflowE2E:
         nb_id = nb["id"]
         assert nb["storage_mode"] == "managed"
         assert nb["root_path"] == f"notebooks/{nb_id}"
+        assert nb["cover_image"] == "/covers/misty-sea.jpg"
+
+        r_patch_cover = await api_client.patch(
+            f"/api/v1/notebooks/{nb_id}",
+            headers=auth_headers,
+            json={"cover_image": "/covers/bamboo-stream.jpg"},
+        )
+        assert r_patch_cover.status_code == 200
+        assert r_patch_cover.json()["data"]["cover_image"] == "/covers/bamboo-stream.jpg"
 
         r_dup = await api_client.post(
             "/api/v1/notebooks",

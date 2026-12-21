@@ -323,8 +323,8 @@ export const useAppStore = create<AppState>((set) => ({
         description:
           params?.description ||
           (isAuthFailed
-            ? '当前绑定的大模型密钥无效或已过期，请前往大模型设置核对 API Key 与接口地址。'
-            : '当前尚未配置可用的大模型厂商或 API Key，请先在「大模型设置」中填入密钥并绑定主对话模型后再使用 AI 研读与 Studio 生成功能。'),
+            ? '当前绑定的模型密钥无效或已过期，请前往AI设置核对 API Key 与接口地址。'
+            : '当前尚未配置可用的模型厂商或 API Key，请先在「AI设置」中填入密钥并绑定主对话模型后再使用 AI 研读与 Studio 生成功能。'),
         targetTab: params?.targetTab || 'models',
       },
     });

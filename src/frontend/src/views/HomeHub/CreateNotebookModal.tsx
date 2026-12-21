@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react';
-import { FolderOpen, Loader2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ImagePlus, Loader2 } from 'lucide-react';
 import type { CreateNotebookRequest, NotebookSummary, UpdateNotebookRequest } from '@/api/types';
-import { isTauriRuntime, pickDirectory } from '@/api/tauriBridge';
-import { NOTEBOOK_ACCENTS, NOTEBOOK_ICONS } from '@/views/HomeHub/notebookIcons';
+import {
+  compressCoverImageFile,
+  DEFAULT_NOTEBOOK_ACCENT,
+  DEFAULT_NOTEBOOK_COVER,
+  getNotebookIcon,
+  isPresetNotebookCover,
+  NOTEBOOK_COVERS,
+  NOTEBOOK_ICONS,
+  resolveNotebookCover,
+} from '@/views/HomeHub/notebookIcons';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -34,13 +41,14 @@ export function CreateNotebookModal({
   onUpdate,
 }: CreateNotebookModalProps) {
   const isEdit = Boolean(editingNotebook);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState('book-open');
-  const [accentColor, setAccentColor] = useState('#2563EB');
+  const [coverImage, setCoverImage] = useState<string>(DEFAULT_NOTEBOOK_COVER);
   const [tagsText, setTagsText] = useState('');
-  const [storageMode, setStorageMode] = useState<'managed' | 'mounted'>('managed');
-  const [mountPath, setMountPath] = useState('');
+  const [processingCover, setProcessingCover] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -48,27 +56,33 @@ export function CreateNotebookModal({
       setTitle(editingNotebook.title);
       setDescription(editingNotebook.description);
       setIcon(editingNotebook.icon);
-      setAccentColor(editingNotebook.accent_color);
+      setCoverImage(resolveNotebookCover(editingNotebook.cover_image, editingNotebook.id));
       setTagsText(editingNotebook.tags.join(', '));
-      setStorageMode(editingNotebook.storage_mode);
-      setMountPath(editingNotebook.storage_mode === 'mounted' ? editingNotebook.root_path : '');
     } else {
       setTitle('');
       setDescription('');
       setIcon('book-open');
-      setAccentColor('#2563EB');
+      setCoverImage(DEFAULT_NOTEBOOK_COVER);
       setTagsText('');
-      setStorageMode('managed');
-      setMountPath('');
     }
   }, [open, editingNotebook]);
 
-  const handlePickMountDir = async () => {
-    const picked = await pickDirectory();
-    if (picked) {
-      setMountPath(picked);
-    } else if (!isTauriRuntime()) {
-      pushToast('纯浏览器模式下请手动输入挂载目录路径', 'info');
+  const isCustomCover = Boolean(coverImage) && !isPresetNotebookCover(coverImage);
+  const SelectedIcon = getNotebookIcon(icon);
+
+  const handleCustomCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setProcessingCover(true);
+    try {
+      const dataUrl = await compressCoverImageFile(file);
+      setCoverImage(dataUrl);
+      pushToast('已应用自定义封皮图片', 'success');
+    } catch (err) {
+      pushToast('加载封皮图片失败', 'error', (err as Error).message);
+    } finally {
+      setProcessingCover(false);
     }
   };
 
@@ -88,7 +102,8 @@ export function CreateNotebookModal({
         title: title.trim(),
         description: description.trim(),
         icon,
-        accent_color: accentColor,
+        accent_color: editingNotebook.accent_color || DEFAULT_NOTEBOOK_ACCENT,
+        cover_image: coverImage,
         tags,
       });
     } else {
@@ -96,31 +111,68 @@ export function CreateNotebookModal({
         title: title.trim(),
         description: description.trim(),
         icon,
-        accent_color: accentColor,
+        accent_color: DEFAULT_NOTEBOOK_ACCENT,
+        cover_image: coverImage,
         tags,
-        mount_path: storageMode === 'mounted' ? mountPath.trim() || null : null,
+        mount_path: null,
       });
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg" data-testid="create-notebook-modal">
         <DialogHeader>
-          <DialogTitle>{isEdit ? '编辑 Notebook 信息' : '新建本地 Notebook'}</DialogTitle>
-          <DialogDescription>
-            {isEdit
-              ? '修改标题不会破坏物理目录路径，所有文件保持原位。'
-              : '每个 Notebook 拥有独立隔离的 sources / notes / studio 目录与 SQLite 索引库。'}
-          </DialogDescription>
+          <DialogTitle>{isEdit ? '编辑笔记本' : '新建笔记本'}</DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Live Soft-Veil Cover Preview Strip */}
+          <div
+            data-testid="cover-live-preview"
+            className="relative overflow-hidden rounded-xl border border-border bg-elevated px-4 py-3.5 shadow-subtle"
+          >
+            <div
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute inset-0 bg-cover bg-center transition-all duration-300',
+                isCustomCover ? 'opacity-65 dark:opacity-38' : 'opacity-85 dark:opacity-45'
+              )}
+              style={{ backgroundImage: `url("${coverImage}")` }}
+            />
+            <div
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute inset-0 bg-gradient-to-b',
+                isCustomCover
+                  ? 'from-white/48 via-white/60 to-white/85 dark:from-[#162027]/55 dark:via-[#1B2831]/72 dark:to-[#1C2831]/92'
+                  : 'from-white/18 via-white/32 to-white/74 dark:from-[#162027]/45 dark:via-[#1B2831]/62 dark:to-[#1C2831]/88'
+              )}
+            />
+            <div className="relative z-10 flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-white/85 text-accent shadow-subtle backdrop-blur-sm dark:bg-elevated/85">
+                <SelectedIcon className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[1.02rem] font-bold text-foreground drop-shadow-[0_1px_3px_rgba(255,255,255,0.85)] dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.45)]">
+                  {title.trim() || '未命名笔记本'}
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-secondary-foreground/90">
+                  封皮预览 · 浅色柔雾护眼呈现
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div>
-            <label className="mb-1 block text-xs font-medium text-foreground">
+            <label
+              htmlFor="create-notebook-title"
+              className="mb-1 block text-xs font-medium text-foreground"
+            >
               笔记本标题 <span className="text-destructive">*</span>
             </label>
             <Input
+              id="create-notebook-title"
               autoFocus
               placeholder="例如：分布式存储架构调研"
               value={title}
@@ -129,8 +181,14 @@ export function CreateNotebookModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-foreground">简介说明</label>
+            <label
+              htmlFor="create-notebook-desc"
+              className="mb-1 block text-xs font-medium text-foreground"
+            >
+              简介说明
+            </label>
             <Textarea
+              id="create-notebook-desc"
               rows={2}
               placeholder="记录该笔记本的研究主题、核心资料范围或产出目标..."
               value={description}
@@ -138,127 +196,153 @@ export function CreateNotebookModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-foreground">图标</label>
-              <div className="flex flex-wrap gap-1.5">
-                {NOTEBOOK_ICONS.map((item) => {
-                  const Icon = item.icon;
-                  const active = icon === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setIcon(item.id)}
-                      title={item.label}
-                      aria-label={`选择图标 ${item.label}`}
-                      className={cn(
-                        'flex h-8 w-8 items-center justify-center rounded-md border transition-colors cursor-pointer',
-                        active
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-border bg-canvas text-secondary-foreground hover:bg-muted'
-                      )}
-                    >
-                      <Icon className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-foreground">封面色条</label>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {NOTEBOOK_ACCENTS.map((c) => (
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-foreground">图标</label>
+            <div className="flex flex-wrap gap-2">
+              {NOTEBOOK_ICONS.map((item) => {
+                const Icon = item.icon;
+                const active = icon === item.id;
+                return (
                   <button
-                    key={c.hex}
+                    key={item.id}
                     type="button"
-                    onClick={() => setAccentColor(c.hex)}
-                    title={c.name}
-                    aria-label={`选择主题色 ${c.name}`}
+                    onClick={() => setIcon(item.id)}
+                    title={item.label}
+                    aria-label={`选择图标 ${item.label}`}
                     className={cn(
-                      'h-6 w-6 rounded-full border-2 transition-transform cursor-pointer',
-                      accentColor === c.hex
-                        ? 'scale-110 border-foreground'
-                        : 'border-transparent hover:scale-105'
+                      'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer',
+                      active
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-border bg-canvas text-secondary-foreground hover:bg-muted'
                     )}
-                    style={{ backgroundColor: c.hex }}
-                  />
-                ))}
-              </div>
+                  >
+                    <Icon className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Scenic Cover Selector (5 Default Landscapes + Custom Upload) */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-medium text-foreground">笔记本封皮</label>
+              <span className="text-[11.5px] text-muted-foreground">
+                支持默认风景或上传自定义图片
+              </span>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              data-testid="cover-custom-file-input"
+              onChange={(e) => void handleCustomCoverChange(e)}
+              className="hidden"
+            />
+            <div className="grid grid-cols-3 gap-2" data-testid="notebook-cover-picker">
+              {NOTEBOOK_COVERS.map((preset) => {
+                const active = coverImage === preset.url;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`cover-preset-${preset.id}`}
+                    aria-pressed={active}
+                    aria-label={`选择封皮 ${preset.name}`}
+                    onClick={() => setCoverImage(preset.url)}
+                    className={cn(
+                      'group relative h-14 overflow-hidden rounded-xl border text-left transition-all cursor-pointer',
+                      active
+                        ? 'border-accent ring-2 ring-accent/25 shadow-subtle'
+                        : 'border-border hover:border-border-strong'
+                    )}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-cover bg-center transition-transform duration-300 group-hover:scale-105"
+                      style={{ backgroundImage: `url("${preset.url}")` }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-white/75 via-white/15 to-transparent dark:from-[#162027]/75 dark:via-[#162027]/20"
+                    />
+                    <span className="absolute bottom-1 left-2 text-[11px] font-medium text-foreground">
+                      {preset.name}
+                    </span>
+                    {active && (
+                      <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-subtle">
+                        <Check className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden="true" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {/* 6th Slot: Custom Cover Upload */}
+              <button
+                type="button"
+                data-testid="cover-custom-upload-btn"
+                aria-pressed={isCustomCover}
+                disabled={processingCover}
+                onClick={() => fileInputRef.current?.click()}
+                className={cn(
+                  'group relative flex h-14 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl border border-dashed text-center transition-all cursor-pointer',
+                  isCustomCover
+                    ? 'border-solid border-accent ring-2 ring-accent/25 shadow-subtle'
+                    : 'border-border-strong bg-canvas/70 text-secondary-foreground hover:border-accent/60 hover:bg-accent-soft/35 hover:text-accent'
+                )}
+              >
+                {isCustomCover ? (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-cover bg-center opacity-70"
+                      style={{ backgroundImage: `url("${coverImage}")` }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-white/55 dark:bg-[#162027]/60"
+                    />
+                    <span className="relative z-10 inline-flex items-center gap-1 rounded-full bg-elevated/90 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-subtle">
+                      <ImagePlus className="h-3 w-3 text-accent" aria-hidden="true" />
+                      更换封皮
+                    </span>
+                    <span className="absolute right-1.5 top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-subtle">
+                      <Check className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden="true" />
+                    </span>
+                  </>
+                ) : processingCover ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                ) : (
+                  <>
+                    <ImagePlus className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+                    <span className="text-[11px] font-medium">自定义封皮</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-foreground">
+            <label
+              htmlFor="create-notebook-tags"
+              className="mb-1 block text-xs font-medium text-foreground"
+            >
               分类标签（逗号或空格分隔）
             </label>
             <Input
+              id="create-notebook-tags"
               placeholder="架构, 论文, Q4"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
             />
           </div>
 
-          {!isEdit && (
-            <div className="rounded-md border border-border bg-canvas/60 p-3 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStorageMode('managed')}
-                  className={cn(
-                    'flex-1 rounded px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer',
-                    storageMode === 'managed'
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-elevated text-secondary-foreground'
-                  )}
-                >
-                  新建托管目录（推荐）
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStorageMode('mounted')}
-                  className={cn(
-                    'flex-1 rounded px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer',
-                    storageMode === 'mounted'
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-elevated text-secondary-foreground'
-                  )}
-                >
-                  挂载本地已有文件夹
-                </button>
-              </div>
-              {storageMode === 'managed' ? (
-                <p className="text-[12px] text-muted-foreground">
-                  将在全局工作区 <code>notebooks/&lt;id&gt;/</code> 下自动初始化标准工程结构，兼容 Obsidian 直接打开。
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder="输入本地文件夹路径（或点击浏览）"
-                      value={mountPath}
-                      onChange={(e) => setMountPath(e.target.value)}
-                      className="font-mono text-xs"
-                    />
-                    <Button type="button" variant="outline" onClick={handlePickMountDir}>
-                      <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      选择
-                    </Button>
-                  </div>
-                  <p className="text-[12px] text-muted-foreground">
-                    仅在所选目录创建 <code>.notebook/</code> 隐藏元数据区，不移动您原有的文件。
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" disabled={submitting || processingCover}>
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               {isEdit ? '保存修改' : '创建并进入'}
             </Button>

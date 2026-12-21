@@ -333,7 +333,7 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     expect(useWorkbenchStore.getState().targetCitation?.document_id).toBe('doc_cost_docx');
   });
 
-  it('renders CardsWall with 3D flashcard flip, concept grid, comparison matrix, and citation jump', async () => {
+  it('renders CardsWall with 3D flashcard flip, concept grid (without compare matrix), and citation jump', async () => {
     render(
       <QueryClientProvider client={makeQueryClient()}>
         <CardsWall
@@ -355,9 +355,12 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     expect(card).toHaveAttribute('aria-pressed', 'true');
     expect(card.className).toContain('is-flipped');
 
-    // Switch to comparison matrix
-    fireEvent.click(screen.getByRole('tab', { name: /对比矩阵/ }));
-    expect(screen.getByTestId('cards-compare-matrix')).toBeInTheDocument();
+    // Cross-document comparison matrix tab has been removed
+    expect(screen.queryByRole('tab', { name: /对比矩阵/ })).not.toBeInTheDocument();
+
+    // Switch to concept card grid and verify citation jump
+    fireEvent.click(screen.getByRole('tab', { name: /概念卡/ }));
+    expect(screen.queryByTestId('flashcard-card_01')).not.toBeInTheDocument();
 
     const citeBtn = screen.getAllByRole('button', { name: /跳转至出处/ })[0];
     fireEvent.click(citeBtn);

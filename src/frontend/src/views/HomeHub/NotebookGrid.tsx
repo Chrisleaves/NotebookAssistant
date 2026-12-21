@@ -33,7 +33,7 @@ export function NotebookGrid({
         {Array.from({ length: 4 }).map((_, i) => (
           <div
             key={i}
-            className="min-h-[292px] animate-pulse rounded-l-[7px] rounded-r-[18px] border border-border bg-elevated/60"
+            className="min-h-[296px] animate-pulse rounded-[16px] border border-border bg-elevated/60"
           />
         ))}
       </div>
@@ -52,12 +52,12 @@ export function NotebookGrid({
         <p className="mt-1.5 max-w-sm text-[13.5px] text-muted-foreground">
           {showArchived
             ? '在笔记本卡片的更多菜单中选择「归档此笔记本」后，将显示在这里。'
-            : '新建一个本地优先的 Notebook，或挂载您已有的文档与 Obsidian 笔记文件夹。'}
+            : '点击下方按钮新建一个笔记本，开始整理资料与双链笔记。'}
         </p>
         {!showArchived && (
           <Button className="mt-5" size="md" onClick={onCreate}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            新建 Notebook
+            新建笔记本
           </Button>
         )}
       </div>

@@ -53,7 +53,7 @@ export function ConfiguredModelsList({
         </div>
         <Button size="sm" onClick={onCreateNew} data-testid="new-model-config-btn">
           <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
-          新建大模型设置
+          新建AI设置
         </Button>
       </div>
 
@@ -74,7 +74,7 @@ export function ConfiguredModelsList({
           </div>
           <Button size="sm" onClick={onCreateNew}>
             <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
-            新建大模型设置
+            新建AI设置
           </Button>
         </div>
       ) : (

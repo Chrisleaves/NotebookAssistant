@@ -266,7 +266,7 @@ export function UsageSummaryTab({
             )}
 
             <p className="text-[12px] text-muted-foreground">
-              数据实时统计自本地 SQLite <code>token_usage_logs</code>（覆盖 Ask、Critic、Vision、报告、PPT 与卡片全部任务），费用按 <code>.app/pricing.json</code> 单价估算。
+              统计本地全部 AI 对话、严苛核查与 Studio 产物的 Token 消耗及参考费用估算。
             </p>
           </div>
         </>

@@ -290,7 +290,7 @@ export function AppSettingsModal() {
                       </Button>
                     </div>
                     <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                      开发期默认使用相对路径 <code>./local_workspace</code>，所有原始文件、笔记与 SQLite 索引均本地透明可读。
+                      默认数据存放于本地工作区目录，所有原始文档与 Markdown 笔记均可在本地文件夹中直接查看。
                     </p>
                   </div>
                 </TabsContent>
@@ -347,7 +347,7 @@ export function AppSettingsModal() {
                         }
                       />
                       <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">
-                        选中来源总 Token 不超过此上限时直接全量注入原文，超出后自动切换为目录树与 FTS5 混合检索。
+                        选中来源总 Token 不超过此上限时直接全量注入原文，超出后自动切换为目录树与全文混合检索。
                       </p>
                     </div>
                   </div>
@@ -359,7 +359,7 @@ export function AppSettingsModal() {
 
         <div className="flex items-center justify-between border-t border-border bg-sidebar/50 px-6 py-3.5">
           <span className="text-[12.5px] text-muted-foreground">
-            大模型 API Key 与槽位路由请在顶栏「大模型设置」中管理
+            模型 API Key 与任务槽位请在顶栏「AI设置」中管理
           </span>
           <div className="flex items-center gap-2">
             <Button variant="ghost" onClick={() => setAppSettingsOpen(false)}>

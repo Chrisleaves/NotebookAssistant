@@ -16,7 +16,12 @@ import {
 import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
 import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
+import { CreateNotebookModal } from '@/views/HomeHub/CreateNotebookModal';
+import { NOTEBOOK_COVERS } from '@/views/HomeHub/notebookIcons';
+import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
+import { StudioTab } from '@/views/Workbench/RightAgentPane/StudioTab';
+import { WindowControls } from '@/components/WindowControls';
 import * as treeApi from '@/api/endpoints/tree';
 import { mockAdapter } from '@/api/mockAdapter';
 import { resetBackendConfigCache } from '@/api/tauriBridge';
@@ -443,5 +448,113 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     act(() => {
       useChatStore.getState().endStream();
     });
+  });
+
+  it('renders single-bar frameless HomeHeader version popover, icon-only swapped controls, and rounded desktop WindowControls', () => {
+    const qc = makeQueryClient();
+    const { container, unmount } = render(
+      <QueryClientProvider client={qc}>
+        <HomeHeader />
+      </QueryClientProvider>
+    );
+    const header = container.querySelector('header');
+    expect(header).toHaveAttribute('data-tauri-drag-region');
+    const leftButtons = Array.from(header!.querySelectorAll('button')).map((b) =>
+      b.getAttribute('aria-label')
+    );
+    expect(leftButtons.slice(0, 4)).toEqual([
+      'NotebookAssistant 版本信息',
+      '应用设置',
+      'AI设置',
+      '切换深色模式',
+    ]);
+
+    // Clicking NA brand icon smoothly expands the version popover without redundant subtitle
+    const trigger = screen.getByTestId('brand-version-trigger');
+    const popover = screen.getByTestId('brand-version-popover');
+    expect(popover).toHaveAttribute('data-state', 'closed');
+    fireEvent.click(trigger);
+    expect(popover).toHaveAttribute('data-state', 'open');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent(/^v\d+\.\d+\.\d+/);
+    expect(popover).not.toHaveTextContent('本地优先 · 知识工程工作台');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(popover).toHaveAttribute('data-state', 'closed');
+
+    // Window controls stay hidden in pure browser runtime
+    expect(screen.queryByTestId('window-controls')).not.toBeInTheDocument();
+    unmount();
+
+    // When visible in Tauri desktop runtime, renders all 3 rounded window control buttons
+    render(<WindowControls forceVisible />);
+    expect(screen.getByTestId('window-controls')).toBeInTheDocument();
+    expect(screen.getByTestId('window-minimize-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('window-maximize-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('window-close-btn')).toBeInTheDocument();
+  });
+
+  it('redesigns CreateNotebookModal with 5 scenic covers (no mount/color stripe) and splits Studio into 5 independent launchers without compare matrix', () => {
+    const onCreate = vi.fn();
+    const { unmount: unmountModal } = render(
+      <CreateNotebookModal
+        open
+        onOpenChange={() => {}}
+        onCreate={onCreate}
+        onUpdate={() => {}}
+      />
+    );
+
+    const modal = screen.getByTestId('create-notebook-modal');
+    expect(within(modal).getByText('新建笔记本')).toBeInTheDocument();
+    expect(within(modal).queryByText(/新建本地 Notebook/)).not.toBeInTheDocument();
+    expect(within(modal).queryByText(/每个笔记本拥有独立隔离/)).not.toBeInTheDocument();
+    expect(within(modal).queryByText(/挂载本地已有文件夹/)).not.toBeInTheDocument();
+    expect(within(modal).queryByText(/封面色条/)).not.toBeInTheDocument();
+
+    // All 5 scenic presets + custom upload button are available
+    expect(NOTEBOOK_COVERS).toHaveLength(5);
+    for (const preset of NOTEBOOK_COVERS) {
+      expect(within(modal).getByTestId(`cover-preset-${preset.id}`)).toBeInTheDocument();
+    }
+    expect(within(modal).getByTestId('cover-custom-upload-btn')).toBeInTheDocument();
+
+    // Pick 3rd preset (bamboo-stream), enter title, and submit
+    fireEvent.click(within(modal).getByTestId('cover-preset-bamboo-stream'));
+    fireEvent.change(within(modal).getByLabelText(/笔记本标题/), {
+      target: { value: '竹影研究笔记' },
+    });
+    fireEvent.click(within(modal).getByRole('button', { name: '创建并进入' }));
+
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '竹影研究笔记',
+        cover_image: '/covers/bamboo-stream.jpg',
+        mount_path: null,
+      })
+    );
+    unmountModal();
+
+    // StudioTab renders 5 independent launchers with zero 跨文档对比矩阵
+    act(() => {
+      useScopeStore.getState().setScope(['doc_arch_pdf'], 9600, 'zero_loss');
+    });
+    const qc = makeQueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <StudioTab notebookId="nb_01JF0A11" />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByTestId('studio-launch-report')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-launch-deck')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-launch-concept')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-launch-flashcard')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-launch-mindmap')).toBeInTheDocument();
+    expect(screen.queryByText(/跨文档对比矩阵/)).not.toBeInTheDocument();
+
+    // Clicking each split launcher opens its dedicated direct dialog (no 4-option mode switcher)
+    fireEvent.click(screen.getByTestId('studio-launch-concept'));
+    const directModal = screen.getByTestId('studio-direct-cards-modal');
+    expect(within(directModal).getByText('生成概念知识卡')).toBeInTheDocument();
+    expect(within(directModal).queryByText(/跨文档对比矩阵/)).not.toBeInTheDocument();
   });
 });

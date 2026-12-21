@@ -76,7 +76,7 @@ export function ModelSlotsTab({
         </div>
         <Button size="sm" onClick={onJumpToCreateModel}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          前往新建大模型设置
+          前往新建AI设置
         </Button>
       </div>
     );
@@ -218,7 +218,7 @@ export function ModelSlotsTab({
                       单元 ({Math.round(embStatus.coverage * 100)}%)
                     </span>
                   ) : activeNotebookId ? (
-                    <span>向量槽位已就绪，超窗口检索将自动启用 FTS5 + 向量 RRF 融合</span>
+                    <span>向量槽位已就绪，超窗口检索将自动启用混合语义召回</span>
                   ) : (
                     <span>向量槽位已就绪（进入任意 Notebook 后可在此一键补建/重建向量索引）</span>
                   )}

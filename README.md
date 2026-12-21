@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先（Local-First）知识工程桌面工作台**  
 融合 **NotebookLM 式极低幻觉来源研读与 Studio 产物** × **Obsidian 式本地工程目录树与双链笔记** × **多厂商自有 API Key**
 
-[![Version](https://img.shields.io/badge/version-v0.0.9-2563EB.svg)](#路线图)
+[![Version](https://img.shields.io/badge/version-v0.0.10-47728A.svg)](#路线图)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#1-后端启动conda-naenv)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB.svg)](#2-前端与桌面窗口启动)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈)
@@ -121,9 +121,9 @@ flowchart LR
     └── frontend/                 # React + TypeScript 前端与 Tauri 2.0 桌面壳
         ├── package.json
         ├── index.html            # 内联 B3 手写闪光开屏动画、防闪烁主题/字号档位脚本与自适应 Favicon
-        ├── public/               # B3 钢笔花体矢量 Logo 与 13 家大模型官方产品 SVG 图标 (vendor-icons/)
+        ├── public/               # B3 钢笔花体矢量 Logo、13 家大模型官方产品 SVG 图标 (vendor-icons/) 与 5 款默认风景封皮 (covers/)
         ├── src/                  # HomeHub / Workbench (+ GraphView & StudioCanvas 四画布) / 3D 矢量文件徽章 / 三档缩放
-        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (61 tests)
+        │                         # AppSettingsModal / ModelSettingsModal / API & SSE Client / Mock / Vitest (63 tests)
         └── src-tauri/            # Tauri 2.0 Rust 壳源码 (commands / watcher / 3 cargo tests) 与多尺寸 Windows 图标 (.png / .ico)
 ```
 
@@ -181,7 +181,7 @@ npm run dev
 $env:VITE_USE_MOCK="1"
 npm run dev
 
-# 一键运行类型检查、61 项 Vitest 单测与生产构建验收
+# 一键运行类型检查、63 项 Vitest 单测与生产构建验收
 npm run verify
 ```
 
@@ -227,6 +227,12 @@ npm run verify
   - **后端并发与健壮性修复**：PPTX `/reindex` 绕过 409 视觉确认弹窗并即时重建缓存、先入库再预渲染、缓存清理加文档锁防竞态、后台任务强引用防 GC、流式中途删会话 SQLite FK 崩溃防护、推理模型/OpenAI o 系列会话自动命名与 `max_completion_tokens` 自动降级重试；
   - **工作台交互与叠层修复**：工作台顶栏提升 `z-30` 根治行内搜索下拉框被遮挡、跨本跳转清理聊天/Studio 残留与 `Ctrl+K` 可见性守卫、弹窗切 Tab 滚动复位、AskTab 流式锁与防误脱钩智能回底、清理全部失效 Tailwind v3 类并修复 Windows `<select>` 文字垂直基线；
   - **Studio 画布、响应式与深色对比度精修**：重构 `useContainerWidth` 混合回调 ref 彻底解决异步挂载后窄屏卡宽屏列数问题，修复深度报告同页多引用（如 `[2]`）变纯文本、PPT 窄屏顶部缩略条与封面标题防裁切、闪卡墙防竖折与滚动、导图自动缩放居中、PDF 首次引用直达与高对比深色徽标、TabBar 自动滚动露出激活标签及主页卡片 `color-mix()` 双主题 WCAG AA/AAA 对比度（浅/深双主题零报错复验，后端 `83` + 前端 `61` + Rust `3` 自动化测试全通）。
+- [x] **无边框一体化顶栏、仿 Obsidian 引力图谱、风景封皮系统与 Studio 五入口重构（`v0.0.10`）**：
+  - **仿 Obsidian 实时引力/斥力关系图谱**：全圆形节点与放大字号、实时向心引力 + 库仑斥力 + 防重叠碰撞物理引擎、拖拽松手保留手动定位且详情卡自动避让，根治拖拽与详情卡互斥 Bug；
+  - **Tauri 2.0 `48px` 无边框一体化单层顶栏与纯图标精简**：移除原生 Windows 标题栏并落地精致圆角窗口三键（支持拖窗与双击最大化）；左上角 `NA` 图标支持平滑展开版本信息卡片；大厅与工作台顶栏统一互换并精简为纯图标 **`[⚙ 应用设置] → [🐱 AI设置] → [☾ 深浅切换]`**（含自绘单色黑白像素猫头图标）；
+  - **云白苍青海蓝配色与「AI设置」全站统一**：主色调升级为云白 × 苍青海蓝（`#47728A`）与深海夜蓝双主题，全站「大模型设置」统一更名为「AI设置」并清理开发期演示/内部字样；
+  - **「新建笔记本」重构与风景封皮体系**：移除前端挂载文件夹切换与旧封面色条机制，提供 5 款高明度默认水彩风景封皮（雾海晨岚 / 远山松雪 / 竹影清溪 / 微光云湖 / 暖晨花原）及本地图片自定义上传裁剪，全栈持久化 `cover_image`，卡片顶部叠加浅色柔雾护眼遮罩确保文字清晰不遮挡；
+  - **Studio 独立五大产物入口**：移除「跨文档对比矩阵」，拆分为 `深度研读报告`、`演示文稿 PPT`、`概念知识卡`、`问答翻转闪卡`、`层级思维导图` 5 个直达引擎入口与专属配置弹窗（后端 `83` + 前端 `63` + Rust `3` 自动化测试全通）。
 - [ ] **Phase 3B（独立 Windows `.exe` 交付）**：后端冻结入口与用户可写默认工作区、Python Sidecar 守护封装（动态端口 / 随机 Token / Windows Job Object）与独立 Windows `.exe`（NSIS/MSI）安装包构建与装机验收。
 
 ---

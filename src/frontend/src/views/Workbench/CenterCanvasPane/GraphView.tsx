@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   PinOff,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
   ZoomIn,
@@ -44,6 +45,18 @@ interface SimNode {
   radius: number;
   pinned: boolean;
 }
+
+interface PhysicsParams {
+  centerForce: number;
+  repelForce: number;
+  linkForce: number;
+}
+
+const DEFAULT_PHYSICS: PhysicsParams = {
+  centerForce: 0.012,
+  repelForce: 14500,
+  linkForce: 0.042,
+};
 
 const KIND_META: Record<
   GraphNodeKind,
@@ -111,7 +124,7 @@ const EDGE_KIND_META: Record<
 };
 
 function nodeRadius(node: GraphNode): number {
-  const base = node.kind === 'unresolved' ? 8 : node.kind === 'studio' ? 10 : 9;
+  const base = node.kind === 'unresolved' ? 8.5 : 10;
   return Math.min(18, base + Math.sqrt(Math.max(0, node.degree)) * 2.4);
 }
 
@@ -125,131 +138,150 @@ function stableHash(input: string): number {
 }
 
 /**
- * Deterministic pre-warmed Fruchterman-Reingold layout:
- * opens calmly settled with crisp spacing and zero violent bounce.
+ * Seed initial positions in a compact golden-angle spiral near the origin so the
+ * live Obsidian-style gravity engine blooms outward organically on mount.
  */
-function computeStableLayout(
+function buildInitialSimNodes(
   nodes: GraphNode[],
-  edges: GraphEdge[],
-  prevPositions: Record<string, SimNode>
-): Record<string, SimNode> {
-  if (nodes.length === 0) return {};
-
-  const kindAngleOffset: Record<GraphNodeKind, number> = {
-    note: 0,
-    source: Math.PI * 0.5,
-    studio: Math.PI,
-    unresolved: Math.PI * 1.5,
-  };
-
-  const simList: SimNode[] = nodes.map((n, idx) => {
-    const existing = prevPositions[n.id];
+  prevMap: Map<string, SimNode>
+): Map<string, SimNode> {
+  const next = new Map<string, SimNode>();
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  nodes.forEach((n, idx) => {
+    const existing = prevMap.get(n.id);
     const r = nodeRadius(n);
     if (existing) {
-      return { ...existing, radius: r, vx: 0, vy: 0 };
+      next.set(n.id, { ...existing, radius: r });
+      return;
     }
     const seed = stableHash(n.id);
-    const angle =
-      kindAngleOffset[n.kind] +
-      ((idx / Math.max(1, nodes.length)) * Math.PI * 1.85) +
-      (seed - 0.5) * 0.45;
-    const ring = n.degree > 0 ? 110 + (idx % 3) * 44 : 210 + (idx % 4) * 34;
-    return {
+    const angle = idx * goldenAngle + (seed - 0.5) * 0.4;
+    const dist = 85 + Math.sqrt(idx + 1) * 76;
+    next.set(n.id, {
       id: n.id,
-      x: Math.cos(angle) * ring,
-      y: Math.sin(angle) * ring,
+      x: Math.cos(angle) * dist,
+      y: Math.sin(angle) * dist,
       vx: 0,
       vy: 0,
       radius: r,
       pinned: false,
-    };
+    });
   });
+  return next;
+}
 
-  const byId = new Map<string, SimNode>(simList.map((s) => [s.id, s]));
-  const area = Math.max(420 * 320, nodes.length * 16500);
-  const k = Math.sqrt(area / Math.max(1, nodes.length));
-  const iterations = Math.min(140, Math.max(60, 150 - Math.floor(nodes.length * 0.4)));
+/**
+ * Advance one frame of Obsidian-style force-directed physics:
+ * - Soft centering gravity pulls constellations together
+ * - Inverse-square node repulsion + collision padding prevents overlap
+ * - Hooke spring tension along edges drags connected neighbors elastically
+ */
+function stepPhysics(
+  simMap: Map<string, SimNode>,
+  edges: GraphEdge[],
+  params: PhysicsParams,
+  alpha: number,
+  activeDragNodeId: string | null
+): number {
+  const list = Array.from(simMap.values());
+  const count = list.length;
+  if (count === 0) return 0;
 
-  for (let step = 0; step < iterations; step++) {
-    const temp = (1 - step / iterations) * 18 + 0.8;
+  const { centerForce, repelForce, linkForce } = params;
+  const stepScale = Math.max(0.28, Math.min(1, alpha + 0.25));
 
-    // Pairwise Coulomb repulsion + collision guard
-    for (let i = 0; i < simList.length; i++) {
-      const a = simList[i];
-      for (let j = i + 1; j < simList.length; j++) {
-        const b = simList[j];
-        let dx = a.x - b.x;
-        let dy = a.y - b.y;
-        let distSq = dx * dx + dy * dy;
-        if (distSq < 0.01) {
-          dx = (stableHash(a.id + b.id) - 0.5) * 2;
-          dy = (stableHash(b.id + a.id) - 0.5) * 2;
-          distSq = dx * dx + dy * dy + 0.01;
-        }
-        const dist = Math.sqrt(distSq);
-        const minGap = a.radius + b.radius + 34;
-        let force = (k * k) / Math.max(dist, 18);
-        if (dist < minGap) {
-          force += (minGap - dist) * 1.8;
-        }
-        const fx = (dx / dist) * force * 0.06;
-        const fy = (dy / dist) * force * 0.06;
-        if (!a.pinned) {
-          a.vx += fx;
-          a.vy += fy;
-        }
-        if (!b.pinned) {
-          b.vx -= fx;
-          b.vy -= fy;
-        }
+  // 1. Pairwise repulsion + soft collision radius
+  for (let i = 0; i < count; i++) {
+    const a = list[i];
+    for (let j = i + 1; j < count; j++) {
+      const b = list[j];
+      let dx = a.x - b.x;
+      let dy = a.y - b.y;
+      let distSq = dx * dx + dy * dy;
+      if (distSq < 1) {
+        const angle = (stableHash(a.id + b.id) || 0.37) * Math.PI * 2;
+        dx = Math.cos(angle) * 2;
+        dy = Math.sin(angle) * 2;
+        distSq = 4;
       }
-    }
+      const dist = Math.sqrt(distSq);
+      const minGap = a.radius + b.radius + 112;
+      let f = repelForce / Math.max(distSq, 620);
+      if (dist < minGap) {
+        f += ((minGap - dist) / minGap) * 4.4;
+      }
+      const fx = (dx / dist) * f * stepScale;
+      const fy = (dy / dist) * f * stepScale;
 
-    // Hooke spring attraction along edges
-    for (const edge of edges) {
-      const a = byId.get(edge.source);
-      const b = byId.get(edge.target);
-      if (!a || !b) continue;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const desired = edge.kind === 'wikilink' ? 115 : 145;
-      const spring = (dist - desired) * 0.085;
-      const fx = (dx / dist) * spring;
-      const fy = (dy / dist) * spring;
-      if (!a.pinned) {
+      if (!a.pinned && a.id !== activeDragNodeId) {
         a.vx += fx;
         a.vy += fy;
       }
-      if (!b.pinned) {
+      if (!b.pinned && b.id !== activeDragNodeId) {
         b.vx -= fx;
         b.vy -= fy;
       }
     }
+  }
 
-    // Soft centering gravity & damped integration
-    for (const n of simList) {
-      if (n.pinned) {
-        n.vx = 0;
-        n.vy = 0;
-        continue;
-      }
-      n.vx += -n.x * 0.025;
-      n.vy += -n.y * 0.025;
+  // 2. Elastic spring attraction along edges
+  for (const edge of edges) {
+    const a = simMap.get(edge.source);
+    const b = simMap.get(edge.target);
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    const desired = edge.kind === 'wikilink' ? 175 : 205;
+    const displacement = dist - desired;
+    const pull = displacement * linkForce * stepScale;
+    const fx = (dx / dist) * pull;
+    const fy = (dy / dist) * pull;
 
-      const speed = Math.sqrt(n.vx * n.vx + n.vy * n.vy) || 1;
-      const clamped = Math.min(speed, temp);
-      n.x += (n.vx / speed) * clamped;
-      n.y += (n.vy / speed) * clamped;
-      n.vx *= 0.45;
-      n.vy *= 0.45;
+    if (!a.pinned && a.id !== activeDragNodeId) {
+      a.vx += fx;
+      a.vy += fy;
+    }
+    if (!b.pinned && b.id !== activeDragNodeId) {
+      b.vx -= fx;
+      b.vy -= fy;
     }
   }
 
-  const out: Record<string, SimNode> = {};
-  for (const s of simList) {
-    out[s.id] = { ...s, vx: 0, vy: 0 };
+  // 3. Centering gravity + damped velocity integration
+  let maxMotion = 0;
+  for (const n of list) {
+    if (n.pinned || n.id === activeDragNodeId) {
+      n.vx = 0;
+      n.vy = 0;
+      continue;
+    }
+    n.vx += -n.x * centerForce * stepScale;
+    n.vy += -n.y * centerForce * stepScale;
+
+    n.vx *= 0.82;
+    n.vy *= 0.82;
+
+    const speed = Math.hypot(n.vx, n.vy);
+    const maxSpeed = 24;
+    if (speed > maxSpeed) {
+      n.vx = (n.vx / speed) * maxSpeed;
+      n.vy = (n.vy / speed) * maxSpeed;
+    }
+
+    n.x += n.vx;
+    n.y += n.vy;
+    if (speed > maxMotion) maxMotion = speed;
   }
+
+  return maxMotion;
+}
+
+function snapshotSimNodes(simMap: Map<string, SimNode>): Record<string, SimNode> {
+  const out: Record<string, SimNode> = {};
+  simMap.forEach((node, id) => {
+    out[id] = { ...node };
+  });
   return out;
 }
 
@@ -268,23 +300,45 @@ export function GraphView({ notebookId }: GraphViewProps) {
   const [showUnresolved, setShowUnresolved] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [clickMode, setClickMode] = useState<'open' | 'inspect'>('open');
+  const [showPhysicsPanel, setShowPhysicsPanel] = useState(false);
+  const [physics, setPhysics] = useState<PhysicsParams>(DEFAULT_PHYSICS);
 
   const [positions, setPositions] = useState<Record<string, SimNode>>({});
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const simNodesRef = useRef<Map<string, SimNode>>(new Map());
+  const edgesRef = useRef<GraphEdge[]>([]);
+  const physicsRef = useRef<PhysicsParams>(DEFAULT_PHYSICS);
+  const alphaRef = useRef(0);
+  const simRafRef = useRef<number | null>(null);
+  const draggingNodeIdRef = useRef<string | null>(null);
+  const zoomRef = useRef(1);
+
+  useEffect(() => {
+    physicsRef.current = physics;
+  }, [physics]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
 
   const dragStateRef = useRef<
     | {
         mode: 'pan';
+        pointerId: number;
         startClientX: number;
         startClientY: number;
         originPanX: number;
         originPanY: number;
+        moved: boolean;
       }
     | {
         mode: 'node';
+        pointerId: number;
         nodeId: string;
         startClientX: number;
         startClientY: number;
@@ -298,13 +352,69 @@ export function GraphView({ notebookId }: GraphViewProps) {
   const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
   const panRafRef = useRef<number | null>(null);
 
+  const stopPhysicsLoop = useCallback(() => {
+    if (simRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(simRafRef.current);
+      simRafRef.current = null;
+    }
+  }, []);
+
+  const startPhysicsLoop = useCallback(() => {
+    if (simRafRef.current !== null) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      // Non-browser test fallback: settle deterministically in memory
+      for (let i = 0; i < 45; i++) {
+        stepPhysics(simNodesRef.current, edgesRef.current, physicsRef.current, 0.7, null);
+      }
+      setPositions(snapshotSimNodes(simNodesRef.current));
+      return;
+    }
+
+    const tick = () => {
+      simRafRef.current = null;
+      const activeDrag = draggingNodeIdRef.current;
+      const maxMotion = stepPhysics(
+        simNodesRef.current,
+        edgesRef.current,
+        physicsRef.current,
+        alphaRef.current,
+        activeDrag
+      );
+
+      if (activeDrag) {
+        alphaRef.current = Math.max(alphaRef.current, 0.42);
+      } else {
+        alphaRef.current *= 0.978;
+      }
+
+      setPositions(snapshotSimNodes(simNodesRef.current));
+
+      if (activeDrag || alphaRef.current > 0.012 || maxMotion > 0.08) {
+        simRafRef.current = requestAnimationFrame(tick);
+      } else {
+        alphaRef.current = 0;
+      }
+    };
+
+    simRafRef.current = requestAnimationFrame(tick);
+  }, []);
+
+  const reheatPhysics = useCallback(
+    (energy = 0.85) => {
+      alphaRef.current = Math.max(alphaRef.current, energy);
+      startPhysicsLoop();
+    },
+    [startPhysicsLoop]
+  );
+
   useEffect(() => {
     return () => {
+      stopPhysicsLoop();
       if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(panRafRef.current);
       }
     };
-  }, []);
+  }, [stopPhysicsLoop]);
 
   const graphQuery = useQuery({
     queryKey: ['graph', notebookId],
@@ -319,12 +429,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
   const allNodes = graphQuery.data?.nodes ?? EMPTY_GRAPH_NODES;
   const allEdges = graphQuery.data?.edges ?? EMPTY_GRAPH_EDGES;
 
-  // Compute settled layout only when full notebook graph topology changes (never on filter toggle)
-  useEffect(() => {
-    setPositions((prev) => computeStableLayout(allNodes, allEdges, prev));
-  }, [allNodes, allEdges]);
-
-  // Apply client-side filters uniformly across all 4 node types while preserving positions
+  // Apply client-side filters uniformly across all 4 node types while preserving physics state
   const visibleNodes = useMemo(() => {
     return allNodes.filter((n) => {
       if (n.kind === 'note' && !showNotes) return false;
@@ -344,50 +449,80 @@ export function GraphView({ notebookId }: GraphViewProps) {
     return allEdges.filter((e) => visibleNodeMap.has(e.source) && visibleNodeMap.has(e.target));
   }, [allEdges, visibleNodeMap]);
 
-  // Fit graph into viewport nicely
-  const fitToViewport = (posMap: Record<string, SimNode> = positions) => {
-    const vals = Object.values(posMap);
-    const wrap = svgWrapRef.current;
-    const w = wrap?.clientWidth || containerWidth || 720;
-    const h = wrap?.clientHeight || 480;
-    if (vals.length === 0) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
+  // Fit graph into viewport cleanly
+  const fitToViewport = useCallback(
+    (posMap?: Record<string, SimNode>) => {
+      const vals = posMap
+        ? Object.values(posMap)
+        : Array.from(simNodesRef.current.values()).filter((n) => visibleNodeMap.has(n.id));
+      const wrap = svgWrapRef.current;
+      const w = wrap?.clientWidth || containerWidth || 720;
+      const h = wrap?.clientHeight || 480;
+      if (vals.length === 0) {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of vals) {
+        minX = Math.min(minX, p.x - 84);
+        maxX = Math.max(maxX, p.x + 84);
+        minY = Math.min(minY, p.y - 60);
+        maxY = Math.max(maxY, p.y + 60);
+      }
+      const spanX = Math.max(260, maxX - minX);
+      const spanY = Math.max(220, maxY - minY);
+      const nextZoom = Math.min(1.25, Math.max(0.5, Math.min((w - 72) / spanX, (h - 72) / spanY)));
+      const centerX = (minX + maxX) / 2;
+      const centerY = (minY + maxY) / 2;
+      setZoom(Number(nextZoom.toFixed(2)));
+      setPan({ x: -centerX * nextZoom, y: -centerY * nextZoom });
+    },
+    [containerWidth, visibleNodeMap]
+  );
+
+  const didInitialFitRef = useRef(false);
+
+  // Sync graph topology into live physics engine with gentle pre-warm + live bloom
+  useEffect(() => {
+    edgesRef.current = allEdges;
+    const seeded = buildInitialSimNodes(allNodes, simNodesRef.current);
+    const isFresh = simNodesRef.current.size === 0 && seeded.size > 0;
+    simNodesRef.current = seeded;
+
+    if (seeded.size === 0) {
+      setPositions({});
       return;
     }
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const p of vals) {
-      minX = Math.min(minX, p.x - 60);
-      maxX = Math.max(maxX, p.x + 60);
-      minY = Math.min(minY, p.y - 45);
-      maxY = Math.max(maxY, p.y + 45);
-    }
-    const spanX = Math.max(220, maxX - minX);
-    const spanY = Math.max(180, maxY - minY);
-    const nextZoom = Math.min(1.45, Math.max(0.45, Math.min((w - 80) / spanX, (h - 80) / spanY)));
-    const centerX = (minX + maxX) / 2;
-    const centerY = (minY + maxY) / 2;
-    setZoom(Number(nextZoom.toFixed(2)));
-    setPan({ x: -centerX * nextZoom, y: -centerY * nextZoom });
-  };
 
-  // Initial auto-fit once first layout settles
-  const didInitialFitRef = useRef(false);
-  useEffect(() => {
-    if (!didInitialFitRef.current && Object.keys(positions).length > 0) {
-      didInitialFitRef.current = true;
-      fitToViewport(positions);
+    // Short warm-up so nodes start spaced cleanly, then animate live elastic settling
+    if (isFresh) {
+      for (let i = 0; i < 42; i++) {
+        stepPhysics(simNodesRef.current, allEdges, physicsRef.current, 0.85, null);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positions]);
+
+    const snap = snapshotSimNodes(simNodesRef.current);
+    setPositions(snap);
+
+    if (!didInitialFitRef.current && Object.keys(snap).length > 0) {
+      didInitialFitRef.current = true;
+      fitToViewport(snap);
+    }
+
+    reheatPhysics(isFresh ? 0.9 : 0.45);
+  }, [allNodes, allEdges, fitToViewport, reheatPhysics]);
 
   useEffect(() => {
     didInitialFitRef.current = false;
+    simNodesRef.current = new Map();
     setSelectedId(null);
     setHoveredId(null);
+    setIsDragging(false);
+    draggingNodeIdRef.current = null;
   }, [notebookId]);
 
   const searchLower = searchQuery.trim().toLowerCase();
@@ -406,28 +541,34 @@ export function GraphView({ notebookId }: GraphViewProps) {
     return set;
   }, [visibleNodes, searchLower]);
 
+  // Visual highlight reacts to hover OR selection (Obsidian behavior)
   const activeFocusId =
     (hoveredId && visibleNodeMap.has(hoveredId) ? hoveredId : null) ||
     (selectedId && visibleNodeMap.has(selectedId) ? selectedId : null);
 
-  const { neighborIds, incidentEdges } = useMemo(() => {
+  // Detail card ONLY reacts to explicit selection (NEVER on accidental hover) and hides while dragging
+  const inspectedNode =
+    !isDragging && selectedId && visibleNodeMap.has(selectedId)
+      ? visibleNodeMap.get(selectedId) ?? null
+      : null;
+
+  const { neighborIds } = useMemo(() => {
     const nSet = new Set<string>();
-    const eList: GraphEdge[] = [];
-    if (!activeFocusId) return { neighborIds: nSet, incidentEdges: eList };
+    if (!activeFocusId) return { neighborIds: nSet };
     nSet.add(activeFocusId);
     for (const e of visibleEdges) {
-      if (e.source === activeFocusId) {
-        nSet.add(e.target);
-        eList.push(e);
-      } else if (e.target === activeFocusId) {
-        nSet.add(e.source);
-        eList.push(e);
-      }
+      if (e.source === activeFocusId) nSet.add(e.target);
+      else if (e.target === activeFocusId) nSet.add(e.source);
     }
-    return { neighborIds: nSet, incidentEdges: eList };
+    return { neighborIds: nSet };
   }, [activeFocusId, visibleEdges]);
 
-  const activeNode = activeFocusId ? visibleNodeMap.get(activeFocusId) ?? null : null;
+  const inspectedEdges = useMemo(() => {
+    if (!inspectedNode) return [];
+    return visibleEdges.filter(
+      (e) => e.source === inspectedNode.id || e.target === inspectedNode.id
+    );
+  }, [inspectedNode, visibleEdges]);
 
   const createNoteMutation = useMutation({
     mutationFn: async (targetLabel: string) => {
@@ -436,7 +577,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
       const titleStem = filename.replace(/\.md$/i, '');
       return createNote(notebookId, {
         rel_path: `notes/${filename}`,
-        content: `# ${titleStem}\n\n> 由关系图谱从孤立双链 \`[[${targetLabel}]]\` 一键创建。\n\n`,
+        content: `# ${titleStem}\n\n> 由关系图谱从双链 \`[[${targetLabel}]]\` 创建。\n\n`,
       });
     },
     onSuccess: (created, targetLabel) => {
@@ -447,7 +588,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
       pushToast(`已创建双链笔记「${targetLabel}.md」并刷新图谱`, 'success', created.rel_path);
     },
     onError: (err: Error) => {
-      pushToast('创建孤立双链笔记失败', 'error', err.message);
+      pushToast('创建双链笔记失败', 'error', err.message);
     },
   });
 
@@ -489,7 +630,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
   };
 
   const focusOnNode = (nodeId: string) => {
-    const pos = positions[nodeId];
+    const pos = simNodesRef.current.get(nodeId) ?? positions[nodeId];
     setSelectedId(nodeId);
     if (pos) {
       const targetZoom = Math.max(zoom, 1.05);
@@ -499,9 +640,15 @@ export function GraphView({ notebookId }: GraphViewProps) {
   };
 
   const handleResetView = () => {
-    const fresh = computeStableLayout(visibleNodes, visibleEdges, {});
-    setPositions(fresh);
-    fitToViewport(fresh);
+    const fresh = buildInitialSimNodes(allNodes, new Map());
+    for (let i = 0; i < 28; i++) {
+      stepPhysics(fresh, allEdges, physicsRef.current, 0.9, null);
+    }
+    simNodesRef.current = fresh;
+    const snap = snapshotSimNodes(fresh);
+    setPositions(snap);
+    fitToViewport(snap);
+    reheatPhysics(0.95);
   };
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -512,25 +659,35 @@ export function GraphView({ notebookId }: GraphViewProps) {
 
   const pointerClickHandledRef = useRef(false);
   const lastNodeDraggedRef = useRef(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (typeof e.button === 'number' && e.button !== 0) return;
     if ((e.target as Element).closest('[data-graph-node="true"]')) return;
     const cx = Number.isFinite(e.clientX) ? e.clientX : 0;
     const cy = Number.isFinite(e.clientY) ? e.clientY : 0;
+    if (typeof e.currentTarget.setPointerCapture === 'function' && Number.isFinite(e.pointerId)) {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic test events without active pointerId
+      }
+    }
     dragStateRef.current = {
       mode: 'pan',
+      pointerId: e.pointerId,
       startClientX: cx,
       startClientY: cy,
       originPanX: pan.x,
       originPanY: pan.y,
+      moved: false,
     };
   };
 
   const handleNodePointerDown = (e: React.PointerEvent, node: GraphNode) => {
     if (typeof e.button === 'number' && e.button !== 0) return;
     e.stopPropagation();
-    const pos = positions[node.id];
+    const pos = simNodesRef.current.get(node.id) ?? positions[node.id];
     if (!pos) return;
     const cx = Number.isFinite(e.clientX) ? e.clientX : 0;
     const cy = Number.isFinite(e.clientY) ? e.clientY : 0;
@@ -538,6 +695,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
     lastNodeDraggedRef.current = false;
     dragStateRef.current = {
       mode: 'node',
+      pointerId: e.pointerId,
       nodeId: node.id,
       startClientX: cx,
       startClientY: cy,
@@ -554,7 +712,12 @@ export function GraphView({ notebookId }: GraphViewProps) {
     const cy = Number.isFinite(e.clientY) ? e.clientY : drag.startClientY;
     const dx = cx - drag.startClientX;
     const dy = cy - drag.startClientY;
+
     if (drag.mode === 'pan') {
+      if (!drag.moved && Math.hypot(dx, dy) >= 3) {
+        drag.moved = true;
+        setIsDragging(true);
+      }
       const nextPan = { x: drag.originPanX + dx, y: drag.originPanY + dy };
       pendingPanRef.current = nextPan;
       if (typeof requestAnimationFrame !== 'function') {
@@ -570,26 +733,40 @@ export function GraphView({ notebookId }: GraphViewProps) {
         });
       }
     } else if (drag.mode === 'node') {
-      if (Math.hypot(dx, dy) >= 4) {
+      if (!drag.moved && Math.hypot(dx, dy) >= 4) {
         drag.moved = true;
         lastNodeDraggedRef.current = true;
+        draggingNodeIdRef.current = drag.nodeId;
+        setIsDragging(true);
+        if (
+          svgRef.current &&
+          typeof svgRef.current.setPointerCapture === 'function' &&
+          Number.isFinite(drag.pointerId)
+        ) {
+          try {
+            svgRef.current.setPointerCapture(drag.pointerId);
+          } catch {
+            // Ignore synthetic test events
+          }
+        }
+        reheatPhysics(0.75);
       }
       if (drag.moved) {
-        const nextX = drag.originX + dx / zoom;
-        const nextY = drag.originY + dy / zoom;
-        setPositions((prev) => {
-          const cur = prev[drag.nodeId];
-          if (!cur) return prev;
-          return {
-            ...prev,
-            [drag.nodeId]: { ...cur, x: nextX, y: nextY, pinned: true },
-          };
-        });
+        const nextX = drag.originX + dx / Math.max(0.2, zoomRef.current);
+        const nextY = drag.originY + dy / Math.max(0.2, zoomRef.current);
+        const liveNode = simNodesRef.current.get(drag.nodeId);
+        if (liveNode) {
+          liveNode.x = nextX;
+          liveNode.y = nextY;
+          liveNode.vx = 0;
+          liveNode.vy = 0;
+        }
+        setPositions(snapshotSimNodes(simNodesRef.current));
       }
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
+  const finishDrag = (e: React.PointerEvent | null) => {
     if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(panRafRef.current);
       panRafRef.current = null;
@@ -600,7 +777,35 @@ export function GraphView({ notebookId }: GraphViewProps) {
     }
     const drag = dragStateRef.current;
     dragStateRef.current = null;
-    if (!drag) return;
+    if (
+      drag &&
+      svgRef.current &&
+      typeof svgRef.current.releasePointerCapture === 'function' &&
+      Number.isFinite(drag.pointerId)
+    ) {
+      try {
+        svgRef.current.releasePointerCapture(drag.pointerId);
+      } catch {
+        // Ignore if not captured
+      }
+    }
+
+    if (draggingNodeIdRef.current) {
+      const draggedId = draggingNodeIdRef.current;
+      const draggedNode = simNodesRef.current.get(draggedId);
+      if (draggedNode) {
+        // Preserve user's manually adjusted position while letting neighbors settle around it
+        draggedNode.pinned = true;
+        draggedNode.vx = 0;
+        draggedNode.vy = 0;
+      }
+      draggingNodeIdRef.current = null;
+      setPositions(snapshotSimNodes(simNodesRef.current));
+      reheatPhysics(0.55);
+    }
+    setIsDragging(false);
+
+    if (!drag || !e) return;
     if (drag.mode === 'node' && !drag.moved) {
       const node = visibleNodeMap.get(drag.nodeId);
       if (node) {
@@ -610,18 +815,25 @@ export function GraphView({ notebookId }: GraphViewProps) {
     }
   };
 
-  const unpinNode = (nodeId: string) => {
-    setPositions((prev) => {
-      const cur = prev[nodeId];
-      if (!cur) return prev;
-      return { ...prev, [nodeId]: { ...cur, pinned: false } };
-    });
+  const togglePinNode = (nodeId: string) => {
+    const live = simNodesRef.current.get(nodeId);
+    if (!live) return;
+    live.pinned = !live.pinned;
+    live.vx = 0;
+    live.vy = 0;
+    setPositions(snapshotSimNodes(simNodesRef.current));
+    if (!live.pinned) {
+      reheatPhysics(0.45);
+    }
   };
 
   const summary = graphQuery.data?.summary;
   const compactToolbar = containerWidth < 680;
   const svgW = svgWrapRef.current?.clientWidth || containerWidth || 720;
   const svgH = svgWrapRef.current?.clientHeight || 500;
+
+  // Keep node text comfortably legible across zoom levels
+  const labelScaleFactor = 1 / Math.pow(Math.max(0.45, zoom), 0.45);
 
   return (
     <div
@@ -634,7 +846,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <div className="relative w-40 sm:w-48">
             <Search
-              className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
             />
             <Input
@@ -648,7 +860,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   focusOnNode(first);
                 }
               }}
-              className="h-7 pl-6 pr-6 text-[12.5px]"
+              className="h-7 pl-7 pr-6 text-[12.5px]"
             />
             {searchQuery && (
               <button
@@ -701,7 +913,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   aria-pressed={item.checked}
                   onClick={item.toggle}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap',
+                    'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap',
                     item.checked
                       ? meta.badgeClass
                       : 'border-border bg-canvas text-muted-foreground opacity-60 hover:opacity-90'
@@ -716,15 +928,15 @@ export function GraphView({ notebookId }: GraphViewProps) {
           </div>
         </div>
 
-        {/* Right Zoom / Mode / Refresh Controls */}
+        {/* Right Zoom / Physics / Mode / Refresh Controls */}
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setClickMode((m) => (m === 'open' ? 'inspect' : 'open'))}
             title={
               clickMode === 'open'
-                ? '当前：单击已有节点直接打开文档（点击切换为仅选中检视）'
-                : '当前：单击节点驻留详情卡检视邻居（点击切换为单击直达）'
+                ? '当前：单击节点直接打开文档（点击切换为选中检视详情）'
+                : '当前：单击节点弹出详情卡检视关联（点击切换为单击直达）'
             }
             className={cn(
               'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap',
@@ -733,9 +945,19 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 : 'border-border bg-canvas text-secondary-foreground hover:bg-muted'
             )}
           >
-            <Focus className="h-3 w-3" aria-hidden="true" />
+            <Focus className="h-3.5 w-3.5" aria-hidden="true" />
             {!compactToolbar && (clickMode === 'open' ? '单击直达' : '检视详情')}
           </button>
+
+          <Button
+            size="icon-sm"
+            variant={showPhysicsPanel ? 'secondary' : 'ghost'}
+            aria-label="引力物理参数"
+            title="调整引力与排斥力"
+            onClick={() => setShowPhysicsPanel((v) => !v)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
 
           <div className="flex items-center rounded-md border border-border bg-canvas">
             <Button
@@ -745,9 +967,9 @@ export function GraphView({ notebookId }: GraphViewProps) {
               title="缩小"
               onClick={() => setZoom((z) => Number(Math.max(0.35, z - 0.15).toFixed(2)))}
             >
-              <ZoomOut className="h-3 w-3" aria-hidden="true" />
+              <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
-            <span className="min-w-[38px] text-center font-mono text-[12px] text-secondary-foreground tabular-nums">
+            <span className="min-w-[40px] text-center font-mono text-[12px] text-secondary-foreground tabular-nums">
               {Math.round(zoom * 100)}%
             </span>
             <Button
@@ -757,7 +979,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
               title="放大"
               onClick={() => setZoom((z) => Number(Math.min(2.6, z + 0.15).toFixed(2)))}
             >
-              <ZoomIn className="h-3 w-3" aria-hidden="true" />
+              <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </div>
 
@@ -765,9 +987,9 @@ export function GraphView({ notebookId }: GraphViewProps) {
             size="xs"
             variant="outline"
             onClick={handleResetView}
-            title="重置布局与视野"
+            title="重新分布并居中视野"
           >
-            <Maximize2 className="h-3 w-3" aria-hidden="true" />
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             {!compactToolbar && '重置视图'}
           </Button>
 
@@ -779,7 +1001,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
             onClick={() => void graphQuery.refetch()}
           >
             <RefreshCw
-              className={cn('h-3 w-3', graphQuery.isFetching && 'animate-spin')}
+              className={cn('h-3.5 w-3.5', graphQuery.isFetching && 'animate-spin')}
               aria-hidden="true"
             />
           </Button>
@@ -792,38 +1014,47 @@ export function GraphView({ notebookId }: GraphViewProps) {
         className="relative flex-1 min-h-0 overflow-hidden"
         style={{
           backgroundImage:
-            'radial-gradient(circle, hsl(var(--border-strong) / 0.45) 1px, transparent 1px)',
-          backgroundSize: '20px 20px',
+            'radial-gradient(circle, hsl(var(--border-strong) / 0.38) 1px, transparent 1px)',
+          backgroundSize: '24px 24px',
         }}
       >
         {graphQuery.isLoading ? (
-          <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            正在构建知识双链与溯源关系图谱...
+          <div className="flex h-full items-center justify-center gap-2 text-[0.875rem] text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+            正在构建知识关系图谱...
           </div>
         ) : visibleNodes.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-elevated text-accent shadow-subtle">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-border bg-elevated text-accent shadow-subtle">
               <Network className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
             </div>
-            <h3 className="text-sm font-semibold text-foreground">当前视图暂无可展示节点</h3>
-            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-muted-foreground">
+            <h3 className="text-[1rem] font-semibold text-foreground">当前视图暂无可展示节点</h3>
+            <p className="mt-1.5 max-w-sm text-[0.85rem] leading-relaxed text-muted-foreground">
               在笔记中使用 <code className="font-mono text-accent">[[双链]]</code> 连接主题，或导入来源文档、生成 Studio 产物后，图谱将自动呈现完整知识网络。
             </p>
           </div>
         ) : (
           <svg
+            ref={svgRef}
             data-testid="graph-svg-canvas"
-            className="h-full w-full cursor-grab active:cursor-grabbing"
+            className={cn(
+              'h-full w-full touch-none',
+              isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            )}
             onWheel={handleWheel}
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={() => {
-              dragStateRef.current = null;
-              setHoveredId(null);
-            }}
+            onPointerUp={(e) => finishDrag(e)}
+            onPointerCancel={() => finishDrag(null)}
             onClick={(e) => {
+              if (pointerClickHandledRef.current) {
+                pointerClickHandledRef.current = false;
+                return;
+              }
+              if (lastNodeDraggedRef.current) {
+                lastNodeDraggedRef.current = false;
+                return;
+              }
               if (!(e.target as Element).closest('[data-graph-node="true"]')) {
                 setSelectedId(null);
               }
@@ -861,10 +1092,10 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   const dx = t.x - s.x;
                   const dy = t.y - s.y;
                   const dist = Math.hypot(dx, dy) || 1;
-                  const x1 = s.x + (dx / dist) * (s.radius + 2);
-                  const y1 = s.y + (dy / dist) * (s.radius + 2);
-                  const x2 = t.x - (dx / dist) * (t.radius + 6);
-                  const y2 = t.y - (dy / dist) * (t.radius + 6);
+                  const x1 = s.x + (dx / dist) * (s.radius + 3);
+                  const y1 = s.y + (dy / dist) * (s.radius + 3);
+                  const x2 = t.x - (dx / dist) * (t.radius + 7);
+                  const y2 = t.y - (dy / dist) * (t.radius + 7);
 
                   const isIncident =
                     activeFocusId !== null &&
@@ -880,9 +1111,9 @@ export function GraphView({ notebookId }: GraphViewProps) {
                       x2={x2}
                       y2={y2}
                       stroke={eMeta.stroke}
-                      strokeWidth={isIncident ? 2.1 : 1.25}
+                      strokeWidth={isIncident ? 2.4 : 1.4}
                       strokeDasharray={eMeta.dashArray}
-                      opacity={dimmed ? 0.14 : isIncident ? 0.92 : 0.48}
+                      opacity={dimmed ? 0.12 : isIncident ? 0.94 : 0.48}
                       markerEnd={`url(#arrow-${edge.kind})`}
                       className="transition-opacity duration-150"
                     />
@@ -890,23 +1121,31 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 })}
               </g>
 
-              {/* Nodes Layer */}
+              {/* Circular Obsidian Nodes Layer */}
               <g>
                 {visibleNodes.map((node) => {
                   const pos = positions[node.id];
                   if (!pos) return null;
                   const meta = KIND_META[node.kind];
                   const isFocused = activeFocusId === node.id;
+                  const isSelected = selectedId === node.id;
                   const isNeighbor = activeFocusId !== null && neighborIds.has(node.id);
                   const isSearchHit = matchedIds.has(node.id);
+                  const isBeingDragged = draggingNodeIdRef.current === node.id;
                   const dimmed =
-                    (activeFocusId !== null && !isNeighbor) ||
-                    (searchLower.length > 0 && !isSearchHit && !isFocused);
+                    !isDragging &&
+                    ((activeFocusId !== null && !isNeighbor) ||
+                      (searchLower.length > 0 && !isSearchHit && !isFocused));
 
                   const showLabel =
-                    zoom >= 0.62 || isFocused || isNeighbor || isSearchHit || node.degree >= 2;
+                    zoom >= 0.45 || isFocused || isSelected || isNeighbor || isSearchHit || node.degree >= 2;
                   const displayLabel =
-                    node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
+                    node.label.length > 16 ? `${node.label.slice(0, 15)}…` : node.label;
+                  const baseFont = isFocused || isSelected ? 14.5 : 13;
+                  const fontSize = Number(
+                    Math.max(12, Math.min(16.5, baseFont * labelScaleFactor)).toFixed(1)
+                  );
+                  const visualRadius = isFocused || isSelected || isBeingDragged ? pos.radius * 1.16 : pos.radius;
 
                   return (
                     <g
@@ -932,8 +1171,12 @@ export function GraphView({ notebookId }: GraphViewProps) {
                         }
                         handleNodeClick(node, e.shiftKey);
                       }}
-                      onMouseEnter={() => setHoveredId(node.id)}
-                      onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
+                      onMouseEnter={() => {
+                        if (!isDragging) setHoveredId(node.id);
+                      }}
+                      onMouseLeave={() => {
+                        if (!isDragging) setHoveredId((prev) => (prev === node.id ? null : prev));
+                      }}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         openNodeInCanvas(node, false);
@@ -946,82 +1189,64 @@ export function GraphView({ notebookId }: GraphViewProps) {
                       }}
                       className="cursor-pointer outline-none transition-opacity duration-150"
                     >
-                      {/* Focus or Search Halo */}
-                      {(isFocused || isSearchHit) && (
+                      {/* Soft Outer Aura / Focus Ring */}
+                      {(isFocused || isSelected || isSearchHit || isBeingDragged) && (
                         <circle
-                          r={pos.radius + 6}
-                          fill="none"
-                          stroke={isSearchHit && !isFocused ? '#F59E0B' : meta.strokeVar}
-                          strokeWidth={1.8}
-                          opacity={0.75}
+                          r={visualRadius + 7}
+                          fill={isSearchHit && !isFocused ? '#D97706' : meta.fillVar}
+                          fillOpacity={0.14}
+                          stroke={isSearchHit && !isFocused ? '#D97706' : meta.strokeVar}
+                          strokeWidth={1.6}
+                          strokeOpacity={0.72}
                         />
                       )}
 
-                      {/* Distinct Swiss Geometric Shapes by Node Kind */}
-                      {node.kind === 'studio' ? (
-                        <rect
-                          x={-pos.radius * 0.92}
-                          y={-pos.radius * 0.92}
-                          width={pos.radius * 1.84}
-                          height={pos.radius * 1.84}
-                          rx={3}
-                          transform="rotate(45)"
-                          fill={meta.fillVar}
-                          stroke="hsl(var(--surface-elevated))"
-                          strokeWidth={1.6}
-                        />
-                      ) : node.kind === 'source' ? (
-                        <rect
-                          x={-pos.radius}
-                          y={-pos.radius}
-                          width={pos.radius * 2}
-                          height={pos.radius * 2}
-                          rx={4.5}
-                          fill={meta.fillVar}
-                          stroke="hsl(var(--surface-elevated))"
-                          strokeWidth={1.6}
-                        />
-                      ) : node.kind === 'unresolved' ? (
+                      {/* Unified Obsidian Circular Node */}
+                      {node.kind === 'unresolved' ? (
                         <circle
-                          r={pos.radius}
+                          r={visualRadius}
                           fill={meta.fillVar}
                           stroke={meta.strokeVar}
-                          strokeWidth={1.7}
-                          strokeDasharray="3 2.5"
+                          strokeWidth={2}
+                          strokeDasharray="3.5 3"
+                          className="transition-[r] duration-150"
                         />
                       ) : (
                         <circle
-                          r={pos.radius}
+                          r={visualRadius}
                           fill={meta.fillVar}
                           stroke="hsl(var(--surface-elevated))"
-                          strokeWidth={1.6}
+                          strokeWidth={2.2}
+                          className="transition-[r] duration-150"
                         />
                       )}
 
-                      {/* Pinned dot indicator */}
+                      {/* Explicit Pin Marker (only when user manually pins a node) */}
                       {pos.pinned && (
                         <circle
-                          cx={pos.radius * 0.72}
-                          cy={-pos.radius * 0.72}
-                          r={2.8}
+                          cx={visualRadius * 0.72}
+                          cy={-visualRadius * 0.72}
+                          r={3.2}
                           fill="hsl(var(--status-warning))"
                           stroke="hsl(var(--surface-elevated))"
-                          strokeWidth={1}
+                          strokeWidth={1.2}
                         />
                       )}
 
+                      {/* Crisp Scaled Node Label */}
                       {showLabel && (
                         <text
-                          y={pos.radius + 14}
+                          y={visualRadius + fontSize + 5}
                           textAnchor="middle"
                           fill="hsl(var(--text-primary))"
-                          fontSize={isFocused ? 12 : 11}
-                          fontWeight={isFocused || isSearchHit ? 600 : 500}
+                          fontSize={fontSize}
+                          fontWeight={isFocused || isSelected || isSearchHit ? 600 : 500}
                           style={{
                             paintOrder: 'stroke',
                             stroke: 'hsl(var(--surface-canvas))',
-                            strokeWidth: 3,
+                            strokeWidth: 4,
                             strokeLinejoin: 'round',
+                            pointerEvents: 'none',
                           }}
                         >
                           {displayLabel}
@@ -1035,8 +1260,86 @@ export function GraphView({ notebookId }: GraphViewProps) {
           </svg>
         )}
 
+        {/* Collapsible Obsidian-Style Force Controls Popover */}
+        {showPhysicsPanel && (
+          <div
+            data-testid="graph-physics-panel"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute right-3 top-3 z-20 w-60 rounded-xl border border-border bg-elevated/95 p-3 shadow-popover backdrop-blur-md space-y-2.5 text-[12.5px]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-foreground">引力与布局力场</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhysics(DEFAULT_PHYSICS);
+                  reheatPhysics(0.8);
+                }}
+                className="text-[12px] text-accent hover:underline cursor-pointer"
+              >
+                恢复默认
+              </button>
+            </div>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-secondary-foreground">
+                <span>向心引力</span>
+                <span className="font-mono tabular-nums">{Math.round(physics.centerForce * 1000)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.004}
+                max={0.04}
+                step={0.002}
+                value={physics.centerForce}
+                onChange={(e) => {
+                  setPhysics((p) => ({ ...p, centerForce: Number(e.target.value) }));
+                  reheatPhysics(0.75);
+                }}
+                className="w-full accent-[hsl(var(--accent-primary))] cursor-pointer"
+              />
+            </label>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-secondary-foreground">
+                <span>节点斥力</span>
+                <span className="font-mono tabular-nums">{Math.round(physics.repelForce / 500)}</span>
+              </div>
+              <input
+                type="range"
+                min={5000}
+                max={32000}
+                step={1000}
+                value={physics.repelForce}
+                onChange={(e) => {
+                  setPhysics((p) => ({ ...p, repelForce: Number(e.target.value) }));
+                  reheatPhysics(0.75);
+                }}
+                className="w-full accent-[hsl(var(--accent-primary))] cursor-pointer"
+              />
+            </label>
+            <label className="block space-y-1">
+              <div className="flex justify-between text-secondary-foreground">
+                <span>连线弹性</span>
+                <span className="font-mono tabular-nums">{Math.round(physics.linkForce * 1000)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.015}
+                max={0.1}
+                step={0.005}
+                value={physics.linkForce}
+                onChange={(e) => {
+                  setPhysics((p) => ({ ...p, linkForce: Number(e.target.value) }));
+                  reheatPhysics(0.75);
+                }}
+                className="w-full accent-[hsl(var(--accent-primary))] cursor-pointer"
+              />
+            </label>
+          </div>
+        )}
+
         {/* Bottom-Left Compact Legend & Telemetry Pill */}
-        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-elevated/90 px-2.5 py-1.5 text-[12px] text-secondary-foreground shadow-subtle backdrop-blur-sm">
+        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-elevated/90 px-3 py-1.5 text-[12px] text-secondary-foreground shadow-subtle backdrop-blur-sm">
           <span className="font-mono tabular-nums">
             {visibleNodes.length} 节点 · {visibleEdges.length} 连线
           </span>
@@ -1055,98 +1358,100 @@ export function GraphView({ notebookId }: GraphViewProps) {
           </span>
         </div>
 
-        {/* Bottom-Right Lightweight Node Inspector Card (Hover or Selected) */}
-        {activeNode && (
+        {/* Bottom-Right Node Inspector Card — ONLY when explicitly selected & never fights dragging */}
+        {inspectedNode && (
           <aside
             data-testid="graph-node-detail-card"
             aria-label="图谱节点详情卡"
-            className="absolute bottom-3 right-3 z-10 w-[290px] max-w-[calc(100%-24px)] rounded-xl border border-border bg-elevated/95 p-3 shadow-popover backdrop-blur-md space-y-2.5"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-3 right-3 z-10 w-[296px] max-w-[calc(100%-24px)] rounded-xl border border-border bg-elevated/95 p-3.5 shadow-popover backdrop-blur-md space-y-2.5"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-1.5">
                   <Badge
                     variant="neutral"
-                    className={cn('text-[12px] py-0', KIND_META[activeNode.kind].badgeClass)}
+                    className={cn('text-[12px] py-0', KIND_META[inspectedNode.kind].badgeClass)}
                   >
-                    {KIND_META[activeNode.kind].shortLabel}
+                    {KIND_META[inspectedNode.kind].shortLabel}
                   </Badge>
-                  {activeNode.artifact_type && (
+                  {inspectedNode.artifact_type && (
                     <Badge variant="neutral" className="font-mono text-[12px] py-0">
-                      {activeNode.artifact_type}
+                      {inspectedNode.artifact_type}
                     </Badge>
                   )}
-                  {!activeNode.exists && (
+                  {!inspectedNode.exists && (
                     <Badge variant="warning" className="text-[12px] py-0">
                       未创建
                     </Badge>
                   )}
                 </div>
-                <h4 className="truncate text-xs font-semibold text-foreground" title={activeNode.title}>
-                  {activeNode.label}
+                <h4 className="truncate text-[0.92rem] font-semibold text-foreground" title={inspectedNode.title}>
+                  {inspectedNode.label}
                 </h4>
-                {activeNode.rel_path && (
-                  <p className="truncate font-mono text-[12px] text-muted-foreground" title={activeNode.rel_path}>
-                    {activeNode.rel_path}
+                {inspectedNode.rel_path && (
+                  <p className="truncate font-mono text-[12px] text-muted-foreground" title={inspectedNode.rel_path}>
+                    {inspectedNode.rel_path}
                   </p>
                 )}
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0">
-                {positions[activeNode.id]?.pinned && (
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    title="解除节点位置固定"
-                    aria-label="解除节点位置固定"
-                    onClick={() => unpinNode(activeNode.id)}
-                  >
-                    <PinOff className="h-3 w-3 text-warning" aria-hidden="true" />
-                  </Button>
-                )}
-                {selectedId === activeNode.id && (
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="关闭节点详情"
-                    onClick={() => setSelectedId(null)}
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </Button>
-                )}
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title={positions[inspectedNode.id]?.pinned ? '解除节点位置固定' : '固定节点坐标'}
+                  aria-label={positions[inspectedNode.id]?.pinned ? '解除节点位置固定' : '固定节点坐标'}
+                  onClick={() => togglePinNode(inspectedNode.id)}
+                >
+                  {positions[inspectedNode.id]?.pinned ? (
+                    <PinOff className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
+                  ) : (
+                    <Pin className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  )}
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="关闭节点详情"
+                  onClick={() => setSelectedId(null)}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
               </div>
             </div>
 
             {/* Degree Telemetry */}
-            <div className="grid grid-cols-3 gap-1.5 rounded-md border border-border bg-canvas/80 px-2 py-1.5 text-center">
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-canvas/80 px-2 py-1.5 text-center">
               <div>
-                <div className="font-mono text-xs font-semibold text-foreground tabular-nums">
-                  {activeNode.degree}
+                <div className="font-mono text-[0.86rem] font-semibold text-foreground tabular-nums">
+                  {inspectedNode.degree}
                 </div>
                 <div className="text-[12px] text-muted-foreground">总连接</div>
               </div>
               <div>
-                <div className="font-mono text-xs font-semibold text-foreground tabular-nums">
-                  {activeNode.in_degree}
+                <div className="font-mono text-[0.86rem] font-semibold text-foreground tabular-nums">
+                  {inspectedNode.in_degree}
                 </div>
                 <div className="text-[12px] text-muted-foreground">入度 (反链)</div>
               </div>
               <div>
-                <div className="font-mono text-xs font-semibold text-foreground tabular-nums">
-                  {activeNode.out_degree}
+                <div className="font-mono text-[0.86rem] font-semibold text-foreground tabular-nums">
+                  {inspectedNode.out_degree}
                 </div>
                 <div className="text-[12px] text-muted-foreground">出度 (外链)</div>
               </div>
             </div>
 
             {/* Incident Edges / Wikilink Context Snippets */}
-            {incidentEdges.length > 0 && (
+            {inspectedEdges.length > 0 && (
               <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
-                <div className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  关联上下文 ({incidentEdges.length})
+                <div className="text-[12px] font-semibold tracking-wider text-muted-foreground">
+                  关联上下文 ({inspectedEdges.length})
                 </div>
-                {incidentEdges.slice(0, 6).map((edge) => {
-                  const isOut = edge.source === activeNode.id;
+                {inspectedEdges.slice(0, 6).map((edge) => {
+                  const isOut = edge.source === inspectedNode.id;
                   const peerId = isOut ? edge.target : edge.source;
                   const peer = visibleNodeMap.get(peerId);
                   if (!peer) return null;
@@ -1181,70 +1486,54 @@ export function GraphView({ notebookId }: GraphViewProps) {
 
             {/* Primary Action: Direct Open or One-Click Create Unresolved Note */}
             <div className="flex items-center gap-1.5 pt-0.5">
-              {activeNode.kind === 'unresolved' || !activeNode.exists ? (
+              {inspectedNode.kind === 'unresolved' || !inspectedNode.exists ? (
                 <Button
                   size="xs"
                   data-testid="graph-create-unresolved-btn"
                   disabled={createNoteMutation.isPending}
-                  onClick={() => createNoteMutation.mutate(activeNode.label)}
+                  onClick={() => createNoteMutation.mutate(inspectedNode.label)}
                   className="flex-1"
                 >
                   {createNoteMutation.isPending ? (
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   ) : (
-                    <FilePlus2 className="h-3 w-3" aria-hidden="true" />
+                    <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  一键创建 notes/{activeNode.label}.md
+                  一键创建 notes/{inspectedNode.label}.md
                 </Button>
               ) : (
                 <>
                   <Button
                     size="xs"
                     data-testid="graph-open-node-btn"
-                    onClick={() => openNodeInCanvas(activeNode, false)}
+                    onClick={() => openNodeInCanvas(inspectedNode, false)}
                     className="flex-1"
                   >
-                    {activeNode.kind === 'note' ? (
-                      <FileCode2 className="h-3 w-3" aria-hidden="true" />
-                    ) : activeNode.kind === 'studio' ? (
-                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    {inspectedNode.kind === 'note' ? (
+                      <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : inspectedNode.kind === 'studio' ? (
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     ) : (
-                      <FileText className="h-3 w-3" aria-hidden="true" />
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
-                    打开{KIND_META[activeNode.kind].shortLabel}
-                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                    打开{KIND_META[inspectedNode.kind].shortLabel}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                   <Button
                     size="xs"
                     variant="outline"
                     title="在右侧分屏打开，保持图谱对照"
-                    onClick={() => openNodeInCanvas(activeNode, true)}
+                    onClick={() => openNodeInCanvas(inspectedNode, true)}
                   >
-                    <Columns2 className="h-3 w-3" aria-hidden="true" />
+                    <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
                     分屏
                   </Button>
                 </>
               )}
-              {positions[activeNode.id] && !positions[activeNode.id].pinned && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  title="固定节点坐标"
-                  aria-label="固定节点坐标"
-                  onClick={() =>
-                    setPositions((prev) => ({
-                      ...prev,
-                      [activeNode.id]: { ...prev[activeNode.id], pinned: true },
-                    }))
-                  }
-                >
-                  <Pin className="h-3 w-3" aria-hidden="true" />
-                </Button>
-              )}
             </div>
-            {activeNode.exists && (
+            {inspectedNode.exists && (
               <div className="flex items-center justify-between text-[12px] text-muted-foreground">
-                <span>拖拽节点可固定位置</span>
+                <span>拖动可手动定位，点击图钉可释放</span>
                 <span className="inline-flex items-center gap-0.5">
                   <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
                   双击节点直达

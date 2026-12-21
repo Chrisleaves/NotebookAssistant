@@ -8,6 +8,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+export const DEFAULT_NOTEBOOK_ACCENT = '#47728A';
+
 export const NOTEBOOK_ICONS: Array<{ id: string; label: string; icon: LucideIcon }> = [
   { id: 'book-open', label: '研读', icon: BookOpen },
   { id: 'cpu', label: '技术', icon: Cpu },
@@ -17,14 +19,102 @@ export const NOTEBOOK_ICONS: Array<{ id: string; label: string; icon: LucideIcon
   { id: 'graduation-cap', label: '学术', icon: GraduationCap },
 ];
 
-export const NOTEBOOK_ACCENTS = [
-  { hex: '#2563EB', name: '知识蓝' },
-  { hex: '#059669', name: '翠玉绿' },
-  { hex: '#7C3AED', name: '思辨紫' },
-  { hex: '#D97706', name: '琥珀金' },
-  { hex: '#0D9488', name: '青瓷绿' },
-  { hex: '#475569', name: '石板灰' },
-];
+export interface NotebookCoverPreset {
+  id: string;
+  name: string;
+  url: string;
+}
+
+export const NOTEBOOK_COVERS: readonly NotebookCoverPreset[] = [
+  { id: 'misty-sea', name: '雾海晨岚', url: '/covers/misty-sea.jpg' },
+  { id: 'snowy-pines', name: '远山松雪', url: '/covers/snowy-pines.jpg' },
+  { id: 'bamboo-stream', name: '竹影清溪', url: '/covers/bamboo-stream.jpg' },
+  { id: 'cloud-lake', name: '微光云湖', url: '/covers/cloud-lake.jpg' },
+  { id: 'dawn-meadow', name: '暖晨花原', url: '/covers/dawn-meadow.jpg' },
+] as const;
+
+export const DEFAULT_NOTEBOOK_COVER = NOTEBOOK_COVERS[0].url;
+
+export function isPresetNotebookCover(url?: string | null): boolean {
+  if (!url) return false;
+  return NOTEBOOK_COVERS.some((item) => item.url === url);
+}
+
+/**
+ * Resolves the cover image URL for a notebook card.
+ * Existing notebooks created before scenic covers deterministically map to one of the 5 presets.
+ */
+export function resolveNotebookCover(coverImage?: string | null, seed?: string): string {
+  const trimmed = coverImage?.trim();
+  if (trimmed) return trimmed;
+  if (!seed) return DEFAULT_NOTEBOOK_COVER;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return NOTEBOOK_COVERS[hash % NOTEBOOK_COVERS.length].url;
+}
+
+/**
+ * Center-crops and compresses a user-uploaded cover image into a lightweight JPEG data URL
+ * (720×320, ~25 KB) so custom covers persist cleanly offline across Tauri & browser runtimes.
+ */
+export async function compressCoverImageFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('请选择 PNG / JPG / WebP 格式的图片文件');
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error('图片体积超过 12 MB，请选择更小的封皮图片');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取本地图片失败'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof document === 'undefined') return rawDataUrl;
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('图片解码失败'));
+      el.src = rawDataUrl;
+    });
+
+    const targetW = 720;
+    const targetH = 320;
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawDataUrl;
+
+    const srcRatio = img.width / Math.max(1, img.height);
+    const dstRatio = targetW / targetH;
+    let sx = 0;
+    let sy = 0;
+    let sw = img.width;
+    let sh = img.height;
+
+    if (srcRatio > dstRatio) {
+      sw = img.height * dstRatio;
+      sx = (img.width - sw) / 2;
+    } else {
+      sh = img.width / dstRatio;
+      sy = (img.height - sh) / 2;
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } catch {
+    return rawDataUrl;
+  }
+}
 
 export function getNotebookIcon(id: string): LucideIcon {
   return NOTEBOOK_ICONS.find((item) => item.id === id)?.icon || BookOpen;

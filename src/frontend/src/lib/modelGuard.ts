@@ -47,7 +47,7 @@ export function evaluateSettingsModelReadiness(
     return {
       ready: false,
       description:
-        '检测到您尚未为任何大模型厂商配置 API Key。请点击下方按钮前往「大模型设置」，填入 API Key（如 DeepSeek、小米 MiMo 或 OpenAI）并保存即可使用。',
+        '检测到您尚未配置任何模型 API Key。请点击下方按钮前往「AI设置」，填入 API Key（如 DeepSeek、小米 MiMo 或 OpenAI）并保存即可使用。',
       targetTab: 'models',
     };
   }

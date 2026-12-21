@@ -120,8 +120,8 @@ export function VisionConfirmDialog({
             <div className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-[11.5px] text-warning">
               <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
               <span>
-                按当前 Vision 槽位估算单次费用约 <strong className="font-mono">${estCost} USD</strong>。
-                识别结果将缓存在 <code>.notebook/index.sqlite</code> 的 <code>vision_cache</code> 表中，后续重索引绝不重复扣费。
+                按当前视觉模型估算单次费用约 <strong className="font-mono">${estCost} USD</strong>。
+                识别结果将自动缓存于本地，后续重复查看不会重复扣费。
               </span>
             </div>
           </div>

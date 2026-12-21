@@ -6,8 +6,10 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FlipHorizontal2,
   GitBranch,
   Layers,
+  LayoutGrid,
   Loader2,
   Presentation,
   Sparkles,
@@ -59,7 +61,8 @@ interface StudioTabProps {
   notebookId: string;
 }
 
-type LauncherKind = 'report' | 'deck' | 'cards';
+type LauncherKind = 'report' | 'deck' | 'concept' | 'flashcard' | 'mindmap';
+type DirectCardsLauncherKind = 'concept' | 'flashcard' | 'mindmap';
 
 const STUDIO_GENERATORS: Array<{
   id: LauncherKind;
@@ -72,7 +75,7 @@ const STUDIO_GENERATORS: Array<{
   {
     id: 'report',
     title: '深度研读报告',
-    desc: '阶段一大纲审阅与编辑 → 流式溯源撰写 → 导出 .docx / .pdf / 转存 Notes',
+    desc: '两阶段大纲审阅与编辑 → 流式溯源撰写 → 导出 .docx / .pdf / 转存 Notes',
     cta: '新建报告',
     icon: FileText,
     color: 'text-accent',
@@ -86,14 +89,75 @@ const STUDIO_GENERATORS: Array<{
     color: 'text-warning',
   },
   {
-    id: 'cards',
-    title: '知识卡片 / 思维导图',
-    desc: '概念卡、翻转闪卡自测、对比矩阵与可缩放知识导图',
-    cta: '创建卡片/导图',
-    icon: GitBranch,
+    id: 'concept',
+    title: '概念知识卡',
+    desc: '提炼核心定义、关键指标与原文出处页码，支持标签检索与一键转存笔记',
+    cta: '生成概念卡',
+    icon: LayoutGrid,
     color: 'text-grounding-zeroloss',
   },
+  {
+    id: 'flashcard',
+    title: '问答翻转闪卡',
+    desc: '正面提问与背面溯源解析 3D 翻转自测，记录掌握进度助力高效复习',
+    cta: '生成闪卡',
+    icon: FlipHorizontal2,
+    color: 'text-accent',
+  },
+  {
+    id: 'mindmap',
+    title: '层级思维导图',
+    desc: '自动构建可缩放折叠的知识脉络树，节点绑定来源页码支持一键回跳',
+    cta: '生成导图',
+    icon: GitBranch,
+    color: 'text-grounding-hybrid',
+  },
 ];
+
+const CARDS_MODAL_META: Record<
+  DirectCardsLauncherKind,
+  {
+    title: string;
+    desc: string;
+    icon: typeof LayoutGrid;
+    color: string;
+    placeholder: string;
+    defaultSuffix: string;
+    countLabel: string;
+    submitLabel: string;
+  }
+> = {
+  concept: {
+    title: '生成概念知识卡',
+    desc: '从已勾选来源中提炼结构化核心概念与关键事实，每张卡片均绑定原文页码出处。',
+    icon: LayoutGrid,
+    color: 'text-grounding-zeroloss',
+    placeholder: '例如：核心概念复习卡（留空自动命名）',
+    defaultSuffix: '概念知识卡',
+    countLabel: '目标数量',
+    submitLabel: '开始生成概念卡',
+  },
+  flashcard: {
+    title: '生成问答翻转闪卡',
+    desc: '围绕已勾选来源生成正面自测提问与背面溯源解析，支持 3D 翻转与掌握进度追踪。',
+    icon: FlipHorizontal2,
+    color: 'text-accent',
+    placeholder: '例如：核心考点问答闪卡（留空自动命名）',
+    defaultSuffix: '问答翻转闪卡',
+    countLabel: '目标数量',
+    submitLabel: '开始生成闪卡',
+  },
+  mindmap: {
+    title: '生成层级思维导图',
+    desc: '梳理已勾选来源的层级知识脉络，支持画布缩放折叠、节点溯源跳转与转存笔记。',
+    icon: GitBranch,
+    color: 'text-grounding-hybrid',
+    placeholder: '例如：核心架构知识导图（留空自动命名）',
+    defaultSuffix: '层级思维导图',
+    countLabel: '核心分支数',
+    submitLabel: '开始生成思维导图',
+  },
+};
 
 const ARTIFACT_TYPE_META: Record<
   StudioArtifactType,
@@ -183,8 +247,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const [deckCountError, setDeckCountError] = useState<string | null>(null);
   const [deckTheme, setDeckTheme] = useState<DeckThemePreset>('clean-editorial');
 
-  // Cards / Mindmap launcher form (empty defaults + free numeric text input)
-  const [cardsMode, setCardsMode] = useState<CardsMode>('flashcard');
+  // Concept / Flashcard / Mindmap launcher form (empty defaults + free numeric text input)
   const [cardsTitle, setCardsTitle] = useState('');
   const [cardsCountText, setCardsCountText] = useState('6');
   const [cardsCountError, setCardsCountError] = useState<string | null>(null);
@@ -366,8 +429,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     }
   };
 
-  // Start Cards or Mindmap Streaming
-  const handleStartCardsOrMindmap = async () => {
+  // Start Concept Cards, Flashcards, or Mindmap Streaming
+  const handleStartCardsOrMindmap = async (mode: DirectCardsLauncherKind) => {
     if (selectedSourceIds.length === 0) {
       pushToast('请先在左栏勾选至少一份来源文档', 'warning');
       return;
@@ -376,8 +439,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
       return;
     }
-    const unitLabel = cardsMode === 'mindmap' ? '核心分支数' : '目标数量';
-    const { value: countVal, error } = parseValidatedRange(cardsCountText, 3, 20, unitLabel);
+    const meta = CARDS_MODAL_META[mode];
+    const { value: countVal, error } = parseValidatedRange(cardsCountText, 3, 20, meta.countLabel);
     if (error || countVal === null) {
       setCardsCountError(error);
       return;
@@ -391,11 +454,10 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       return;
     }
 
-    const cleanTitle =
-      cardsTitle.trim() || deriveAutoTitle(cardsMode === 'mindmap' ? '知识导图' : '知识卡片');
+    const cleanTitle = cardsTitle.trim() || deriveAutoTitle(meta.defaultSuffix);
     const controller = new AbortController();
 
-    if (cardsMode === 'mindmap') {
+    if (mode === 'mindmap') {
       const tabId = `draft_mindmap_${Date.now()}`;
       startMindmapStream({
         tabId,
@@ -470,12 +532,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       return;
     }
 
-    // Concept / Flashcard / Compare
+    // Concept / Flashcard
+    const targetMode: CardsMode = mode;
     const tabId = `draft_cards_${Date.now()}`;
     startCardsStream({
       tabId,
       title: cleanTitle,
-      mode: cardsMode,
+      mode: targetMode,
       sourceIds: selectedSourceIds,
       expectedCount: countVal,
       controller,
@@ -494,7 +557,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       await streamCardsGenerate(
         notebookId,
         {
-          mode: cardsMode,
+          mode: targetMode,
           title: cleanTitle,
           count: countVal,
           source_ids: selectedSourceIds,
@@ -1036,114 +1099,101 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         </DialogContent>
       </Dialog>
 
-      {/* Modal 3: Knowledge Cards / Mindmap Configuration */}
-      <Dialog open={openModal === 'cards'} onOpenChange={(v) => !v && setOpenModal(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <GitBranch className="h-[18px] w-[18px] text-grounding-zeroloss" aria-hidden="true" />
-              生成知识卡片 / 思维导图
-            </DialogTitle>
-            <DialogDescription>
-              每张卡片与导图节点均绑定勾选来源的原文页码出处，支持一键回跳原文档与转存笔记。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3.5 text-[13.5px]">
-            <div>
-              <label className="mb-1.5 block font-medium text-foreground">产物形态</label>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    { id: 'concept', label: '概念知识卡', desc: '提炼核心定义与关键事实' },
-                    { id: 'flashcard', label: '问答翻转闪卡', desc: '正面提问 + 背面解析自测' },
-                    { id: 'compare', label: '跨文档对比矩阵', desc: '多来源方案/指标结构对照' },
-                    { id: 'mindmap', label: '层级思维导图', desc: '可缩放折叠的知识脉络树' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setCardsMode(opt.id)}
-                    className={cn(
-                      'rounded-xl border p-3 text-left transition-colors cursor-pointer',
-                      cardsMode === opt.id
-                        ? 'border-accent bg-accent-soft/75 text-accent'
-                        : 'border-border bg-canvas hover:bg-muted'
-                    )}
-                  >
-                    <div className="text-[13.5px] font-semibold">{opt.label}</div>
-                    <div className="mt-0.5 text-[12px] text-muted-foreground">{opt.desc}</div>
-                  </button>
-                ))}
+      {/* Modal 3: Dedicated Concept / Flashcard / Mindmap Configuration */}
+      {(() => {
+        const directMode: DirectCardsLauncherKind | null =
+          openModal === 'concept' || openModal === 'flashcard' || openModal === 'mindmap'
+            ? openModal
+            : null;
+        const modalMeta = directMode ? CARDS_MODAL_META[directMode] : null;
+        const ModalIcon = modalMeta?.icon ?? LayoutGrid;
+        return (
+          <Dialog open={Boolean(directMode)} onOpenChange={(v) => !v && setOpenModal(null)}>
+            <DialogContent className="max-w-md" data-testid="studio-direct-cards-modal">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <ModalIcon
+                    className={cn('h-[18px] w-[18px]', modalMeta?.color)}
+                    aria-hidden="true"
+                  />
+                  {modalMeta?.title}
+                </DialogTitle>
+                <DialogDescription>{modalMeta?.desc}</DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3.5 text-[13.5px]">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="col-span-2">
+                    <label
+                      htmlFor="studio-cards-title"
+                      className="mb-1.5 block font-medium text-foreground"
+                    >
+                      标题
+                    </label>
+                    <Input
+                      id="studio-cards-title"
+                      value={cardsTitle}
+                      onChange={(e) => setCardsTitle(e.target.value)}
+                      placeholder={modalMeta?.placeholder}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="studio-cards-count"
+                      className="mb-1.5 block font-medium text-foreground"
+                    >
+                      {modalMeta?.countLabel}
+                    </label>
+                    <Input
+                      id="studio-cards-count"
+                      type="text"
+                      inputMode="numeric"
+                      value={cardsCountText}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        if (/^\d*$/.test(next)) {
+                          setCardsCountText(next);
+                          setCardsCountError(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!modalMeta) return;
+                        const { error } = parseValidatedRange(
+                          cardsCountText,
+                          3,
+                          20,
+                          modalMeta.countLabel
+                        );
+                        setCardsCountError(error);
+                      }}
+                      placeholder="3–20"
+                      aria-invalid={Boolean(cardsCountError)}
+                      className={cn(
+                        'font-mono tabular-nums',
+                        cardsCountError && 'border-destructive focus-visible:ring-destructive'
+                      )}
+                    />
+                  </div>
+                </div>
+                {cardsCountError && (
+                  <p role="alert" className="text-[12px] text-destructive">
+                    {cardsCountError}
+                  </p>
+                )}
               </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="col-span-2">
-                <label
-                  htmlFor="studio-cards-title"
-                  className="mb-1.5 block font-medium text-foreground"
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => setOpenModal(null)}>
+                  取消
+                </Button>
+                <Button
+                  onClick={() => directMode && void handleStartCardsOrMindmap(directMode)}
                 >
-                  标题
-                </label>
-                <Input
-                  id="studio-cards-title"
-                  value={cardsTitle}
-                  onChange={(e) => setCardsTitle(e.target.value)}
-                  placeholder={
-                    cardsMode === 'mindmap'
-                      ? '例如：核心架构知识导图（留空自动命名）'
-                      : '例如：核心概念复习卡（留空自动命名）'
-                  }
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="studio-cards-count"
-                  className="mb-1.5 block font-medium text-foreground"
-                >
-                  {cardsMode === 'mindmap' ? '核心分支数' : '目标数量'}
-                </label>
-                <Input
-                  id="studio-cards-count"
-                  type="text"
-                  inputMode="numeric"
-                  value={cardsCountText}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    if (/^\d*$/.test(next)) {
-                      setCardsCountText(next);
-                      setCardsCountError(null);
-                    }
-                  }}
-                  onBlur={() => {
-                    const label = cardsMode === 'mindmap' ? '核心分支数' : '目标数量';
-                    const { error } = parseValidatedRange(cardsCountText, 3, 20, label);
-                    setCardsCountError(error);
-                  }}
-                  placeholder="3–20"
-                  aria-invalid={Boolean(cardsCountError)}
-                  className={cn(
-                    'font-mono tabular-nums',
-                    cardsCountError && 'border-destructive focus-visible:ring-destructive'
-                  )}
-                />
-              </div>
-            </div>
-            {cardsCountError && (
-              <p role="alert" className="text-[12px] text-destructive">
-                {cardsCountError}
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpenModal(null)}>
-              取消
-            </Button>
-            <Button onClick={() => void handleStartCardsOrMindmap()}>开始流式生成</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                  {modalMeta?.submitLabel ?? '开始流式生成'}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        );
+      })()}
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(v) => !v && setDeleteTarget(null)}>

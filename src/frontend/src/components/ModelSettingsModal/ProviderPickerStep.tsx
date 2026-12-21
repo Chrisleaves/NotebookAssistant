@@ -33,7 +33,7 @@ export function ProviderPickerStep({
           </Button>
           <span className="h-3.5 w-px bg-border" aria-hidden="true" />
           <span className="text-xs font-semibold text-foreground">
-            新建大模型设置 · 步骤 1 / 2：选择大模型厂商
+            新建AI设置 · 步骤 1 / 2：选择模型厂商
           </span>
         </div>
         <span className="text-[12px] text-muted-foreground">

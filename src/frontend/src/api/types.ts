@@ -201,6 +201,7 @@ export interface NotebookSummary {
   description: string;
   icon: string;
   accent_color: string;
+  cover_image?: string | null;
   tags: string[];
   pinned: boolean;
   archived: boolean;
@@ -255,6 +256,7 @@ export interface CreateNotebookRequest {
   description?: string;
   icon?: string;
   accent_color?: string;
+  cover_image?: string | null;
   tags?: string[];
   mount_path?: string | null;
 }
@@ -264,6 +266,7 @@ export interface UpdateNotebookRequest {
   description?: string;
   icon?: string;
   accent_color?: string;
+  cover_image?: string | null;
   tags?: string[];
   pinned?: boolean;
   archived?: boolean;

@@ -1120,7 +1120,7 @@ export function AskTab({ notebookId }: AskTabProps) {
                     openModelSettings(streamError.message.includes('槽位') ? 'slots' : 'models')
                   }
                 >
-                  前往大模型设置
+                  前往AI设置
                 </Button>
               )}
             </div>

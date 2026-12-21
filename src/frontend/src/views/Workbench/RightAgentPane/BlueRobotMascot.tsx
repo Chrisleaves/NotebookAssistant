@@ -9,13 +9,13 @@ interface BlueRobotMascotProps {
   className?: string;
 }
 
-// Flat 8-bit pixel palette: predominantly pure white + clean cobalt-sky blue accents
+// Flat 8-bit pixel palette: predominantly pure white + serene misty sea-blue accents
 const P = {
-  blue: '#4A83DF', // Crisp cobalt-sky blue outline & graduation cap
-  ice: '#C5DFFE', // Soft pale ice-blue inner ear accents & thinking dots
-  sky: '#7FB0F5', // Mid sky-blue sparkle / dot accent
+  blue: '#47728A', // Serene misty sea-blue outline & graduation cap
+  ice: '#CFE0E9', // Soft pale sea-mist inner ear accents & thinking dots
+  sky: '#7EAEC7', // Mid moonlit sea-blue sparkle / dot accent
   white: '#FFFFFF', // Pure snow-white cat head interior & cap detail lines
-  eye: '#1B263B', // Deep slate-navy blocky square eyes
+  eye: '#1D2830', // Calm deep sea-ink blocky square eyes
 } as const;
 
 /**

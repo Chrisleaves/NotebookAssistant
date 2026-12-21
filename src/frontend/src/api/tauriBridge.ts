@@ -262,3 +262,80 @@ export async function listenNativeFileDrop(
     return () => {};
   }
 }
+
+// ============================================================================
+// Tauri 2.0 Custom Integrated Frameless Titlebar Window Controls
+// ============================================================================
+
+export async function startWindowDragging(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().startDragging();
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function minimizeWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().minimize();
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function toggleMaximizeWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const win = getCurrentWindow();
+    await win.toggleMaximize();
+    return await win.isMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function closeWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().close();
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function isWindowMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    return await getCurrentWindow().isMaximized();
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeWindowMaximized(
+  onChange: (maximized: boolean) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const win = getCurrentWindow();
+    onChange(await win.isMaximized());
+    const unlisten = await win.onResized(async () => {
+      try {
+        onChange(await win.isMaximized());
+      } catch {
+        // Ignore resize race on window close
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}

@@ -544,7 +544,8 @@ class WorkspaceManager:
             "title": nb["title"],
             "description": nb.get("description", ""),
             "icon": nb.get("icon", "book-open"),
-            "accent_color": nb.get("accent_color", "#2563EB"),
+            "accent_color": nb.get("accent_color", "#47728A"),
+            "cover_image": nb.get("cover_image"),
             "tags": list(nb.get("tags") or []),
             "pinned": bool(nb.get("pinned", False)),
             "archived": bool(nb.get("archived", False)),
@@ -561,7 +562,8 @@ class WorkspaceManager:
         title: str,
         description: str = "",
         icon: str = "book-open",
-        accent_color: str = "#2563EB",
+        accent_color: str = "#47728A",
+        cover_image: str | None = None,
         tags: list[str] | None = None,
         mount_path: str | None = None,
     ) -> tuple[dict[str, Any], Path, NotebookDB]:
@@ -638,6 +640,7 @@ class WorkspaceManager:
             "description": description,
             "icon": icon,
             "accent_color": accent_color,
+            "cover_image": cover_image,
             "tags": list(tags or []),
             "pinned": False,
             "archived": False,
@@ -707,7 +710,7 @@ class WorkspaceManager:
                     )
             target["title"] = new_title
 
-        for field in ("description", "icon", "accent_color", "tags", "pinned", "archived"):
+        for field in ("description", "icon", "accent_color", "cover_image", "tags", "pinned", "archived"):
             if field in patch and patch[field] is not None:
                 target[field] = patch[field]
 

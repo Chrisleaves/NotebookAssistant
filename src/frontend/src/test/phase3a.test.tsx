@@ -58,9 +58,16 @@ describe('Phase 3A: Graph View, Custom PPTX Templates, and Embedding Slot UI', (
     const svg = await screen.findByTestId('graph-svg-canvas');
     expect(svg).toBeInTheDocument();
 
-    // Unresolved node appears and toggling filter hides/shows it
+    // Unresolved node appears, uses circular SVG geometry (zero <rect> nodes), and toggling filter hides/shows it
     const unresolvedNode = await screen.findByTestId('graph-node-unresolved:待建架构主题');
     expect(unresolvedNode).toHaveAttribute('data-node-kind', 'unresolved');
+    expect(svg.querySelectorAll('[data-graph-node="true"] rect')).toHaveLength(0);
+    expect(svg.querySelectorAll('[data-graph-node="true"] circle').length).toBeGreaterThan(0);
+
+    // Hovering a node highlights it without popping up the detail card (preventing drag/inspector conflict)
+    fireEvent.mouseEnter(unresolvedNode);
+    expect(screen.queryByTestId('graph-node-detail-card')).not.toBeInTheDocument();
+    fireEvent.mouseLeave(unresolvedNode);
 
     const unresolvedToggle = screen.getByTestId('graph-filter-unresolved');
     fireEvent.click(unresolvedToggle);

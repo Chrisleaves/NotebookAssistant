@@ -311,7 +311,7 @@ export const ChatComposer = React.memo(function ChatComposer({
                     className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.78rem] font-medium text-secondary-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
                   >
                     <Settings2 className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                    管理大模型设置...
+                    管理AI设置...
                   </button>
                 </div>
               </div>

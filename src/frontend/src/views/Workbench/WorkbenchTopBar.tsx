@@ -2,14 +2,15 @@ import { memo, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
-  Cpu,
   Moon,
   PanelLeft,
   PanelRight,
   Settings,
   Sun,
 } from 'lucide-react';
+import { AiCatSettingsIcon } from '@/components/AiCatSettingsIcon';
 import { InlineGlobalSearch } from '@/components/GlobalSearchPalette';
+import { WindowControls, handleTitlebarMouseDown } from '@/components/WindowControls';
 import type { NotebookSummary } from '@/api/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '@/stores/useAppStore';
@@ -65,9 +66,13 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
   };
 
   return (
-    <header className="ink-glass relative z-30 flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none">
+    <header
+      data-tauri-drag-region
+      onMouseDown={handleTitlebarMouseDown}
+      className="ink-glass relative z-30 flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none"
+    >
       {/* Left: Left-Pane Toggle + Back + Notebook Switcher */}
-      <div className="flex items-center gap-1.5 min-w-0 shrink max-w-[300px]">
+      <div className="flex items-center gap-1.5 min-w-0 shrink max-w-[300px]" data-tauri-drag-region>
         <Button
           variant="ghost"
           size="icon"
@@ -115,7 +120,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
             >
               <span
                 className="nb-accent-icon flex h-5 w-5 shrink-0 items-center justify-center rounded-md border"
-                style={{ '--nb-accent': notebook?.accent_color || '#3B7DDD' } as CSSProperties}
+                style={{ '--nb-accent': notebook?.accent_color || '#47728A' } as CSSProperties}
               >
                 <ActiveIcon className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               </span>
@@ -145,51 +150,55 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
         </DropdownMenu>
       </div>
 
-      {/* Center: Compact Inline Global Search */}
-      <InlineGlobalSearch
-        compact
-        placeholder="全局检索文档与笔记..."
-        className="hidden sm:block flex-1 min-w-[9rem] max-w-[20rem]"
-      />
+      {/* Center: Draggable Area + Compact Inline Global Search */}
+      <div
+        data-tauri-drag-region
+        className="hidden sm:flex min-w-0 flex-1 items-center justify-center px-2"
+      >
+        <InlineGlobalSearch
+          compact
+          placeholder="全局检索文档与笔记..."
+          className="w-full max-w-[20rem]"
+        />
+      </div>
 
-      {/* Right: Theme + Settings + Right-Pane Toggle */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* Right: 应用设置(图标) -> AI设置(黑白小猫图标) -> 深浅切换 | Right-Pane Toggle | Desktop Window Controls */}
+      <div className="flex items-center gap-1 shrink-0" data-tauri-drag-region>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => openAppSettings('general')}
+          aria-label="应用设置"
+          title="应用设置"
+          className="text-secondary-foreground hover:text-foreground"
+        >
+          <Settings className="h-[17px] w-[17px]" strokeWidth={1.7} aria-hidden="true" />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => openModelSettings('models')}
+          aria-label="AI设置"
+          title="AI设置"
+          className="text-secondary-foreground hover:text-foreground"
+        >
+          <AiCatSettingsIcon />
+        </Button>
+
         <Button
           variant="ghost"
           size="icon"
           onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
           title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+          className="text-secondary-foreground hover:text-foreground"
         >
           {theme === 'dark' ? (
-            <Sun className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+            <Sun className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           ) : (
-            <Moon className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
+            <Moon className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
           )}
-        </Button>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => openModelSettings('models')}
-          aria-label="大模型设置"
-          title="大模型设置"
-          className="whitespace-nowrap"
-        >
-          <Cpu className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />
-          <span className="hidden lg:inline">大模型设置</span>
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => openAppSettings('general')}
-          aria-label="应用设置"
-          title="应用设置"
-          className="whitespace-nowrap"
-        >
-          <Settings className="h-4 w-4 shrink-0" strokeWidth={1.65} aria-hidden="true" />
-          <span className="hidden lg:inline">应用设置</span>
         </Button>
 
         <span className="h-4 w-px bg-border" aria-hidden="true" />
@@ -205,6 +214,8 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
         >
           <PanelRight className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
         </Button>
+
+        <WindowControls />
       </div>
     </header>
   );

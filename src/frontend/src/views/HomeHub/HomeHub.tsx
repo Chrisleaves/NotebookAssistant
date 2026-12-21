@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Bookmark, Hash, Search } from 'lucide-react';
+import { Archive, Bookmark, Hash, Plus, Search } from 'lucide-react';
 import {
   createNotebook,
   deleteNotebook,
@@ -134,29 +134,36 @@ export function HomeHub() {
 
   return (
     <div className="flex h-full flex-col bg-canvas ink-paper-backdrop">
-      <HomeHeader
-        onCreateClick={() => {
-          setEditingNotebook(null);
-          setModalOpen(true);
-        }}
-      />
+      <HomeHeader />
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1380px] px-6 py-7 space-y-7">
-          {/* Enlarged Centered Welcome Hero Strip */}
+          {/* Centered Welcome Hero Strip with Primary Create Notebook CTA */}
           <div
             data-testid="home-hero-banner"
-            className="relative overflow-hidden rounded-2xl border border-border blue-cream-surface px-8 py-10 sm:py-12 shadow-card"
+            className="relative overflow-hidden rounded-2xl border border-border blue-cream-surface px-8 py-9 sm:py-10 shadow-card"
           >
             <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-36 w-full opacity-55" />
             <div className="relative z-10 flex flex-col items-center justify-center text-center">
-              <BlueRobotMascot mode="happy-scholar" size={56} />
-              <h1 className="mt-3.5 text-[2.15rem] sm:text-[2.45rem] font-bold tracking-tight text-foreground leading-tight">
+              <BlueRobotMascot mode="happy-scholar" size={54} />
+              <h1 className="mt-3 text-[2.1rem] sm:text-[2.4rem] font-bold tracking-tight text-foreground leading-tight">
                 Notebook Assistant
               </h1>
-              <p className="mt-2.5 max-w-xl text-[1rem] leading-relaxed text-secondary-foreground">
+              <p className="mt-2 max-w-xl text-[0.98rem] leading-relaxed text-secondary-foreground">
                 开启你的笔记之旅吧，我将协助你完成你的任务！
               </p>
+              <Button
+                size="md"
+                data-testid="hero-create-notebook-btn"
+                onClick={() => {
+                  setEditingNotebook(null);
+                  setModalOpen(true);
+                }}
+                className="mt-5 px-5 shadow-subtle"
+              >
+                <Plus className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
+                新建笔记本
+              </Button>
             </div>
           </div>
 

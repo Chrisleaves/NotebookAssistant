@@ -13,7 +13,6 @@ import {
   RotateCcw,
   Search,
   Square,
-  Table2,
 } from 'lucide-react';
 import {
   getStudioArtifact,
@@ -42,7 +41,7 @@ interface CardsWallProps {
   relPath: string;
 }
 
-type CardViewMode = 'concept' | 'flashcard' | 'compare';
+type CardViewMode = 'concept' | 'flashcard';
 
 export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallProps) {
   const queryClient = useQueryClient();
@@ -100,7 +99,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
 
   useEffect(() => {
     if (cardsData && !viewModeInitialized) {
-      setViewMode(cardsData.mode || 'concept');
+      setViewMode(cardsData.mode === 'flashcard' ? 'flashcard' : 'concept');
       setViewModeInitialized(true);
     }
   }, [cardsData, viewModeInitialized]);
@@ -181,19 +180,6 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [viewMode, focusDeckMode, filteredItems, focusIdx]);
 
-  // Derive comparison matrix columns cleanly
-  const compareColumns = useMemo(() => {
-    if (cardsData?.columns && cardsData.columns.length > 0) return cardsData.columns;
-    const keys = new Set<string>();
-    for (const item of allItems) {
-      if (item.values) {
-        Object.keys(item.values).forEach((k) => keys.add(k));
-      }
-    }
-    if (keys.size > 0) return Array.from(keys);
-    return ['核心问题 / 维度说明', '关键结论与数据'];
-  }, [cardsData?.columns, allItems]);
-
   const toggleFlip = (id: string) => {
     setFlippedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -229,7 +215,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
         </div>
 
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-          {/* 3-View Switcher */}
+          {/* 2-View Switcher (Concept Cards / Flip Flashcards) */}
           <div
             role="tablist"
             aria-label="卡片视图切换"
@@ -239,7 +225,6 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
               [
                 { id: 'concept', label: '概念卡', icon: LayoutGrid },
                 { id: 'flashcard', label: '闪卡自测', icon: FlipHorizontal2 },
-                { id: 'compare', label: '对比矩阵', icon: Table2 },
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
@@ -563,7 +548,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
               </Button>
             </div>
           </div>
-        ) : viewMode === 'flashcard' ? (
+        ) : (
           /* View 2b: Interactive Flip Flashcards Grid */
           <div
             className={cn(
@@ -667,98 +652,6 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                 </div>
               );
             })}
-          </div>
-        ) : (
-          /* View 3: Cross-Document Comparison Matrix */
-          <div className="mx-auto max-w-5xl overflow-hidden rounded-xl border border-border bg-elevated shadow-subtle">
-            <div className="overflow-x-auto">
-              <table
-                data-testid="cards-compare-matrix"
-                className="w-full border-collapse text-xs"
-              >
-                <thead>
-                  <tr className="border-b border-border bg-sidebar">
-                    <th className="w-44 px-3.5 py-2.5 text-left font-semibold text-foreground">
-                      对比维度
-                    </th>
-                    {compareColumns.map((col) => (
-                      <th
-                        key={col}
-                        className="px-3.5 py-2.5 text-left font-semibold text-foreground border-l border-border"
-                      >
-                        {col}
-                      </th>
-                    ))}
-                    <th className="w-48 px-3.5 py-2.5 text-left font-semibold text-foreground border-l border-border">
-                      原文出处
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredItems.map((item, idx) => (
-                    <tr
-                      key={item.id}
-                      className={cn(
-                        'border-b border-border/70 last:border-b-0 align-top',
-                        idx % 2 === 1 && 'bg-canvas/45'
-                      )}
-                    >
-                      <td className="px-3.5 py-3 font-semibold text-foreground">
-                        <div>{item.dimension || item.title}</div>
-                        {item.tags.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {item.tags.map((t) => (
-                              <span
-                                key={t}
-                                className="rounded bg-muted px-1.5 py-0.5 text-[12px] font-normal text-muted-foreground"
-                              >
-                                #{t}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-
-                      {item.values ? (
-                        compareColumns.map((col) => (
-                          <td
-                            key={col}
-                            className="border-l border-border/70 px-3.5 py-3 leading-relaxed text-secondary-foreground"
-                          >
-                            {item.values?.[col] || '—'}
-                          </td>
-                        ))
-                      ) : (
-                        <>
-                          <td className="border-l border-border/70 px-3.5 py-3 leading-relaxed text-secondary-foreground">
-                            {item.front}
-                          </td>
-                          <td className="border-l border-border/70 px-3.5 py-3 leading-relaxed text-foreground">
-                            {item.back}
-                          </td>
-                        </>
-                      )}
-
-                      <td className="border-l border-border/70 px-3 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          {item.citations.length > 0 ? (
-                            item.citations.map((c, ci) => (
-                              <StudioCitationChip
-                                key={`${item.id}-mc-${ci}`}
-                                citation={c}
-                                compact
-                              />
-                            ))
-                          ) : (
-                            <span className="text-[12px] text-muted-foreground">—</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
           </div>
         )}
       </div>

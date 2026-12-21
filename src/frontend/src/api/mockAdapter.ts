@@ -247,7 +247,8 @@ const notebooksMap = new Map<string, NotebookSummary>([
       title: 'AI 架构调研',
       description: '整合高可用网关规范、成本评估 Word 与季度技术评审 PPT，沉淀低幻觉架构决策笔记',
       icon: 'book-open',
-      accent_color: '#2563EB',
+      accent_color: '#47728A',
+      cover_image: '/covers/misty-sea.jpg',
       tags: ['架构', '高可用', '研读'],
       pinned: true,
       archived: false,
@@ -265,7 +266,8 @@ const notebooksMap = new Map<string, NotebookSummary>([
       title: 'Transformer 论文精读',
       description: 'Attention 机制推导、缩放点积公式摘录与关键概念双链卡片',
       icon: 'cpu',
-      accent_color: '#059669',
+      accent_color: '#47728A',
+      cover_image: '/covers/bamboo-stream.jpg',
       tags: ['论文', 'LLM'],
       pinned: true,
       archived: false,
@@ -283,7 +285,8 @@ const notebooksMap = new Map<string, NotebookSummary>([
       title: '2026 Q4 产品路线规划',
       description: '面向本地知识工程产品的季度路线图、用户访谈纪要与竞品拆解',
       icon: 'layers',
-      accent_color: '#7C3AED',
+      accent_color: '#47728A',
+      cover_image: '/covers/snowy-pines.jpg',
       tags: ['产品', '规划'],
       pinned: false,
       archived: false,
@@ -2109,7 +2112,8 @@ export const mockAdapter = {
       title,
       description: payload.description?.trim() || '',
       icon: payload.icon || 'book-open',
-      accent_color: payload.accent_color || '#2563EB',
+      accent_color: payload.accent_color || '#47728A',
+      cover_image: payload.cover_image ?? null,
       tags: payload.tags || [],
       pinned: false,
       archived: false,
@@ -3829,7 +3833,7 @@ export const mockAdapter = {
       throw new ApiError({
         status: 400,
         code: 'PROVIDER_NOT_CONFIGURED',
-        message: "模型槽位 'embedding' 尚未配置厂商或 API Key，请先在大模型设置中完成绑定",
+        message: "模型槽位 'embedding' 尚未配置厂商或 API Key，请先在AI设置中完成绑定",
       });
     }
     const before = computeMockEmbeddingStatus(notebookId);

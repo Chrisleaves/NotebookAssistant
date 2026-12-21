@@ -251,10 +251,10 @@ export function ModelSettingsModal() {
           <DialogHeader className="mb-0">
             <DialogTitle className="flex items-center gap-2 text-sm">
               <Cpu className="h-4 w-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
-              大模型设置
+              AI设置
             </DialogTitle>
             <DialogDescription>
-              按需建立多厂商大模型配置，所有 API Key 由 Windows Credential Manager 托管，永不回传明文。
+              按需建立多厂商 AI 模型配置，所有 API Key 均由本地系统凭据管理器安全加密托管。
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -377,7 +377,7 @@ export function ModelSettingsModal() {
 
         <div className="flex items-center justify-between border-t border-border bg-sidebar/40 px-5 py-2.5">
           <span className="text-[12px] text-muted-foreground">
-            契约对齐：<code>/providers/&#123;id&#125;/secret</code> · <code>/models/fetch</code> · <code>/test</code>
+            密钥仅存放于系统凭据管理器，工作区不保存明文
           </span>
           <Button variant="ghost" size="sm" onClick={() => setModelSettingsOpen(false)}>
             关闭

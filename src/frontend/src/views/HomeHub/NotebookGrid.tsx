@@ -3,6 +3,7 @@ import type { NotebookSummary } from '@/api/types';
 import type { OpenNotebookTransitionMeta } from '@/stores/useAppStore';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/i18n';
 
 interface NotebookGridProps {
   notebooks: NotebookSummary[];
@@ -27,6 +28,7 @@ export function NotebookGrid({
   onToggleArchive,
   onDelete,
 }: NotebookGridProps) {
+  const { t } = useI18n();
   if (loading) {
     return (
       <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -47,17 +49,17 @@ export function NotebookGrid({
           <BookOpen className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
         </div>
         <h3 className="text-[16px] font-semibold text-foreground">
-          {showArchived ? '暂无已归档笔记本' : '暂无符合条件的笔记本'}
+          {showArchived ? t('home.emptyArchived') : t('home.emptyFiltered')}
         </h3>
         <p className="mt-1.5 max-w-sm text-[13.5px] text-muted-foreground">
           {showArchived
-            ? '在笔记本卡片的更多菜单中选择「归档此笔记本」后，将显示在这里。'
-            : '点击下方按钮新建一个笔记本，开始整理资料与双链笔记。'}
+            ? t('home.emptyArchived')
+            : t('home.emptyDefault')}
         </p>
         {!showArchived && (
           <Button className="mt-5" size="md" onClick={onCreate}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            新建笔记本
+            {t('home.newNotebook')}
           </Button>
         )}
       </div>
@@ -95,9 +97,12 @@ export function NotebookGrid({
 
   return (
     <div className="space-y-8">
-      {pinned.length > 0 && renderSection('置顶笔记本 · Pinned', pinned)}
+      {pinned.length > 0 && renderSection(t('home.pinnedSection'), pinned)}
       {regular.length > 0 &&
-        renderSection(pinned.length > 0 ? '全部笔记本 · Notebooks' : '笔记本列表', regular)}
+        renderSection(
+          showArchived ? t('home.archivedSection') : t('home.allSection'),
+          regular
+        )}
     </div>
   );
 }

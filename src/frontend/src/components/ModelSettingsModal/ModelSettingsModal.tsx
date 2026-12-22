@@ -10,6 +10,7 @@ import {
 } from '@/api/endpoints/settings';
 import type { ModelSlots, ProviderConfig, SettingsData } from '@/api/types';
 import { useAppStore, type ModelSettingsTabKey } from '@/stores/useAppStore';
+import { useI18n } from '@/i18n';
 import {
   Dialog,
   DialogContent,
@@ -53,6 +54,7 @@ function stripSecretFields(providers: ProviderConfig[]) {
 }
 
 export function ModelSettingsModal() {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const { modelSettingsOpen, modelSettingsInitialTab, activeNotebookId } = useAppStore(
     useShallow((s) => ({
@@ -254,7 +256,7 @@ export function ModelSettingsModal() {
               AI设置
             </DialogTitle>
             <DialogDescription>
-              按需建立多厂商 AI 模型配置，所有 API Key 均由本地系统凭据管理器安全加密托管。
+              {t('aiSettings.desc')}
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -274,7 +276,7 @@ export function ModelSettingsModal() {
             <TabsList>
               <TabsTrigger value="models">
                 <KeyRound className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                已建模型
+                {t('aiSettings.tabModels')}
                 {configuredProviders.length > 0 && (
                   <span className="ml-0.5 rounded bg-muted px-1 font-mono text-[12px] text-secondary-foreground">
                     {configuredProviders.length}
@@ -283,11 +285,11 @@ export function ModelSettingsModal() {
               </TabsTrigger>
               <TabsTrigger value="slots">
                 <Layers className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                任务槽位
+                {t('aiSettings.tabSlots')}
               </TabsTrigger>
               <TabsTrigger value="usage">
                 <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                用量与费用
+                {t('aiSettings.tabUsage')}
               </TabsTrigger>
             </TabsList>
           </div>
@@ -377,10 +379,10 @@ export function ModelSettingsModal() {
 
         <div className="flex items-center justify-between border-t border-border bg-sidebar/40 px-5 py-2.5">
           <span className="text-[12px] text-muted-foreground">
-            密钥仅存放于系统凭据管理器，工作区不保存明文
+            {t('aiSettings.footerHint')}
           </span>
           <Button variant="ghost" size="sm" onClick={() => setModelSettingsOpen(false)}>
-            关闭
+            {t('common.close')}
           </Button>
         </div>
       </DialogContent>

@@ -96,20 +96,26 @@ class TestHealthAuthAndSettingsContract:
         assert ds["has_api_key"] is True
         assert ds["masked_key"] == "sk-****8899"
 
-        # Partial settings update (including 3-tier font_scale validation)
+        # Partial settings update (including 3-tier font_scale, 10-font font_family & 4-lang language validation)
         assert r_get.json()["data"]["font_scale"] == "comfortable"
+        assert r_get.json()["data"]["font_family"] == "songti"
+        assert r_get.json()["data"]["language"] == "zh-CN"
         r_upd = await api_client.put(
             "/api/v1/settings",
             headers=auth_headers,
             json={
                 "theme": "dark",
                 "font_scale": "large",
+                "font_family": "noto-sans",
+                "language": "ja",
                 "grounding_defaults": {"zero_loss_token_limit": 32000},
             },
         )
         assert r_upd.status_code == 200
         assert r_upd.json()["data"]["theme"] == "dark"
         assert r_upd.json()["data"]["font_scale"] == "large"
+        assert r_upd.json()["data"]["font_family"] == "noto-sans"
+        assert r_upd.json()["data"]["language"] == "ja"
         assert r_upd.json()["data"]["grounding_defaults"]["zero_loss_token_limit"] == 32000
 
         r_bad_scale = await api_client.put(
@@ -119,6 +125,22 @@ class TestHealthAuthAndSettingsContract:
         )
         assert r_bad_scale.status_code == 400
         assert r_bad_scale.json()["error"]["code"] == "VALIDATION_ERROR"
+
+        r_bad_font = await api_client.put(
+            "/api/v1/settings",
+            headers=auth_headers,
+            json={"font_family": "comic-sans-999"},
+        )
+        assert r_bad_font.status_code == 400
+        assert r_bad_font.json()["error"]["code"] == "VALIDATION_ERROR"
+
+        r_bad_lang = await api_client.put(
+            "/api/v1/settings",
+            headers=auth_headers,
+            json={"language": "fr-FR"},
+        )
+        assert r_bad_lang.status_code == 400
+        assert r_bad_lang.json()["error"]["code"] == "VALIDATION_ERROR"
 
         # Delete secret
         r_del = await api_client.delete("/api/v1/providers/deepseek/secret", headers=auth_headers)

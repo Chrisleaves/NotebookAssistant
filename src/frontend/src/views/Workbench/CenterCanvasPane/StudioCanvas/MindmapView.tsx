@@ -29,6 +29,7 @@ import {
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { StudioKindIcon } from '@/components/StudioKindIcon';
+import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -198,6 +199,7 @@ function computeMindmapLayout(
 }
 
 export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapViewProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const openDocumentTab = useWorkbenchStore.getState().openDocumentTab;
   const streamState = useStudioStore(
@@ -241,8 +243,10 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   }, [isStreaming, streamState?.mindmap, detailQuery.data?.content]);
 
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
-  const [zoom, setZoom] = useState(1);
+  const [initializedKey, setInitializedKey] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1.25);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [smoothViewport, setSmoothViewport] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [showOutline, setShowOutline] = useState(false);
@@ -251,10 +255,10 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     null
   );
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const zoomRef = useRef(1);
+  const zoomRef = useRef(1.25);
   const panRef = useRef({ x: 0, y: 0 });
-  const initCollapsedKeyRef = useRef<string | null>(null);
   const autoFittedKeyRef = useRef<string | null>(null);
+  const pendingAutoFitRef = useRef(false);
   const pendingPanRef = useRef<{ x: number; y: number } | null>(null);
   const panRafRef = useRef<number | null>(null);
 
@@ -274,18 +278,32 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     detailQuery.data?.id ||
     (resolvedId.startsWith('draft_') ? undefined : resolvedId);
 
-  // Default ALL branches collapsed on initial load so user unfolds progressively
+  const initKey = mindmap?.root && !isStreaming ? `${activeArtifactId || tabId}:${mindmap.title || ''}` : null;
+
+  // Derive immediate all-collapsed map on the very first frame of a new mindmap so layout never flashes expanded
+  const effectiveCollapsedMap = useMemo(() => {
+    if (!mindmap?.root) return collapsedMap;
+    if (initKey && initializedKey !== initKey) {
+      const allCollapsed: Record<string, boolean> = {};
+      for (const id of collectBranchIds(mindmap.root)) {
+        allCollapsed[id] = true;
+      }
+      return allCollapsed;
+    }
+    return collapsedMap;
+  }, [mindmap?.root, initKey, initializedKey, collapsedMap]);
+
+  // Commit initial all-collapsed state once per mindmap artifact
   useEffect(() => {
-    if (!mindmap?.root || isStreaming) return;
-    const initKey = `${activeArtifactId || tabId}:${mindmap.title || ''}`;
-    if (initCollapsedKeyRef.current === initKey) return;
-    initCollapsedKeyRef.current = initKey;
+    if (!mindmap?.root || !initKey) return;
+    if (initializedKey === initKey) return;
     const allCollapsed: Record<string, boolean> = {};
     for (const id of collectBranchIds(mindmap.root)) {
       allCollapsed[id] = true;
     }
     setCollapsedMap(allCollapsed);
-  }, [mindmap, isStreaming, activeArtifactId, tabId]);
+    setInitializedKey(initKey);
+  }, [mindmap?.root, initKey, initializedKey]);
 
   // Direct mouse-wheel zoom anchored smoothly around the cursor pointer (no Ctrl required)
   useEffect(() => {
@@ -293,6 +311,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     if (!stageEl) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      setSmoothViewport(false);
       const rect = stageEl.getBoundingClientRect();
       const curZoom = zoomRef.current;
       const curPan = panRef.current;
@@ -335,8 +354,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
 
   const layout = useMemo(() => {
     if (!mindmap?.root) return null;
-    return computeMindmapLayout(mindmap.root, collapsedMap);
-  }, [mindmap?.root, collapsedMap]);
+    return computeMindmapLayout(mindmap.root, effectiveCollapsedMap);
+  }, [mindmap?.root, effectiveCollapsedMap]);
 
   const totalNodes = useMemo(
     () => (mindmap?.root ? 1 + countDescendants(mindmap.root) : 0),
@@ -349,11 +368,13 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   }, [layout, selectedNodeId]);
 
   const toggleCollapse = (nodeId: string) => {
+    pendingAutoFitRef.current = true;
     setCollapsedMap((prev) => ({ ...prev, [nodeId]: !prev[nodeId] }));
   };
 
   const handleCollapseAll = () => {
     if (!mindmap?.root) return;
+    pendingAutoFitRef.current = true;
     const next: Record<string, boolean> = {};
     for (const id of collectBranchIds(mindmap.root)) {
       next[id] = true;
@@ -362,46 +383,85 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   };
 
   const handleExpandAll = () => {
+    pendingAutoFitRef.current = true;
     setCollapsedMap({});
   };
 
-  const fitToStage = useCallback(() => {
-    if (!layout) return;
-    const stageEl = stageRef.current;
-    if (!stageEl || stageEl.clientWidth <= 40 || stageEl.clientHeight <= 40) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      return;
-    }
-    const pad = 40;
-    const availW = Math.max(240, stageEl.clientWidth - pad);
-    const availH = Math.max(200, stageEl.clientHeight - pad);
-    const rawFit = Math.min(availW / layout.canvasWidth, availH / layout.canvasHeight, 1);
-    const nextZoom = Number(Math.max(0.35, Math.min(1, rawFit)).toFixed(2));
-    const scaledH = layout.canvasHeight * nextZoom;
-    const scaledW = layout.canvasWidth * nextZoom;
-    const nextX = scaledW < stageEl.clientWidth ? Math.round((stageEl.clientWidth - scaledW) / 2) : 20;
-    const nextY = scaledH < stageEl.clientHeight ? Math.round((stageEl.clientHeight - scaledH) / 2) : 20;
-    setZoom(nextZoom);
-    setPan({ x: nextX, y: nextY });
-  }, [layout]);
+  const fitToStage = useCallback(
+    (animate = false) => {
+      if (!layout || layout.nodes.length === 0) return;
+      const stageEl = stageRef.current;
+      const isSingleRoot = layout.nodes.length === 1;
+      if (!stageEl || stageEl.clientWidth <= 40 || stageEl.clientHeight <= 40) {
+        setSmoothViewport(animate);
+        setZoom(isSingleRoot ? 1.25 : 1);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
 
-  // Center once after initial collapsed layout is ready
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const n of layout.nodes) {
+        if (n.x < minX) minX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.x + n.width > maxX) maxX = n.x + n.width;
+        if (n.y + n.height > maxY) maxY = n.y + n.height;
+      }
+      const contentW = Math.max(120, maxX - minX);
+      const contentH = Math.max(56, maxY - minY);
+      const centerX = (minX + maxX) / 2;
+      const centerY = (minY + maxY) / 2;
+
+      const stageW = stageEl.clientWidth;
+      const stageH = stageEl.clientHeight;
+      const pad = isSingleRoot ? 80 : 64;
+      const availW = Math.max(220, stageW - pad);
+      const availH = Math.max(180, stageH - pad);
+
+      let nextZoom: number;
+      if (isSingleRoot) {
+        // Prominent, comfortably large centered root node on first open / full collapse
+        nextZoom = Number(Math.min(1.35, Math.max(1.18, (availW * 0.36) / contentW)).toFixed(2));
+      } else {
+        // Auto-fit entire expanded mindmap inside the visible viewport
+        const rawFit = Math.min(availW / contentW, availH / contentH, 1.08);
+        nextZoom = Number(Math.max(0.35, Math.min(1.08, rawFit)).toFixed(2));
+      }
+
+      const nextX = Math.round(stageW / 2 - centerX * nextZoom);
+      const nextY = Math.round(stageH / 2 - centerY * nextZoom);
+      setSmoothViewport(animate);
+      setZoom(nextZoom);
+      setPan({ x: nextX, y: nextY });
+    },
+    [layout]
+  );
+
+  // Center prominently once after initial collapsed layout is committed,
+  // and smoothly auto-fit whenever the user expands or collapses branches.
   useEffect(() => {
-    if (!layout || isStreaming || !mindmap?.root) return;
-    const fitKey = `${activeArtifactId || tabId}:${mindmap.title || ''}`;
-    if (initCollapsedKeyRef.current !== fitKey) return;
-    if (autoFittedKeyRef.current === fitKey) return;
-    autoFittedKeyRef.current = fitKey;
+    if (!layout || isStreaming || !mindmap?.root || !initKey) return;
+    if (initializedKey !== initKey) return;
+
+    const isInitialFit = autoFittedKeyRef.current !== initKey;
+    const isExpandCollapseFit = pendingAutoFitRef.current;
+    if (!isInitialFit && !isExpandCollapseFit) return;
+
+    if (isInitialFit) autoFittedKeyRef.current = initKey;
+    pendingAutoFitRef.current = false;
+
+    const shouldAnimate = !isInitialFit;
     if (typeof requestAnimationFrame === 'function') {
-      const id = requestAnimationFrame(() => fitToStage());
+      const id = requestAnimationFrame(() => fitToStage(shouldAnimate));
       return () => cancelAnimationFrame(id);
     }
-    fitToStage();
-  }, [layout, isStreaming, activeArtifactId, tabId, mindmap, fitToStage]);
+    fitToStage(shouldAnimate);
+  }, [layout, isStreaming, initKey, initializedKey, mindmap, fitToStage]);
 
   const handleResetView = () => {
-    fitToStage();
+    fitToStage(true);
   };
 
   const renderOutlineNode = (node: MindmapNode, depth = 0) => (
@@ -448,7 +508,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             {mindmap?.title || '思维导图'}
           </span>
           <Badge variant="neutral" className="shrink-0 font-mono tabular-nums">
-            {totalNodes} 节点
+            {t('studio.mindmapNodes', { count: totalNodes })}
           </Badge>
         </div>
 
@@ -458,9 +518,9 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="检索节点..."
+              placeholder={t('studio.mindmapSearch')}
               className="h-7 pl-6 text-[12px]"
-              aria-label="检索导图节点"
+              aria-label={t('studio.mindmapSearch')}
             />
           </div>
 
@@ -543,7 +603,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
               ) : (
                 <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
               )}
-              转存 Notes
+              {t('studio.promoteNotes')}
             </Button>
           )}
         </div>
@@ -590,6 +650,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             if ((e.target as HTMLElement).closest('button, [data-mindmap-node="true"]')) return;
+            setSmoothViewport(false);
             draggingRef.current = {
               startX: e.clientX,
               startY: e.clientY,
@@ -655,6 +716,9 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                 width: layout.canvasWidth,
                 height: layout.canvasHeight,
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transition: smoothViewport
+                  ? 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'none',
                 willChange: 'transform',
               }}
             >

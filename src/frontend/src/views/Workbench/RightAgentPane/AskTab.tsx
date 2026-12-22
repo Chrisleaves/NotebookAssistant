@@ -28,6 +28,7 @@ import { fetchSettings } from '@/api/endpoints/settings';
 import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
 import { ApiError, type ChatMessage, type ChatSession, type CitationObject, type CriticReport } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
+import { useI18n } from '@/i18n';
 import { useChatStore, type ChatModelChoice } from '@/stores/useChatStore';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
@@ -105,6 +106,7 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
   text: string;
   defaultOpen?: boolean;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -128,12 +130,14 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
         <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
           <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
         </span>
-        <span className="text-[0.82rem] font-medium text-foreground/90">思考过程</span>
+        <span className="text-[0.82rem] font-medium text-foreground/90">
+          {t('ask.reasoningTitle')}
+        </span>
         <span className="rounded-full bg-accent/10 px-2 py-0.5 font-mono text-[0.72rem] text-muted-foreground tabular-nums">
-          {trimmed.length} 字
+          {t('ask.reasoningChars', { count: trimmed.length })}
         </span>
         <span className="ml-auto inline-flex items-center gap-1 text-[0.75rem] text-muted-foreground group-hover:text-accent transition-colors">
-          <span>{open ? '收起' : '展开'}</span>
+          <span>{open ? t('ask.collapse') : t('ask.expand')}</span>
           <ChevronDown
             className={cn(
               'h-3.5 w-3.5 transition-transform duration-200',
@@ -301,6 +305,7 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
   onCopy,
   onSaveAsNote,
 }: AssistantMessageBubbleProps) {
+  const { t } = useI18n();
   const isRefusal =
     msg.model_id === 'strict_refusal' ||
     msg.content.includes('依据不足') ||
@@ -378,7 +383,7 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
             ) : (
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {isCopied ? '已复制' : '复制'}
+            {isCopied ? t('common.copied') : t('ask.copy')}
           </Button>
           {!isRefusal && (
             <Button
@@ -392,7 +397,7 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
               ) : (
                 <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              存为笔记
+              {t('ask.saveAsNote')}
             </Button>
           )}
         </div>
@@ -503,6 +508,7 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
 });
 
 export function AskTab({ notebookId }: AskTabProps) {
+  const { t, language } = useI18n();
   const queryClient = useQueryClient();
   const openModelSettings = useAppStore.getState().openModelSettings;
   const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore(
@@ -543,7 +549,11 @@ export function AskTab({ notebookId }: AskTabProps) {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [greeting, setGreeting] = useState<string>(() => pickTimeGreeting());
+  const [greeting, setGreeting] = useState<string>(() => pickTimeGreeting(new Date(), undefined, language));
+
+  useEffect(() => {
+    setGreeting(pickTimeGreeting(new Date(), undefined, language));
+  }, [language]);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const userDetachedRef = useRef(false);
@@ -629,10 +639,10 @@ export function AskTab({ notebookId }: AskTabProps) {
     }
   }, []);
 
-  // Pick a fresh warm greeting whenever switching notebooks
+  // Pick a fresh warm greeting whenever switching notebooks or languages
   useEffect(() => {
-    setGreeting((prev) => pickTimeGreeting(new Date(), prev));
-  }, [notebookId]);
+    setGreeting((prev) => pickTimeGreeting(new Date(), prev, language));
+  }, [notebookId, language]);
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
@@ -756,7 +766,7 @@ export function AskTab({ notebookId }: AskTabProps) {
   const handleStartFreshChat = useCallback(() => {
     if (useChatStore.getState().isStreaming) return;
     setActiveSession(null);
-    setGreeting((prev) => pickTimeGreeting(new Date(), prev));
+    setGreeting((prev) => pickTimeGreeting(new Date(), prev, useAppStore.getState().language));
   }, [setActiveSession]);
 
   const deleteSessionMutation = useMutation({
@@ -768,7 +778,7 @@ export function AskTab({ notebookId }: AskTabProps) {
     },
     onSuccess: () => {
       setActiveSession(null);
-      setGreeting((prev) => pickTimeGreeting(new Date(), prev));
+      setGreeting((prev) => pickTimeGreeting(new Date(), prev, useAppStore.getState().language));
       void queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
     },
   });
@@ -1015,7 +1025,7 @@ export function AskTab({ notebookId }: AskTabProps) {
           }}
           className="h-9 min-w-0 flex-1 truncate rounded-lg border border-border bg-elevated px-2.5 py-1.5 pr-7 text-[0.86rem] leading-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          <option value="">新对话</option>
+          <option value="">{t('ask.newChat')}</option>
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
               {s.title}
@@ -1026,8 +1036,8 @@ export function AskTab({ notebookId }: AskTabProps) {
         <Button
           variant="ghost"
           size="icon-sm"
-          title="新建对话"
-          aria-label="新建对话"
+          title={t('ask.newChatBtn')}
+          aria-label={t('ask.newChatBtn')}
           disabled={isStreaming}
           onClick={handleStartFreshChat}
         >
@@ -1038,8 +1048,8 @@ export function AskTab({ notebookId }: AskTabProps) {
           <Button
             variant="ghost"
             size="icon-sm"
-            title="删除当前历史会话"
-            aria-label="删除当前会话"
+            title={t('ask.deleteSession')}
+            aria-label={t('ask.deleteSession')}
             disabled={isStreaming || deleteSessionMutation.isPending}
             onClick={() => {
               if (useChatStore.getState().isStreaming) return;

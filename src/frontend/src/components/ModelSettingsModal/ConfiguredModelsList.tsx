@@ -17,6 +17,7 @@ import {
   inferVendorKey,
 } from '@/components/ModelSettingsModal/providerTemplates';
 import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
+import { useI18n } from '@/i18n';
 
 interface ConfiguredModelsListProps {
   configuredProviders: ProviderConfig[];
@@ -35,6 +36,7 @@ export function ConfiguredModelsList({
   onEdit,
   onDelete,
 }: ConfiguredModelsListProps) {
+  const { t } = useI18n();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   return (
@@ -42,18 +44,13 @@ export function ConfiguredModelsList({
       {/* Top Action Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs text-secondary-foreground">
-          {configuredProviders.length > 0 ? (
-            <>
-              已建立 <strong className="text-foreground">{configuredProviders.length}</strong>{' '}
-              份大模型配置（未配置的内置厂商已隐藏，支持同一厂商创建多份不同计费端点配置）。
-            </>
-          ) : (
-            '尚未建立任何大模型配置，点击右侧按钮按向导录入 API Key 并实测连通。'
-          )}
+          {configuredProviders.length > 0
+            ? t('aiSettings.configuredSummary', { count: configuredProviders.length })
+            : t('aiSettings.noConfiguredHint')}
         </div>
         <Button size="sm" onClick={onCreateNew} data-testid="new-model-config-btn">
           <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
-          新建AI设置
+          {t('aiSettings.newModel')}
         </Button>
       </div>
 
@@ -67,14 +64,14 @@ export function ConfiguredModelsList({
             <Cpu className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
           </div>
           <div className="space-y-1 max-w-md">
-            <h3 className="text-sm font-semibold text-foreground">还没有已配置的大模型</h3>
+            <h3 className="text-sm font-semibold text-foreground">{t('aiSettings.emptyTitle')}</h3>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              支持 DeepSeek、通义千问、豆包、智谱 GLM、Kimi、MiniMax、小米 MiMo、腾讯混元、百度千帆、讯飞星火、硅基流动、OpenAI、Google Gemini 及任意 OpenAI 兼容服务。密钥仅存入 Windows 凭据管理器，永不明文落盘。
+              {t('aiSettings.emptyDesc')}
             </p>
           </div>
           <Button size="sm" onClick={onCreateNew}>
             <Plus className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
-            新建AI设置
+            {t('aiSettings.newModel')}
           </Button>
         </div>
       ) : (
@@ -110,12 +107,12 @@ export function ConfiguredModelsList({
                         {provider.has_api_key ? (
                           <Badge variant="zeroloss" className="text-[12px]">
                             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            已托管 {provider.masked_key}
+                            {t('aiSettings.managedKey')} {provider.masked_key}
                           </Badge>
                         ) : (
                           <Badge variant="neutral" className="text-[12px]">
                             <KeyRound className="h-3 w-3" aria-hidden="true" />
-                            无密钥模式
+                            {t('aiSettings.noKeyMode')}
                           </Badge>
                         )}
                       </div>
@@ -129,7 +126,7 @@ export function ConfiguredModelsList({
                   {isConfirming ? (
                     <div className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive-bg/70 px-2.5 py-1 text-[12px]">
                       <span className="text-destructive font-medium">
-                        确认删除并清除凭据？
+                        {t('aiSettings.confirmDeleteKey')}
                       </span>
                       <Button
                         size="xs"
@@ -137,7 +134,7 @@ export function ConfiguredModelsList({
                         disabled={isDeleting}
                         onClick={() => setConfirmDeleteId(null)}
                       >
-                        取消
+                        {t('common.cancel')}
                       </Button>
                       <Button
                         size="xs"
@@ -150,7 +147,7 @@ export function ConfiguredModelsList({
                         {isDeleting && (
                           <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                         )}
-                        确认删除
+                        {t('aiSettings.confirmDeleteBtn')}
                       </Button>
                     </div>
                   ) : (
@@ -161,17 +158,17 @@ export function ConfiguredModelsList({
                         onClick={() => onEdit(provider)}
                       >
                         <Pencil className="h-3 w-3" aria-hidden="true" />
-                        编辑与测试
+                        {t('aiSettings.editAndTest')}
                       </Button>
                       <Button
                         size="xs"
                         variant="ghost"
-                        aria-label={`删除 ${provider.name} 配置`}
+                        aria-label={`${t('aiSettings.deleteConfig')} ${provider.name}`}
                         onClick={() => setConfirmDeleteId(provider.id)}
                         className="text-destructive hover:bg-destructive-bg hover:text-destructive"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        删除配置
+                        {t('aiSettings.deleteConfig')}
                       </Button>
                     </div>
                   )}
@@ -180,9 +177,11 @@ export function ConfiguredModelsList({
                 {/* Bound Task Slots + Enabled Models */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-[12px]">
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-muted-foreground">已启用模型：</span>
+                    <span className="text-muted-foreground">{t('aiSettings.enabledModels')}</span>
                     {provider.models.length === 0 ? (
-                      <span className="italic text-muted-foreground">尚未启用模型</span>
+                      <span className="italic text-muted-foreground">
+                        {t('aiSettings.noEnabledModels')}
+                      </span>
                     ) : (
                       provider.models.map((m) => (
                         <code
@@ -197,12 +196,24 @@ export function ConfiguredModelsList({
 
                   {boundSlots.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-muted-foreground">绑定槽位：</span>
-                      {boundSlots.map((label) => (
-                        <Badge key={label} variant="hybrid" className="text-[12px]">
-                          {label}
-                        </Badge>
-                      ))}
+                      <span className="text-muted-foreground">{t('aiSettings.boundSlots')}</span>
+                      {boundSlots.map((label) => {
+                        const localizedSlot =
+                          label === '主对话'
+                            ? t('aiSettings.slotChatShort')
+                            : label === '深度推理'
+                              ? t('aiSettings.slotReasoningShort')
+                              : label === '视觉兜底'
+                                ? t('aiSettings.slotVisionShort')
+                                : label === '语义向量'
+                                  ? t('aiSettings.slotEmbeddingShort')
+                                  : label;
+                        return (
+                          <Badge key={label} variant="hybrid" className="text-[12px]">
+                            {localizedSlot}
+                          </Badge>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

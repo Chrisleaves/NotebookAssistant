@@ -5,6 +5,7 @@ import { fetchUsageSummary } from '@/api/endpoints/settings';
 import type { ProviderConfig } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { cn, formatTokenCount } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 
 interface UsageSummaryTabProps {
   enabled: boolean;
@@ -17,6 +18,7 @@ export function UsageSummaryTab({
   activeNotebookId,
   providers,
 }: UsageSummaryTabProps) {
+  const { t } = useI18n();
   const [usageDays, setUsageDays] = useState<7 | 30 | 90>(30);
   const [usageScope, setUsageScope] = useState<'global' | 'notebook'>('global');
 
@@ -65,7 +67,7 @@ export function UsageSummaryTab({
                     : 'text-secondary-foreground hover:text-foreground'
                 )}
               >
-                近 {d} 天
+                {t('usage.days', { days: d })}
               </button>
             ))}
           </div>
@@ -85,7 +87,7 @@ export function UsageSummaryTab({
                   : 'text-secondary-foreground hover:text-foreground'
               )}
             >
-              全部 Notebook
+              {t('usage.allNotebooks')}
             </button>
             <button
               type="button"
@@ -98,7 +100,7 @@ export function UsageSummaryTab({
                   : 'text-secondary-foreground hover:text-foreground'
               )}
             >
-              当前 Notebook
+              {t('usage.currentNotebook')}
             </button>
           </div>
         </div>
@@ -113,14 +115,14 @@ export function UsageSummaryTab({
             className={cn('h-3 w-3', usageQuery.isFetching && 'animate-spin')}
             aria-hidden="true"
           />
-          刷新统计
+          {t('usage.refreshStats')}
         </Button>
       </div>
 
       {usageQuery.isLoading ? (
         <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          正在汇总本地 Token 与费用日志...
+          {t('usage.loading')}
         </div>
       ) : summary ? (
         <>
@@ -138,13 +140,13 @@ export function UsageSummaryTab({
               </div>
             </div>
             <div className="rounded-lg border border-border bg-canvas/60 px-3 py-2.5">
-              <div className="text-[12px] text-muted-foreground">总计 Tokens</div>
+              <div className="text-[12px] text-muted-foreground">{t('usage.totalTokens')}</div>
               <div className="mt-1 font-mono text-base font-bold text-foreground tabular-nums">
                 {formatTokenCount(grandTotal)}
               </div>
             </div>
             <div className="rounded-lg border border-accent/30 bg-accent-soft/50 px-3 py-2.5">
-              <div className="text-[12px] text-accent">预估总费用</div>
+              <div className="text-[12px] text-accent">{t('usage.estimatedCost')}</div>
               <div className="mt-1 font-mono text-base font-bold text-accent tabular-nums">
                 ${summary.estimated_cost_usd.toFixed(4)}
               </div>
@@ -154,23 +156,23 @@ export function UsageSummaryTab({
           <div className="rounded-lg border border-border bg-canvas/50 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-foreground">
-                按模型厂商消耗分布（降序）
+                {t('usage.providerBreakdown')}
               </span>
               <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-sm bg-accent" aria-hidden="true" />
-                  Prompt 输入
+                  {t('usage.promptInput')}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="h-2 w-2 rounded-sm bg-emerald-500" aria-hidden="true" />
-                  Completion 输出
+                  {t('usage.completionOutput')}
                 </span>
               </div>
             </div>
 
             {sortedProviders.length === 0 ? (
               <div className="rounded-md border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                所选时间范围内暂无模型调用记录
+                {t('usage.noRecords')}
               </div>
             ) : (
               <>
@@ -232,10 +234,10 @@ export function UsageSummaryTab({
                   <table className="w-full border-collapse text-[12.5px]">
                     <thead>
                       <tr className="border-b border-border bg-sidebar/70 text-left text-muted-foreground">
-                        <th className="px-2.5 py-1.5 font-medium">厂商</th>
+                        <th className="px-2.5 py-1.5 font-medium">{t('usage.colVendor')}</th>
                         <th className="px-2.5 py-1.5 text-right font-medium">Prompt Tokens</th>
                         <th className="px-2.5 py-1.5 text-right font-medium">Completion Tokens</th>
-                        <th className="px-2.5 py-1.5 text-right font-medium">预估费用 (USD)</th>
+                        <th className="px-2.5 py-1.5 text-right font-medium">{t('usage.colCost')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -265,9 +267,7 @@ export function UsageSummaryTab({
               </>
             )}
 
-            <p className="text-[12px] text-muted-foreground">
-              统计本地全部 AI 对话、严苛核查与 Studio 产物的 Token 消耗及参考费用估算。
-            </p>
+            <p className="text-[12px] text-muted-foreground">{t('usage.footerNote')}</p>
           </div>
         </>
       ) : null}

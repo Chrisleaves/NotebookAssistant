@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { CitationObject, StudioArtifactType, StudioCitation, TreeZone } from '@/api/types';
+import type { StudioVisualKind } from '@/components/StudioKindIcon';
 import { getExtension } from '@/lib/utils';
 
 export interface WorkbenchTab {
@@ -12,6 +13,7 @@ export interface WorkbenchTab {
   kind?: 'document' | 'studio' | 'graph';
   dirty?: boolean;
   studioType?: StudioArtifactType;
+  studioVisualKind?: StudioVisualKind;
   artifactId?: string;
 }
 

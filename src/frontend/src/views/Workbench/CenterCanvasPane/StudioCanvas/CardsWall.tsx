@@ -26,6 +26,7 @@ import {
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { StudioKindIcon } from '@/components/StudioKindIcon';
+import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -95,13 +96,8 @@ function gradeQuizItem(item: CardItem, userAnswer: string[] | string | undefined
   return expected.some((ans) => normalizeTextAnswer(ans) === normTyped);
 }
 
-const QUIZ_TYPE_LABEL: Record<QuizQuestionType, string> = {
-  single_choice: '单选题',
-  multiple_choice: '多选题',
-  fill_blank: '填空题',
-};
-
 export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const openDocumentTab = useWorkbenchStore.getState().openDocumentTab;
   const streamState = useStudioStore(
@@ -336,7 +332,9 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
             {cardsData?.title || (isQuizMode ? '问答自测' : '概念知识卡')}
           </span>
           <Badge variant="neutral" className="font-mono tabular-nums">
-            {allItems.length} {isQuizMode ? '题' : '张'}
+            {isQuizMode
+              ? t('studio.quizCountUnit', { count: allItems.length })
+              : t('studio.cardCountUnit', { count: allItems.length })}
           </Badge>
         </div>
 
@@ -365,7 +363,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
               ) : (
                 <BookmarkPlus className="h-3 w-3" aria-hidden="true" />
               )}
-              转存 Notes
+              {t('studio.promoteNotes')}
             </Button>
           )}
         </div>
@@ -413,12 +411,17 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent/35 bg-accent-soft/55 px-5 py-3.5 shadow-subtle"
                   >
                     <div className="flex items-baseline gap-3">
-                      <span className="text-[13px] font-medium text-accent">批改结果</span>
+                      <span className="text-[13px] font-medium text-accent">
+                        {t('studio.quizScoreTitle')}
+                      </span>
                       <span className="text-[1.6rem] font-bold tracking-tight text-foreground tabular-nums">
                         {quizScore.pct}%
                       </span>
                       <span className="text-[13.5px] text-secondary-foreground tabular-nums">
-                        答对 <strong className="text-foreground">{quizScore.correct}</strong> / {quizScore.total} 题
+                        {t('studio.quizScoreSummary', {
+                          correct: quizScore.correct,
+                          total: quizScore.total,
+                        })}
                       </span>
                     </div>
                     <Button
@@ -428,7 +431,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       onClick={handleRetryQuiz}
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      重新作答
+                      {t('studio.quizRetry')}
                     </Button>
                   </div>
                 )}
@@ -450,10 +453,14 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded-lg bg-accent-soft px-2 font-mono text-[12.5px] font-bold text-accent tabular-nums">
-                        第 {safeQuizIdx + 1} 题
+                        {t('studio.quizQuestionNo', { index: safeQuizIdx + 1 })}
                       </span>
                       <Badge variant="neutral" className="shrink-0 whitespace-nowrap">
-                        {QUIZ_TYPE_LABEL[qType]}
+                        {qType === 'single_choice'
+                          ? t('studio.quizSingle')
+                          : qType === 'multiple_choice'
+                            ? t('studio.quizMultiple')
+                            : t('studio.quizFill')}
                       </Badge>
                       {item.title && item.title !== item.front && (
                         <span className="text-[13px] font-medium text-muted-foreground">
@@ -475,12 +482,12 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                         {isCorrect ? (
                           <>
                             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            回答正确
+                            {t('studio.quizCorrect')}
                           </>
                         ) : (
                           <>
                             <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                            回答错误
+                            {t('studio.quizWrong')}
                           </>
                         )}
                       </span>
@@ -500,7 +507,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                         disabled={quizSubmitted}
                         value={typeof userVal === 'string' ? userVal : ''}
                         onChange={(e) => handleFillBlankChange(item.id, e.target.value)}
-                        placeholder="请输入你的答案..."
+                        placeholder={t('studio.quizFillPlaceholder')}
                         className={cn(
                           'max-w-lg text-[15px]',
                           quizSubmitted &&
@@ -586,7 +593,9 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       data-testid="quiz-explanation-box"
                       className="rounded-xl border border-border/80 bg-canvas/80 p-4 space-y-3"
                     >
-                      <div className="text-[14px] font-semibold text-accent">溯源解析</div>
+                      <div className="text-[14px] font-semibold text-accent">
+                        {t('studio.quizExplanation')}
+                      </div>
                       <p className="text-[1rem] leading-[1.85] text-foreground">
                         {item.back}
                       </p>
@@ -684,7 +693,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       className="px-8 shadow-subtle"
                     >
                       <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                      提交判分（{quizAnsweredCount} / {allItems.length}）
+                      {t('studio.quizSubmit')}（{quizAnsweredCount} / {allItems.length}）
                     </Button>
                   )}
                 </div>
@@ -736,7 +745,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     <div className="flashcard-face flex flex-col justify-between rounded-2xl border border-border bg-elevated p-7 sm:p-8 shadow-popover">
                       <div className="flex items-center justify-between">
                         <span className="rounded-full bg-accent-soft px-3 py-1 text-[12px] font-semibold text-accent">
-                          概念正面
+                          {t('studio.cardFrontLabel')}
                         </span>
                         <span className="font-mono text-[12.5px] text-muted-foreground tabular-nums">
                           {safeIdx + 1} / {allItems.length}
@@ -757,7 +766,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       <div className="flex items-center justify-center">
                         <span className="inline-flex items-center gap-1.5 text-[12.5px] text-accent/90">
                           <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          点击卡片或按 Space 翻看解析
+                          {t('studio.cardFlipHint')}
                         </span>
                       </div>
                     </div>
@@ -766,7 +775,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                     <div className="flashcard-face flashcard-back flex flex-col justify-between rounded-2xl border border-accent/45 bg-elevated p-7 sm:p-8 shadow-popover">
                       <div className="flex items-center justify-between gap-2">
                         <span className="rounded-full bg-grounding-zeroloss-bg px-3 py-1 text-[12px] font-semibold text-grounding-zeroloss">
-                          溯源解析
+                          {t('studio.quizExplanation')}
                         </span>
                         <span className="truncate text-[13px] font-medium text-muted-foreground">
                           {currentCard.title}
@@ -786,7 +795,9 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                             <StudioCitationChip key={`${currentCard.id}-c-${ci}`} citation={c} />
                           ))}
                         </div>
-                        <span className="text-[12px] text-muted-foreground">点击翻回正面</span>
+                        <span className="text-[12px] text-muted-foreground">
+                          {t('studio.cardFlipBackHint')}
+                        </span>
                       </div>
                     </div>
                   </div>

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { FontScaleMode, ThemeMode } from '@/api/types';
+import type { FontFamilyId, FontScaleMode, LanguageCode, ThemeMode } from '@/api/types';
+import { applyFontFamilyToDom, DEFAULT_FONT_FAMILY, isValidFontFamily } from '@/lib/fonts';
 
 export type AppSettingsTabKey = 'general' | 'grounding';
 export type ModelSettingsTabKey = 'models' | 'slots' | 'usage';
@@ -60,6 +61,8 @@ interface AppState {
   activeNotebookId: string | null;
   theme: ThemeMode;
   fontScale: FontScaleMode;
+  fontFamily: FontFamilyId;
+  language: LanguageCode;
   appSettingsOpen: boolean;
   appSettingsInitialTab: AppSettingsTabKey;
   modelSettingsOpen: boolean;
@@ -84,6 +87,8 @@ interface AppState {
   clearRecentlyReturnedNotebook: () => void;
   setTheme: (theme: ThemeMode) => void;
   setFontScale: (fontScale: FontScaleMode) => void;
+  setFontFamily: (fontFamily: FontFamilyId) => void;
+  setLanguage: (language: LanguageCode) => void;
   openAppSettings: (tab?: AppSettingsTabKey) => void;
   setAppSettingsOpen: (open: boolean) => void;
   openModelSettings: (tab?: ModelSettingsTabKey) => void;
@@ -118,6 +123,11 @@ export function applyFontScaleToDom(fontScale: FontScaleMode): void {
   document.documentElement.setAttribute('data-font-scale', fontScale);
 }
 
+export function applyLanguageToDom(language: LanguageCode): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('lang', language);
+}
+
 const initialStoredTheme = (): ThemeMode => {
   if (typeof window === 'undefined') return 'light';
   const saved = window.localStorage.getItem('na_theme');
@@ -132,10 +142,26 @@ const initialStoredFontScale = (): FontScaleMode => {
   return 'comfortable';
 };
 
+const initialStoredFontFamily = (): FontFamilyId => {
+  if (typeof window === 'undefined') return DEFAULT_FONT_FAMILY;
+  const saved = window.localStorage.getItem('na_font_family');
+  if (isValidFontFamily(saved)) return saved;
+  return DEFAULT_FONT_FAMILY;
+};
+
+const initialStoredLanguage = (): LanguageCode => {
+  if (typeof window === 'undefined') return 'zh-CN';
+  const saved = window.localStorage.getItem('na_locale');
+  if (saved === 'zh-CN' || saved === 'zh-TW' || saved === 'en' || saved === 'ja') return saved;
+  return 'zh-CN';
+};
+
 export const useAppStore = create<AppState>((set) => ({
   activeNotebookId: null,
   theme: initialStoredTheme(),
   fontScale: initialStoredFontScale(),
+  fontFamily: initialStoredFontFamily(),
+  language: initialStoredLanguage(),
   appSettingsOpen: false,
   appSettingsInitialTab: 'general',
   modelSettingsOpen: false,
@@ -291,6 +317,22 @@ export const useAppStore = create<AppState>((set) => ({
     }
     applyFontScaleToDom(fontScale);
     set({ fontScale });
+  },
+
+  setFontFamily: (fontFamily) => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('na_font_family', fontFamily);
+    }
+    applyFontFamilyToDom(fontFamily);
+    set({ fontFamily });
+  },
+
+  setLanguage: (language) => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('na_locale', language);
+    }
+    applyLanguageToDom(language);
+    set({ language });
   },
 
   openAppSettings: (tab = 'general') =>

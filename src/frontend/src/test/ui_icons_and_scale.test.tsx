@@ -164,6 +164,45 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     });
     fireEvent.click(stdBtn);
     expect(document.documentElement.dataset.fontScale).toBe('standard');
+
+    // 10-font family picker: verify all 10 options exist and switch live to Noto Sans SC (Google Fonts)
+    const fontGroup = within(modal).getByTestId('app-font-family-group');
+    expect(within(fontGroup).getAllByRole('radio')).toHaveLength(10);
+    const notoBtn = within(fontGroup).getByTestId('font-family-noto-sans');
+    fireEvent.click(notoBtn);
+    expect(notoBtn).toHaveAttribute('aria-checked', 'true');
+    expect(document.documentElement.dataset.fontFamily).toBe('noto-sans');
+    expect(window.localStorage.getItem('na_font_family')).toBe('noto-sans');
+    expect(document.getElementById('na-gfont-noto-sans')).toBeInTheDocument();
+
+    // 4-language picker: verify zh-CN / zh-TW / en / ja switch live and translate modal labels
+    const langGroup = within(modal).getByTestId('app-language-group');
+    expect(within(langGroup).getAllByRole('radio')).toHaveLength(4);
+    fireEvent.click(within(langGroup).getByTestId('lang-option-en'));
+    expect(document.documentElement.lang).toBe('en');
+    expect(window.localStorage.getItem('na_locale')).toBe('en');
+    expect(within(modal).getByText('App Settings')).toBeInTheDocument();
+
+    // Persist font_family + language to mock backend
+    fireEvent.click(within(modal).getByRole('button', { name: 'Save Settings' }));
+    await waitFor(async () => {
+      const saved = await mockAdapter.getSettings();
+      expect(saved.font_family).toBe('noto-sans');
+      expect(saved.language).toBe('en');
+    });
+
+    // Switch to Japanese and Traditional Chinese, then reset back to zh-CN / songti so sibling tests stay clean
+    fireEvent.click(within(langGroup).getByTestId('lang-option-ja'));
+    expect(within(modal).getByText('アプリ設定')).toBeInTheDocument();
+    fireEvent.click(within(langGroup).getByTestId('lang-option-zh-TW'));
+    expect(within(modal).getByText('應用程式設定')).toBeInTheDocument();
+    fireEvent.click(within(langGroup).getByTestId('lang-option-zh-CN'));
+    fireEvent.click(within(fontGroup).getByTestId('font-family-songti'));
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.documentElement.dataset.fontFamily).toBe('songti');
+    // Local workspace root section and clutter hints are removed from AppSettingsModal
+    expect(within(modal).queryByLabelText(/工作区根目录/)).not.toBeInTheDocument();
+    expect(within(modal).queryByText(/切换后立即生效/)).not.toBeInTheDocument();
   });
 
   it('renders streamlined PPTX viewer without clutter controls and shows explicit render-failed state when unavailable', async () => {
@@ -268,16 +307,19 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     });
     unmountComposer();
 
-    // 2. Greetings library has 15 time-aware warm phrases (5 morning / 5 afternoon / 5 evening)
-    expect(MORNING_GREETINGS).toHaveLength(5);
-    expect(AFTERNOON_GREETINGS).toHaveLength(5);
-    expect(EVENING_GREETINGS).toHaveLength(5);
+    // 2. Greetings library has 24 time-aware warm phrases (8 morning / 8 afternoon / 8 evening)
+    expect(MORNING_GREETINGS).toHaveLength(8);
+    expect(AFTERNOON_GREETINGS).toHaveLength(8);
+    expect(EVENING_GREETINGS).toHaveLength(8);
     expect(getGreetingPeriod(new Date(2026, 0, 1, 8, 30))).toBe('morning');
     expect(getGreetingPeriod(new Date(2026, 0, 1, 14, 30))).toBe('afternoon');
     expect(getGreetingPeriod(new Date(2026, 0, 1, 21, 30))).toBe('evening');
     expect(MORNING_GREETINGS).toContain(pickTimeGreeting(new Date(2026, 0, 1, 9, 0)));
     expect(AFTERNOON_GREETINGS).toContain(pickTimeGreeting(new Date(2026, 0, 1, 15, 0)));
     expect(EVENING_GREETINGS).toContain(pickTimeGreeting(new Date(2026, 0, 1, 22, 0)));
+    // Localized greetings return Japanese / English phrases cleanly
+    expect(pickTimeGreeting(new Date(2026, 0, 1, 15, 0), undefined, 'ja')).toMatch(/[ぁ-んァ-ン]/);
+    expect(pickTimeGreeting(new Date(2026, 0, 1, 9, 0), undefined, 'en')).toMatch(/[A-Za-z]/);
 
     // 3. BluePixelCatMascot (Claude Code 8-bit pixel style) idle (bare cat) & AiThinkingStage (puts on pixel graduation cap)
     const { unmount: unmountIdle } = render(<BlueRobotMascot mode="idle" />);
@@ -401,7 +443,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
       stats: { source_count: 2, note_count: 1, studio_count: 1 },
     };
 
-    // 1. WorkbenchTopBar header uses z-30 so inline global search dropdown paints above Workbench panes
+    // 1. WorkbenchTopBar header uses z-30, places App Settings + Theme on left right of switcher, and AI设置 with visible label on right
     const qc = makeQueryClient();
     const { container: topbarContainer, unmount: unmountTopbar } = render(
       <QueryClientProvider client={qc}>
@@ -410,6 +452,15 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     );
     const header = topbarContainer.querySelector('header');
     expect(header?.className).toContain('z-30');
+    const wbButtons = Array.from(header!.querySelectorAll('button'));
+    const wbLabels = wbButtons.map((b) => b.getAttribute('aria-label') || b.textContent?.trim());
+    const idxSettings = wbLabels.indexOf('应用设置');
+    const idxTheme = wbLabels.findIndex((l) => l === '切换深色模式' || l === '切换浅色模式');
+    const idxAi = wbLabels.indexOf('AI设置');
+    expect(idxSettings).toBeGreaterThan(0);
+    expect(idxTheme).toBe(idxSettings + 1);
+    expect(idxAi).toBeGreaterThan(idxTheme);
+    expect(wbButtons[idxAi]?.textContent).toContain('AI设置');
     unmountTopbar();
 
     // 2. NotebookCard renders +2 overflow pill for >6 tags & ignores Enter pressed on nested More button
@@ -453,7 +504,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     });
   });
 
-  it('renders single-bar frameless HomeHeader version popover, icon-only swapped controls, and rounded desktop WindowControls', () => {
+  it('renders single-bar frameless HomeHeader version popover, left settings/theme + right labeled AI设置, and rounded desktop WindowControls', () => {
     const qc = makeQueryClient();
     const { container, unmount } = render(
       <QueryClientProvider client={qc}>
@@ -462,15 +513,17 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     );
     const header = container.querySelector('header');
     expect(header).toHaveAttribute('data-tauri-drag-region');
-    const leftButtons = Array.from(header!.querySelectorAll('button')).map((b) =>
-      b.getAttribute('aria-label')
-    );
-    expect(leftButtons.slice(0, 4)).toEqual([
+    const allButtons = Array.from(header!.querySelectorAll('button'));
+    const btnLabels = allButtons.map((b) => b.getAttribute('aria-label'));
+    expect(btnLabels.slice(0, 3)).toEqual([
       'NotebookAssistant 版本信息',
       '应用设置',
-      'AI设置',
       '切换深色模式',
     ]);
+    // AI设置 sits on the right side with visible text label
+    const aiBtn = allButtons.find((b) => b.getAttribute('aria-label') === 'AI设置');
+    expect(aiBtn).toBeDefined();
+    expect(aiBtn!.textContent).toContain('AI设置');
 
     // Clicking NA brand icon smoothly expands the version popover without redundant subtitle
     const trigger = screen.getByTestId('brand-version-trigger');
@@ -478,7 +531,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(popover).toHaveAttribute('data-state', 'closed');
     fireEvent.click(trigger);
     expect(popover).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent(/^v\d+\.\d+\.\d+/);
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.0.12');
     expect(popover).not.toHaveTextContent('本地优先 · 知识工程工作台');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(popover).toHaveAttribute('data-state', 'closed');

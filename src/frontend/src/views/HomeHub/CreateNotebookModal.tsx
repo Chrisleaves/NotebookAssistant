@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { pushToast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 
 interface CreateNotebookModalProps {
   open: boolean;
@@ -40,6 +41,7 @@ export function CreateNotebookModal({
   onCreate,
   onUpdate,
 }: CreateNotebookModalProps) {
+  const { t } = useI18n();
   const isEdit = Boolean(editingNotebook);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -123,7 +125,7 @@ export function CreateNotebookModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg" data-testid="create-notebook-modal">
         <DialogHeader>
-          <DialogTitle>{isEdit ? '编辑笔记本' : '新建笔记本'}</DialogTitle>
+          <DialogTitle>{isEdit ? t('nbModal.editTitle') : t('nbModal.createTitle')}</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -155,10 +157,10 @@ export function CreateNotebookModal({
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[1.02rem] font-bold text-foreground drop-shadow-[0_1px_3px_rgba(255,255,255,0.85)] dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.45)]">
-                  {title.trim() || '未命名笔记本'}
+                  {title.trim() || t('nbModal.untitled')}
                 </div>
                 <div className="mt-0.5 text-[11.5px] text-secondary-foreground/90">
-                  封皮预览 · 浅色柔雾护眼呈现
+                  {t('nbModal.coverPreviewSub')}
                 </div>
               </div>
             </div>
@@ -169,12 +171,12 @@ export function CreateNotebookModal({
               htmlFor="create-notebook-title"
               className="mb-1 block text-xs font-medium text-foreground"
             >
-              笔记本标题 <span className="text-destructive">*</span>
+              {t('nbModal.nameLabel')} <span className="text-destructive">*</span>
             </label>
             <Input
               id="create-notebook-title"
               autoFocus
-              placeholder="例如：分布式存储架构调研"
+              placeholder={t('nbModal.namePlaceholder')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -185,19 +187,21 @@ export function CreateNotebookModal({
               htmlFor="create-notebook-desc"
               className="mb-1 block text-xs font-medium text-foreground"
             >
-              简介说明
+              {t('nbModal.descLabel')}
             </label>
             <Textarea
               id="create-notebook-desc"
               rows={2}
-              placeholder="记录该笔记本的研究主题、核心资料范围或产出目标..."
+              placeholder={t('nbModal.descPlaceholder')}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-foreground">图标</label>
+            <label className="mb-1.5 block text-xs font-medium text-foreground">
+              {t('nbModal.iconLabel')}
+            </label>
             <div className="flex flex-wrap gap-2">
               {NOTEBOOK_ICONS.map((item) => {
                 const Icon = item.icon;
@@ -226,10 +230,7 @@ export function CreateNotebookModal({
           {/* Scenic Cover Selector (5 Default Landscapes + Custom Upload) */}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-xs font-medium text-foreground">笔记本封皮</label>
-              <span className="text-[11.5px] text-muted-foreground">
-                支持默认风景或上传自定义图片
-              </span>
+              <label className="text-xs font-medium text-foreground">{t('nbModal.coverLabel')}</label>
             </div>
             <input
               ref={fileInputRef}
@@ -267,7 +268,15 @@ export function CreateNotebookModal({
                       className="absolute inset-0 bg-gradient-to-t from-white/75 via-white/15 to-transparent dark:from-[#162027]/75 dark:via-[#162027]/20"
                     />
                     <span className="absolute bottom-1 left-2 text-[11px] font-medium text-foreground">
-                      {preset.name}
+                      {preset.id === 'misty-sea'
+                        ? t('nbModal.coverMistySea')
+                        : preset.id === 'snowy-pines'
+                          ? t('nbModal.coverSnowyPines')
+                          : preset.id === 'bamboo-stream'
+                            ? t('nbModal.coverBambooStream')
+                            : preset.id === 'cloud-lake'
+                              ? t('nbModal.coverCloudLake')
+                              : t('nbModal.coverDawnMeadow')}
                     </span>
                     {active && (
                       <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-subtle">
@@ -305,7 +314,7 @@ export function CreateNotebookModal({
                     />
                     <span className="relative z-10 inline-flex items-center gap-1 rounded-full bg-elevated/90 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-subtle">
                       <ImagePlus className="h-3 w-3 text-accent" aria-hidden="true" />
-                      更换封皮
+                      {t('nbModal.changeCover')}
                     </span>
                     <span className="absolute right-1.5 top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-subtle">
                       <Check className="h-2.5 w-2.5" strokeWidth={2.5} aria-hidden="true" />
@@ -316,7 +325,7 @@ export function CreateNotebookModal({
                 ) : (
                   <>
                     <ImagePlus className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
-                    <span className="text-[11px] font-medium">自定义封皮</span>
+                    <span className="text-[11px] font-medium">{t('nbModal.uploadCover')}</span>
                   </>
                 )}
               </button>
@@ -328,11 +337,11 @@ export function CreateNotebookModal({
               htmlFor="create-notebook-tags"
               className="mb-1 block text-xs font-medium text-foreground"
             >
-              分类标签（逗号或空格分隔）
+              {t('nbModal.tagsLabel')}
             </label>
             <Input
               id="create-notebook-tags"
-              placeholder="架构, 论文, Q4"
+              placeholder={t('nbModal.tagsPlaceholder')}
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
             />
@@ -340,11 +349,11 @@ export function CreateNotebookModal({
 
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button type="submit" disabled={submitting || processingCover}>
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              {isEdit ? '保存修改' : '创建并进入'}
+              {isEdit ? t('nbModal.saveSubmit') : t('nbModal.createSubmit')}
             </Button>
           </DialogFooter>
         </form>

@@ -9,6 +9,7 @@ import {
   type NotebookTransitionState,
 } from '@/stores/useAppStore';
 import { InkMountainBackdrop, InkWashEmblem } from '@/components/InkMotifs';
+import { useI18n } from '@/i18n';
 
 function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
   const out: TreeFileNode[] = [];
@@ -288,13 +289,18 @@ function EnterTransitionSession({
   transition,
   preloadWorkbench,
 }: EnterTransitionSessionProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const commitNotebookTransitionMount = useAppStore((s) => s.commitNotebookTransitionMount);
   const setNotebookTransitionStage = useAppStore((s) => s.setNotebookTransitionStage);
   const finishNotebookTransition = useAppStore((s) => s.finishNotebookTransition);
 
   const [visualPhase, setVisualPhase] = useState<EnterVisualPhase>('initial');
-  const [statusLabel, setStatusLabel] = useState('正在打开工作台…');
+  const [statusPhase, setStatusPhase] = useState<'preparing' | 'loadingTree'>('preparing');
+  const statusLabel =
+    statusPhase === 'loadingTree'
+      ? t('transition.loadingTree')
+      : t('transition.preparingWorkbench');
 
   useEffect(() => {
     const snapshot = useAppStore.getState().notebookTransition;
@@ -360,7 +366,7 @@ function EnterTransitionSession({
         ]);
 
         if (cancelled || !tree) return;
-        setStatusLabel('正在载入目录与首篇资料…');
+        setStatusPhase('loadingTree');
 
         const sources = flattenFiles(tree.zones.sources);
         const notes = flattenFiles(tree.zones.notes);
@@ -459,7 +465,7 @@ function EnterTransitionSession({
       data-stage={transition.stage}
       data-visual-phase={visualPhase}
       aria-live="polite"
-      aria-label={`正在打开笔记本 ${transition.title}`}
+      aria-label={`${t('transition.opening')} ${transition.title}`}
       className={
         isRevealing
           ? 'pointer-events-none fixed inset-0 z-50 overflow-hidden'

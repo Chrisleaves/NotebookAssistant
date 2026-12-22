@@ -24,6 +24,7 @@ import { observeOnceInView } from '@/lib/lazyObserver';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -77,6 +78,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
   highlight,
   registerPageRef,
 }: PdfPageSlotProps) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -195,13 +197,15 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
           data-pdf-virtual-placeholder="true"
           className="flex h-full w-full flex-col items-center justify-center bg-[#FAF8F4] text-[#6B6760] select-none"
         >
-          <span className="font-mono text-[13px] tabular-nums">第 {pageNumber} 页</span>
+          <span className="font-mono text-[13px] tabular-nums">
+            {t('pdf.pageNo', { page: pageNumber })}
+          </span>
         </div>
       )}
 
       {/* Subtle Page Number Seal */}
       <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-md bg-black/55 px-2 py-0.5 font-mono text-[12px] text-white backdrop-blur-sm tabular-nums">
-        第 {pageNumber} 页
+        {t('pdf.pageNo', { page: pageNumber })}
       </span>
 
       {/* Whole-Page Citation Focus Seal (No fragmented word-level bbox boxes) */}
@@ -319,6 +323,7 @@ export function PdfCitationViewer({
   engineBadge = null,
   toolbarExtra,
 }: PdfCitationViewerProps) {
+  const { t } = useI18n();
   const isPptxMode = mode === 'pptx';
   const targetCitation = useWorkbenchStore((s) => s.targetCitation);
 
@@ -632,7 +637,7 @@ export function PdfCitationViewer({
           </span>
           {pageCount > 0 && (
             <Badge variant="neutral" className="hidden lg:inline-flex shrink-0 font-mono tabular-nums">
-              {isPptxMode ? `共 ${pageCount} 页幻灯片` : `共 ${pageCount} 页`}
+              {t('pdf.totalPages', { count: pageCount })}
             </Badge>
           )}
           {engineBadge && (
@@ -664,7 +669,7 @@ export function PdfCitationViewer({
               onClick={() => setShowOutline((v) => !v)}
             >
               <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{isPptxMode ? '幻灯片目录' : '页码/章节目录'}</span>
+              <span>{t('pdf.toc')}</span>
             </Button>
             <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
             <Button
@@ -672,11 +677,11 @@ export function PdfCitationViewer({
               size="xs"
               data-testid="pdf-fit-width-btn"
               aria-pressed={zoomMode === 'fit-width'}
-              title="自适应容器宽度"
+              title={t('pdf.fitWidth')}
               onClick={() => setZoomMode('fit-width')}
             >
               <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">自适应</span>
+              <span className="hidden md:inline">{t('pdf.fitWidth')}</span>
             </Button>
             <Button
               variant="ghost"

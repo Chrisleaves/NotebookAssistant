@@ -10,6 +10,7 @@ import {
   type VendorKey,
 } from '@/components/ModelSettingsModal/providerTemplates';
 import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
+import { useI18n } from '@/i18n';
 
 interface ProviderPickerStepProps {
   existingProviders: ProviderConfig[];
@@ -22,6 +23,7 @@ export function ProviderPickerStep({
   onBack,
   onSelectVendor,
 }: ProviderPickerStepProps) {
+  const { t } = useI18n();
   return (
     <div className="space-y-4" data-testid="provider-picker-step">
       {/* Breadcrumb Header */}
@@ -29,22 +31,28 @@ export function ProviderPickerStep({
         <div className="flex items-center gap-2">
           <Button size="xs" variant="ghost" onClick={onBack}>
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            返回已建列表
+            {t('aiSettings.backToList')}
           </Button>
           <span className="h-3.5 w-px bg-border" aria-hidden="true" />
           <span className="text-xs font-semibold text-foreground">
-            新建AI设置 · 步骤 1 / 2：选择模型厂商
+            {t('aiSettings.pickVendorTitle')}
           </span>
         </div>
         <span className="text-[12px] text-muted-foreground">
-          支持同一厂商新建多份配置（如不同计费套餐或国内/国际端点并存）
+          {t('aiSettings.multiVendorHint')}
         </span>
       </div>
 
       {/* Grouped Vendor Sections */}
       <div className="space-y-4">
         {VENDOR_SECTIONS.map((section) => {
-          const items = VENDOR_TEMPLATES.filter((t) => t.region === section.region);
+          const items = VENDOR_TEMPLATES.filter((tpl) => tpl.region === section.region);
+          const sectionTitle =
+            section.region === 'domestic'
+              ? t('aiSettings.domesticGroup')
+              : section.region === 'international'
+                ? t('aiSettings.internationalGroup')
+                : t('aiSettings.customGroup');
           return (
             <section
               key={section.region}
@@ -52,8 +60,7 @@ export function ProviderPickerStep({
               className="space-y-2.5"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-[0.88rem] font-semibold text-foreground">{section.title}</h3>
-                <span className="text-[12px] text-muted-foreground">{section.desc}</span>
+                <h3 className="text-[0.88rem] font-semibold text-foreground">{sectionTitle}</h3>
               </div>
 
               <div
@@ -104,7 +111,7 @@ export function ProviderPickerStep({
                         </span>
                         {existingCount > 0 && (
                           <Badge variant="neutral" className="shrink-0 text-[11.5px]">
-                            已有 {existingCount} 份配置
+                            {t('aiSettings.existingCount', { count: existingCount })}
                           </Badge>
                         )}
                       </div>

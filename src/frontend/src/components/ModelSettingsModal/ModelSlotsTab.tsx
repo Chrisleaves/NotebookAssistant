@@ -9,6 +9,7 @@ import {
   isLikelyEmbeddingModel,
   SLOT_META,
 } from '@/components/ModelSettingsModal/providerTemplates';
+import { useI18n } from '@/i18n';
 
 interface ModelSlotsTabProps {
   configuredProviders: ProviderConfig[];
@@ -33,6 +34,7 @@ export function ModelSlotsTab({
   onSaveSlots,
   onJumpToCreateModel,
 }: ModelSlotsTabProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
 
   const treeStatusQuery = useQuery({
@@ -69,14 +71,14 @@ export function ModelSlotsTab({
         className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-canvas/50 px-6 py-12 text-center space-y-3"
       >
         <div className="space-y-1 max-w-md">
-          <h3 className="text-sm font-semibold text-foreground">请先新建至少一份大模型配置</h3>
+          <h3 className="text-sm font-semibold text-foreground">{t('aiSettings.slotsEmptyTitle')}</h3>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            任务槽位仅从「已建模型」及其已启用模型中选择，避免绑定未配置密钥的无效厂商。
+            {t('aiSettings.slotsEmptyDesc')}
           </p>
         </div>
         <Button size="sm" onClick={onJumpToCreateModel}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          前往新建AI设置
+          {t('aiSettings.goCreateModel')}
         </Button>
       </div>
     );
@@ -85,20 +87,34 @@ export function ModelSlotsTab({
   return (
     <div className="space-y-3" data-testid="model-slots-tab">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-secondary-foreground">
-          按任务类型解耦绑定大模型，仅展示已建配置及其已启用模型。
-        </p>
+        <p className="text-xs text-secondary-foreground">{t('aiSettings.slotsHint')}</p>
         <Button size="xs" disabled={!dirty || saving} onClick={onSaveSlots}>
           {saving ? (
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
           ) : (
             <Save className="h-3 w-3" aria-hidden="true" />
           )}
-          保存槽位路由
+          {t('aiSettings.saveSlots')}
         </Button>
       </div>
 
       {SLOT_META.map((slotMeta) => {
+        const slotTitle =
+          slotMeta.key === 'chat'
+            ? t('aiSettings.slotChatTitle')
+            : slotMeta.key === 'reasoning'
+              ? t('aiSettings.slotReasoningTitle')
+              : slotMeta.key === 'vision'
+                ? t('aiSettings.slotVisionTitle')
+                : t('aiSettings.slotEmbeddingTitle');
+        const slotDesc =
+          slotMeta.key === 'chat'
+            ? t('aiSettings.slotChatDesc')
+            : slotMeta.key === 'reasoning'
+              ? t('aiSettings.slotReasoningDesc')
+              : slotMeta.key === 'vision'
+                ? t('aiSettings.slotVisionDesc')
+                : t('aiSettings.slotEmbeddingDesc');
         const current = slots[slotMeta.key];
         const activeProvider = configuredProviders.find((p) => p.id === current?.provider_id);
         const availableModels = activeProvider?.models || [];
@@ -115,16 +131,16 @@ export function ModelSlotsTab({
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-semibold text-foreground">{slotMeta.title}</div>
-                <div className="text-[12px] text-muted-foreground">{slotMeta.desc}</div>
+                <div className="text-xs font-semibold text-foreground">{slotTitle}</div>
+                <div className="text-[12px] text-muted-foreground">{slotDesc}</div>
               </div>
-              {slotMeta.optional && <Badge variant="neutral">可选</Badge>}
+              {slotMeta.optional && <Badge variant="neutral">{t('aiSettings.optional')}</Badge>}
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[12px] text-muted-foreground">
-                  已建大模型配置
+                  {t('aiSettings.configuredProviderLabel')}
                 </label>
                 <select
                   aria-label={`${slotMeta.title} 厂商`}
@@ -151,7 +167,9 @@ export function ModelSlotsTab({
                   }}
                 >
                   <option value="">
-                    {slotMeta.optional ? '不启用 (null)' : '请选择已建大模型'}
+                    {slotMeta.optional
+                      ? t('aiSettings.disabledNull')
+                      : t('aiSettings.selectConfiguredModel')}
                   </option>
                   {configuredProviders.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -161,14 +179,14 @@ export function ModelSlotsTab({
                 </select>
                 {hasMissingProvider && (
                   <p className="mt-1 text-[12px] text-amber-600 dark:text-amber-400">
-                    原绑定厂商未配置密钥，请从上方已建模型中重新选择。
+                    {t('aiSettings.missingProviderWarn')}
                   </p>
                 )}
               </div>
 
               <div>
                 <label className="mb-1 block text-[12px] text-muted-foreground">
-                  模型 Model
+                  {t('aiSettings.modelLabel')}
                 </label>
                 <select
                   aria-label={`${slotMeta.title} 模型`}
@@ -183,7 +201,7 @@ export function ModelSlotsTab({
                     });
                   }}
                 >
-                  {!activeProvider && <option value="">未启用</option>}
+                  {!activeProvider && <option value="">{t('aiSettings.disabledLabel')}</option>}
                   {activeProvider && availableModels.length === 0 && !current?.model && (
                     <option value="">请先在「已建模型」编辑并启用模型</option>
                   )}

@@ -19,6 +19,27 @@
         } else {
           document.documentElement.setAttribute('data-font-scale', 'comfortable');
         }
+        var __ff = localStorage.getItem('na_font_family');
+        var __fontMap = {
+          songti: "'Songti SC', 'STSong', 'SimSun', 'NSimSun', 'Noto Serif SC', Georgia, serif",
+          'noto-sans': "'Noto Sans SC', 'Noto Sans TC', 'Noto Sans JP', 'PingFang SC', 'Microsoft YaHei UI', sans-serif",
+          'noto-serif': "'Noto Serif SC', 'Noto Serif TC', 'Noto Serif JP', 'Songti SC', 'SimSun', Georgia, serif",
+          yahei: "'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif",
+          heiti: "'PingFang SC', 'Hiragino Sans GB', 'SimHei', 'Microsoft YaHei', sans-serif",
+          kaiti: "'Kaiti SC', 'STKaiti', 'KaiTi', 'BiauKai', 'DFKai-SB', Georgia, serif",
+          fangsong: "'FangSong', 'STFangsong', 'FangSong_GB2312', 'Noto Serif SC', Georgia, serif",
+          'lxgw-wenkai': "'LXGW WenKai', 'Kaiti SC', 'KaiTi', 'STKaiti', Georgia, serif",
+          inter: "'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif",
+          roboto: "'Roboto', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif"
+        };
+        if (__ff && __fontMap[__ff]) {
+          document.documentElement.setAttribute('data-font-family', __ff);
+          document.documentElement.style.setProperty('--font-sans', __fontMap[__ff]);
+        }
+        var __lang = localStorage.getItem('na_locale');
+        if (__lang === 'zh-CN' || __lang === 'zh-TW' || __lang === 'en' || __lang === 'ja') {
+          document.documentElement.setAttribute('lang', __lang);
+        }
       } catch (e) {}
     </script>
     <style id="na-splash-css">

@@ -9,6 +9,7 @@ import {
 } from '@/api/endpoints/notebooks';
 import type { NotebookSummary } from '@/api/types';
 import { useAppStore, type OpenNotebookTransitionMeta } from '@/stores/useAppStore';
+import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { useStudioStore } from '@/stores/useStudioStore';
@@ -32,6 +33,7 @@ import { pushToast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 
 export function HomeHub() {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const openNotebook = useAppStore((s) => s.openNotebook);
   const resetWorkbench = useWorkbenchStore.getState().resetForNotebook;
@@ -150,7 +152,7 @@ export function HomeHub() {
                 Notebook Assistant
               </h1>
               <p className="mt-2 max-w-xl text-[0.98rem] leading-relaxed text-secondary-foreground">
-                开启你的笔记之旅吧，我将协助你完成你的任务！
+                {t('home.subtitle')}
               </p>
               <Button
                 size="md"
@@ -162,7 +164,7 @@ export function HomeHub() {
                 className="mt-5 px-5 shadow-subtle"
               >
                 <Plus className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
-                新建笔记本
+                {t('home.newNotebook')}
               </Button>
             </div>
           </div>
@@ -174,7 +176,7 @@ export function HomeHub() {
                 <>
                   <span className="inline-flex items-center gap-1.5 pr-1 text-[0.94rem] font-medium text-secondary-foreground">
                     <Bookmark className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden="true" />
-                    标签
+                    {t('home.tagsLabel')}
                   </span>
                   <button
                     type="button"
@@ -186,7 +188,7 @@ export function HomeHub() {
                         : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
                     )}
                   >
-                    全部
+                    {t('common.all')}
                   </button>
                   {allTags.map((tag) => (
                     <button
@@ -218,7 +220,7 @@ export function HomeHub() {
                 <Input
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="筛选当前列表..."
+                  placeholder={t('home.filterPlaceholder')}
                   className="pl-9 text-[0.9rem]"
                 />
               </div>
@@ -232,7 +234,7 @@ export function HomeHub() {
                 }}
               >
                 <Archive className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-                {showArchived ? '查看活跃本' : '查看已归档'}
+                {showArchived ? t('home.backToActive') : t('home.viewArchived')}
               </Button>
             </div>
           </div>
@@ -285,9 +287,9 @@ export function HomeHub() {
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>移除笔记本「{deletingNotebook?.title}」</DialogTitle>
+            <DialogTitle>{t('home.deleteTitle', { title: deletingNotebook?.title ?? '' })}</DialogTitle>
             <DialogDescription>
-              默认仅从应用注册表移除，保留硬盘上的所有原始文档与 Markdown 笔记文件。
+              {t('home.deleteDesc')}
             </DialogDescription>
           </DialogHeader>
 
@@ -300,7 +302,7 @@ export function HomeHub() {
               />
               <div>
                 <div className="font-medium text-foreground">
-                  同时将托管目录移入 Windows 回收站
+                  {t('home.deleteWithFiles')}
                 </div>
                 <div className="mt-1 font-mono text-[12px] text-muted-foreground">
                   {deletingNotebook.root_path}
@@ -311,7 +313,7 @@ export function HomeHub() {
 
           <DialogFooter>
             <Button variant="ghost" onClick={() => setDeletingNotebook(null)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -321,7 +323,7 @@ export function HomeHub() {
                 deleteMutation.mutate({ id: deletingNotebook.id, withFiles: deleteFiles })
               }
             >
-              确认移除
+              {t('home.confirmRemove')}
             </Button>
           </DialogFooter>
         </DialogContent>

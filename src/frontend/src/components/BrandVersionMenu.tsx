@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
 import { useAppStore } from '@/stores/useAppStore';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-export const APP_DISPLAY_VERSION = 'v0.0.11';
+export const APP_DISPLAY_VERSION = 'v0.0.12';
 
 export function BrandVersionMenu() {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const backendStatus = useAppStore((s) => s.backendStatus);
@@ -39,7 +41,7 @@ export function BrandVersionMenu() {
         aria-label="NotebookAssistant 版本信息"
         aria-expanded={open}
         aria-haspopup="dialog"
-        title="查看应用版本"
+        title={t('nav.versionCardTitle')}
         onClick={() => setOpen((v) => !v)}
         className={cn(
           'group inline-flex h-8 items-center gap-1 rounded-lg px-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -81,7 +83,7 @@ export function BrandVersionMenu() {
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border/80 bg-sidebar/75 px-3 py-2 text-[12.5px]">
-              <span className="text-secondary-foreground">当前版本</span>
+              <span className="text-secondary-foreground">{t('nav.currentVersion')}</span>
               <span
                 data-testid="app-version-badge"
                 className="rounded-md bg-accent-soft px-2 py-0.5 font-mono text-[12px] font-semibold text-accent tabular-nums"
@@ -102,11 +104,12 @@ export function BrandVersionMenu() {
                         : 'bg-warning'
                   )}
                 />
+                {t('nav.localService')} ·{' '}
                 {backendStatus === 'ready'
-                  ? '本地服务已连接'
+                  ? t('nav.serviceReady')
                   : backendStatus === 'offline'
-                    ? '离线浏览模式'
-                    : '正在连接服务...'}
+                    ? t('nav.serviceOffline')
+                    : t('nav.serviceConnecting')}
               </span>
               <span className="font-mono text-[11.5px] opacity-80">Windows</span>
             </div>

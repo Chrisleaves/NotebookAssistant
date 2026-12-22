@@ -43,6 +43,7 @@ import {
 } from '@/components/ui/dialog';
 import { pushToast } from '@/components/ui/toast';
 import { cn, formatTokenCount } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 
 interface ProjectTreeProps {
   notebookId: string;
@@ -70,6 +71,7 @@ export const ProjectTree = memo(function ProjectTree({
   nativeDragOver = false,
   nativeImporting = false,
 }: ProjectTreeProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const { selectedSourceIds, totalTokens } = useScopeStore(
     useShallow((s) => ({
@@ -413,7 +415,7 @@ export const ProjectTree = memo(function ProjectTree({
       {/* Top Action Bar */}
       <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
         <span className="min-w-0 truncate whitespace-nowrap text-[0.86rem] font-semibold tracking-wide text-secondary-foreground">
-          工程目录树
+          {t('tree.title')}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">
           <Button
@@ -504,7 +506,7 @@ export const ProjectTree = memo(function ProjectTree({
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span className="truncate whitespace-nowrap">Sources 来源</span>
+                  <span className="truncate whitespace-nowrap">{t('tree.sources')}</span>
                   <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground tabular-nums">
                     ({selectedSourceIds.length}/{allSourceFiles.length})
                   </span>
@@ -515,7 +517,7 @@ export const ProjectTree = memo(function ProjectTree({
                     onClick={handleToggleAllSources}
                     className="shrink-0 whitespace-nowrap text-[0.82rem] font-medium text-accent hover:underline cursor-pointer"
                   >
-                    {allSourcesChecked ? '全不选' : '全选'}
+                    {allSourcesChecked ? t('tree.clearAll') : t('tree.selectAll')}
                   </button>
                 )}
               </div>
@@ -555,7 +557,7 @@ export const ProjectTree = memo(function ProjectTree({
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span className="truncate whitespace-nowrap">Notes 双链笔记</span>
+                  <span className="truncate whitespace-nowrap">{t('tree.notes')}</span>
                 </button>
                 <button
                   type="button"
@@ -565,7 +567,7 @@ export const ProjectTree = memo(function ProjectTree({
                   }}
                   className="shrink-0 whitespace-nowrap text-[0.82rem] font-medium text-accent hover:underline cursor-pointer"
                 >
-                  + 新建
+                  {t('tree.newNote')}
                 </button>
               </div>
               {zoneOpen.notes && (
@@ -573,7 +575,7 @@ export const ProjectTree = memo(function ProjectTree({
                   {tree && tree.zones.notes.length > 0 ? (
                     renderNodes(tree.zones.notes)
                   ) : (
-                    <p className="px-4 py-2 text-[12.5px] text-muted-foreground">暂无 Markdown 笔记</p>
+                    <p className="px-4 py-2 text-[12.5px] text-muted-foreground">{t('tree.noNotes')}</p>
                   )}
                 </div>
               )}
@@ -585,7 +587,9 @@ export const ProjectTree = memo(function ProjectTree({
       {/* Bottom Drag Hint & Scope Summary Strip */}
       <div className="shrink-0 border-t border-border bg-elevated/70 px-3 py-2.5 text-[0.84rem] text-secondary-foreground">
         <div className="flex items-center justify-between gap-2 whitespace-nowrap tabular-nums">
-          <span className="truncate">已选作用域：{selectedSourceIds.length} 份</span>
+          <span className="truncate">
+            {t('tree.scopePrefix')}：{selectedSourceIds.length} {t('tree.scopeUnit')}
+          </span>
           <span className="shrink-0 font-mono text-[0.8rem] text-muted-foreground">
             {formatTokenCount(totalTokens)} tok
           </span>
@@ -598,7 +602,7 @@ export const ProjectTree = memo(function ProjectTree({
         >
           <Upload className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.7} aria-hidden="true" />
           <span className="truncate">
-            {nativeImporting ? '正在导入并解析...' : '导入 / 拖入文档'}
+            {nativeImporting ? t('common.loading') : t('tree.importBtn')}
           </span>
         </button>
       </div>

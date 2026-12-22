@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Loader2,
   Palette,
-  Presentation,
   Save,
   Sparkles,
   Square,
@@ -33,6 +32,7 @@ import type {
 } from '@/api/types';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { StudioKindIcon } from '@/components/StudioKindIcon';
 import {
   canFetchArtifactDetail,
   resolveArtifactId,
@@ -343,7 +343,7 @@ export function DeckSlideEditor({
       {/* Top Toolbar */}
       <div className="flex min-h-10 flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
-          <Presentation className="h-4 w-4 shrink-0 text-amber-500" strokeWidth={1.6} aria-hidden="true" />
+          <StudioKindIcon kind="deck" size="sm" />
           <span className="truncate text-xs font-semibold text-foreground">
             {deck?.title || '演示文稿 PPT'}
           </span>

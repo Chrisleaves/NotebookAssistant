@@ -25,6 +25,8 @@ class SettingsUpdateRequest(BaseModel):
     workspace_root: str | None = None
     theme: str | None = None
     font_scale: str | None = None
+    font_family: str | None = None
+    language: str | None = None
     grounding_defaults: dict[str, Any] | None = None
     model_slots: dict[str, Any] | None = None
     providers: list[dict[str, Any]] | None = None

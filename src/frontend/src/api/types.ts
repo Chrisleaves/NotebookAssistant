@@ -84,6 +84,18 @@ export interface HealthData {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type FontScaleMode = 'standard' | 'comfortable' | 'large';
+export type FontFamilyId =
+  | 'songti'
+  | 'noto-sans'
+  | 'noto-serif'
+  | 'yahei'
+  | 'heiti'
+  | 'kaiti'
+  | 'fangsong'
+  | 'lxgw-wenkai'
+  | 'inter'
+  | 'roboto';
+export type LanguageCode = 'zh-CN' | 'zh-TW' | 'en' | 'ja';
 
 export interface GroundingDefaults {
   zero_loss_token_limit: number;
@@ -119,6 +131,8 @@ export interface SettingsData {
   workspace_root: string;
   theme: ThemeMode;
   font_scale?: FontScaleMode;
+  font_family?: FontFamilyId;
+  language?: LanguageCode;
   grounding_defaults: GroundingDefaults;
   model_slots: ModelSlots;
   providers: ProviderConfig[];
@@ -128,6 +142,8 @@ export interface SettingsUpdatePayload {
   workspace_root?: string;
   theme?: ThemeMode;
   font_scale?: FontScaleMode;
+  font_family?: FontFamilyId;
+  language?: LanguageCode;
   grounding_defaults?: Partial<GroundingDefaults>;
   model_slots?: Partial<ModelSlots>;
   providers?: Array<Omit<ProviderConfig, 'has_api_key' | 'masked_key'>>;

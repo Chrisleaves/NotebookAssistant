@@ -36,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/menu';
 import { cn, formatRelativeTime } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 
 interface NotebookCardProps {
   notebook: NotebookSummary;
@@ -60,6 +61,7 @@ export function NotebookCard({
   onToggleArchive,
   onDelete,
 }: NotebookCardProps) {
+  const { t, language } = useI18n();
   const Icon = getNotebookIcon(notebook.icon);
   const cardRef = useRef<HTMLElement | null>(null);
   const isRecentlyReturned = useAppStore((s) => s.recentlyReturnedNotebookId === notebook.id);
@@ -94,37 +96,37 @@ export function NotebookCard({
     <>
       <Item onSelect={() => triggerOpen()}>
         <FolderGit2 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-        进入工作台
+        {t('common.open')}
       </Item>
       <Item onSelect={() => onTogglePin(notebook)}>
         {notebook.pinned ? (
           <>
             <PinOff className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-            取消置顶
+            {t('home.cardUnpin')}
           </>
         ) : (
           <>
             <Pin className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-            置顶到大厅顶部
+            {t('home.cardPin')}
           </>
         )}
       </Item>
       <Item onSelect={() => onEdit(notebook)}>
         <Pencil className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-        编辑笔记本与封皮
+        {t('home.cardEdit')}
       </Item>
       <Item onSelect={() => void openInExplorer(notebook.root_path)}>
         <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-        在资源管理器中打开
+        {t('common.open')}
       </Item>
       <Sep />
       <Item onSelect={() => onToggleArchive(notebook)}>
         <Archive className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-        {notebook.archived ? '取消归档' : '归档此笔记本'}
+        {notebook.archived ? t('home.cardRestore') : t('home.cardArchive')}
       </Item>
       <Item destructive onSelect={() => onDelete(notebook)}>
         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-        删除笔记本...
+        {t('home.cardDelete')}
       </Item>
     </>
   );
@@ -257,19 +259,19 @@ export function NotebookCard({
           {/* Zone 4: Structured Micro-Stats Footer */}
           <div className="flex items-center justify-between gap-2 border-t border-border/70 bg-sidebar/65 px-5 py-2.5 text-[0.82rem] text-muted-foreground">
             <div className="flex items-center gap-3 tabular-nums">
-              <span className="inline-flex items-center gap-1" title="原始来源数">
+              <span className="inline-flex items-center gap-1" title={t('home.cardSources')}>
                 <FileText className="h-3.5 w-3.5 opacity-80" strokeWidth={1.65} aria-hidden="true" />
                 <span className="font-medium text-secondary-foreground/90">
                   {notebook.stats.source_count}
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1" title="Markdown 笔记数">
+              <span className="inline-flex items-center gap-1" title={t('home.cardNotes')}>
                 <FileCode2 className="h-3.5 w-3.5 opacity-80" strokeWidth={1.65} aria-hidden="true" />
                 <span className="font-medium text-secondary-foreground/90">
                   {notebook.stats.note_count}
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1" title="Studio 产物数">
+              <span className="inline-flex items-center gap-1" title={t('home.cardStudio')}>
                 <Sparkles className="h-3.5 w-3.5 opacity-80" strokeWidth={1.65} aria-hidden="true" />
                 <span className="font-medium text-secondary-foreground/90">
                   {notebook.stats.studio_count}
@@ -278,7 +280,7 @@ export function NotebookCard({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <span className="tabular-nums">{formatRelativeTime(notebook.updated_at)}</span>
+              <span className="tabular-nums">{formatRelativeTime(notebook.updated_at, language)}</span>
               <ArrowUpRight
                 className="h-3.5 w-3.5 text-muted-foreground/70 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent"
                 strokeWidth={1.85}

@@ -14,6 +14,7 @@ import { WindowControls, handleTitlebarMouseDown } from '@/components/WindowCont
 import type { NotebookSummary } from '@/api/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '@/stores/useAppStore';
+import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { useStudioStore } from '@/stores/useStudioStore';
@@ -36,6 +37,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
   notebook,
   allNotebooks,
 }: WorkbenchTopBarProps) {
+  const { t } = useI18n();
   const theme = useAppStore((s) => s.theme);
   const { goHome, openNotebook, setTheme, openAppSettings, openModelSettings } =
     useAppStore.getState();
@@ -71,8 +73,8 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
       onMouseDown={handleTitlebarMouseDown}
       className="ink-glass relative z-30 flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none"
     >
-      {/* Left: Left-Pane Toggle + Back + Notebook Switcher */}
-      <div className="flex items-center gap-1.5 min-w-0 shrink max-w-[300px]" data-tauri-drag-region>
+      {/* Left: Left-Pane Toggle + Back + Notebook Switcher | 应用设置(图标) + 深浅切换 */}
+      <div className="flex items-center gap-1 min-w-0 shrink max-w-[440px]" data-tauri-drag-region>
         <Button
           variant="ghost"
           size="icon"
@@ -103,20 +105,20 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
               },
             });
           }}
-          title="返回 Notebook 大厅"
+          title={t('nav.home')}
           className="text-secondary-foreground"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-          大厅
+          {t('nav.home')}
         </Button>
 
-        <span className="h-4 w-px bg-border" aria-hidden="true" />
+        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[0.94rem] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[240px]"
+              className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-[0.94rem] font-semibold text-foreground hover:bg-muted transition-colors cursor-pointer min-w-0 max-w-[200px]"
             >
               <span
                 className="nb-accent-icon flex h-5 w-5 shrink-0 items-center justify-center rounded-md border"
@@ -124,7 +126,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
               >
                 <ActiveIcon className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               </span>
-              <span className="truncate">{notebook?.title || '加载中...'}</span>
+              <span className="truncate">{notebook?.title || t('common.loading')}</span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
@@ -141,13 +143,41 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
                   <Icon className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{nb.title}</span>
                   <span className="shrink-0 font-mono text-[12px] text-muted-foreground tabular-nums">
-                    {nb.stats.source_count}源
+                    {nb.stats.source_count}
                   </span>
                 </DropdownMenuItem>
               );
             })}
           </DropdownMenuContent>
         </DropdownMenu>
+
+        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => openAppSettings('general')}
+          aria-label={t('nav.appSettings')}
+          title={t('nav.appSettings')}
+          className="text-secondary-foreground hover:text-foreground"
+        >
+          <Settings className="h-[17px] w-[17px]" strokeWidth={1.7} aria-hidden="true" />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          aria-label={theme === 'dark' ? t('nav.switchToLight') : t('nav.switchToDark')}
+          title={theme === 'dark' ? t('nav.switchToLight') : t('nav.switchToDark')}
+          className="text-secondary-foreground hover:text-foreground"
+        >
+          {theme === 'dark' ? (
+            <Sun className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+          ) : (
+            <Moon className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+          )}
+        </Button>
       </div>
 
       {/* Center: Draggable Area + Compact Inline Global Search */}
@@ -157,51 +187,26 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
       >
         <InlineGlobalSearch
           compact
-          placeholder="全局检索文档与笔记..."
+          placeholder={t('nav.searchWorkPlaceholder')}
           className="w-full max-w-[20rem]"
         />
       </div>
 
-      {/* Right: 应用设置(图标) -> AI设置(黑白小猫图标) -> 深浅切换 | Right-Pane Toggle | Desktop Window Controls */}
+      {/* Right: AI设置(图标+文字) | Right-Pane Toggle | Desktop Window Controls */}
       <div className="flex items-center gap-1 shrink-0" data-tauri-drag-region>
         <Button
           variant="ghost"
-          size="icon"
-          onClick={() => openAppSettings('general')}
-          aria-label="应用设置"
-          title="应用设置"
-          className="text-secondary-foreground hover:text-foreground"
-        >
-          <Settings className="h-[17px] w-[17px]" strokeWidth={1.7} aria-hidden="true" />
-        </Button>
-
-        <Button
-          variant="ghost"
-          size="icon"
+          size="sm"
           onClick={() => openModelSettings('models')}
-          aria-label="AI设置"
-          title="AI设置"
-          className="text-secondary-foreground hover:text-foreground"
+          aria-label={t('nav.aiSettings')}
+          title={t('nav.aiSettings')}
+          className="h-8 gap-1.5 px-2.5 text-[0.86rem] font-medium text-secondary-foreground hover:text-foreground"
         >
           <AiCatSettingsIcon />
+          <span className="whitespace-nowrap">{t('nav.aiSettings')}</span>
         </Button>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
-          title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
-          className="text-secondary-foreground hover:text-foreground"
-        >
-          {theme === 'dark' ? (
-            <Sun className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
-          ) : (
-            <Moon className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
-          )}
-        </Button>
-
-        <span className="h-4 w-px bg-border" aria-hidden="true" />
+        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
 
         <Button
           variant="ghost"

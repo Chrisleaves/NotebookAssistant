@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { pushToast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 
 interface GraphViewProps {
   notebookId: string;
@@ -289,6 +290,7 @@ const EMPTY_GRAPH_NODES: GraphNode[] = [];
 const EMPTY_GRAPH_EDGES: GraphEdge[] = [];
 
 export function GraphView({ notebookId }: GraphViewProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const { openDocumentTab, toggleSplitView } = useWorkbenchStore.getState();
   const { ref: containerRef, width: containerWidth } = useContainerWidth(760);
@@ -850,8 +852,8 @@ export function GraphView({ notebookId }: GraphViewProps) {
               aria-hidden="true"
             />
             <Input
-              aria-label="搜索图谱节点"
-              placeholder="定位节点..."
+              aria-label={t('graph.searchPlaceholder')}
+              placeholder={t('graph.searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -905,6 +907,14 @@ export function GraphView({ notebookId }: GraphViewProps) {
               ] as const
             ).map((item) => {
               const meta = KIND_META[item.kind];
+              const kindLabel =
+                item.kind === 'note'
+                  ? t('graph.legendNote')
+                  : item.kind === 'source'
+                    ? t('graph.legendSource')
+                    : item.kind === 'studio'
+                      ? t('graph.legendStudio')
+                      : t('graph.legendUnresolved');
               return (
                 <button
                   key={item.kind}
@@ -920,7 +930,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   )}
                 >
                   <span className={cn('h-2 w-2 rounded-full shrink-0', meta.dotClass)} />
-                  <span>{meta.shortLabel}</span>
+                  <span>{kindLabel}</span>
                   <span className="font-mono text-[12px] opacity-80 tabular-nums">{item.count}</span>
                 </button>
               );
@@ -946,14 +956,14 @@ export function GraphView({ notebookId }: GraphViewProps) {
             )}
           >
             <Focus className="h-3.5 w-3.5" aria-hidden="true" />
-            {!compactToolbar && (clickMode === 'open' ? '单击直达' : '检视详情')}
+            {!compactToolbar && (clickMode === 'open' ? t('graph.modeOpen') : t('graph.modeInspect'))}
           </button>
 
           <Button
             size="icon-sm"
             variant={showPhysicsPanel ? 'secondary' : 'ghost'}
-            aria-label="引力物理参数"
-            title="调整引力与排斥力"
+            aria-label={t('graph.forcePanel')}
+            title={t('graph.forcePanel')}
             onClick={() => setShowPhysicsPanel((v) => !v)}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -987,10 +997,10 @@ export function GraphView({ notebookId }: GraphViewProps) {
             size="xs"
             variant="outline"
             onClick={handleResetView}
-            title="重新分布并居中视野"
+            title={t('graph.resetView')}
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-            {!compactToolbar && '重置视图'}
+            {!compactToolbar && t('graph.resetView')}
           </Button>
 
           <Button
@@ -1021,14 +1031,14 @@ export function GraphView({ notebookId }: GraphViewProps) {
         {graphQuery.isLoading ? (
           <div className="flex h-full items-center justify-center gap-2 text-[0.875rem] text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
-            正在构建知识关系图谱...
+            {t('graph.loading')}
           </div>
         ) : visibleNodes.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-border bg-elevated text-accent shadow-subtle">
               <Network className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
             </div>
-            <h3 className="text-[1rem] font-semibold text-foreground">当前视图暂无可展示节点</h3>
+            <h3 className="text-[1rem] font-semibold text-foreground">{t('graph.emptyTitle')}</h3>
             <p className="mt-1.5 max-w-sm text-[0.85rem] leading-relaxed text-muted-foreground">
               在笔记中使用 <code className="font-mono text-accent">[[双链]]</code> 连接主题，或导入来源文档、生成 Studio 产物后，图谱将自动呈现完整知识网络。
             </p>
@@ -1269,7 +1279,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
             className="absolute right-3 top-3 z-20 w-60 rounded-xl border border-border bg-elevated/95 p-3 shadow-popover backdrop-blur-md space-y-2.5 text-[12.5px]"
           >
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-foreground">引力与布局力场</span>
+              <span className="font-semibold text-foreground">{t('graph.forcePanel')}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1278,12 +1288,12 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 }}
                 className="text-[12px] text-accent hover:underline cursor-pointer"
               >
-                恢复默认
+                {t('graph.restoreDefault')}
               </button>
             </div>
             <label className="block space-y-1">
               <div className="flex justify-between text-secondary-foreground">
-                <span>向心引力</span>
+                <span>{t('graph.centerForce')}</span>
                 <span className="font-mono tabular-nums">{Math.round(physics.centerForce * 1000)}</span>
               </div>
               <input
@@ -1301,7 +1311,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
             </label>
             <label className="block space-y-1">
               <div className="flex justify-between text-secondary-foreground">
-                <span>节点斥力</span>
+                <span>{t('graph.repelForce')}</span>
                 <span className="font-mono tabular-nums">{Math.round(physics.repelForce / 500)}</span>
               </div>
               <input
@@ -1319,7 +1329,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
             </label>
             <label className="block space-y-1">
               <div className="flex justify-between text-secondary-foreground">
-                <span>连线弹性</span>
+                <span>{t('graph.linkForce')}</span>
                 <span className="font-mono tabular-nums">{Math.round(physics.linkForce * 1000)}</span>
               </div>
               <input
@@ -1341,20 +1351,20 @@ export function GraphView({ notebookId }: GraphViewProps) {
         {/* Bottom-Left Compact Legend & Telemetry Pill */}
         <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-elevated/90 px-3 py-1.5 text-[12px] text-secondary-foreground shadow-subtle backdrop-blur-sm">
           <span className="font-mono tabular-nums">
-            {visibleNodes.length} 节点 · {visibleEdges.length} 连线
+            {t('graph.telemetry', { nodes: visibleNodes.length, edges: visibleEdges.length })}
           </span>
           <span className="h-3 w-px bg-border" aria-hidden="true" />
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-0.5 w-3 bg-accent" />
-            双链
+            {t('graph.edgeWikilink')}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-0.5 w-3 border-t border-dashed border-warning" />
-            Studio溯源
+            {t('graph.edgeStudio')}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-0.5 w-3 border-t border-dotted border-grounding-zeroloss" />
-            出处引用
+            {t('graph.edgeCitation')}
           </span>
         </div>
 

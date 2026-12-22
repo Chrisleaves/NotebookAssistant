@@ -60,6 +60,23 @@ DEFAULT_GROUNDING: dict[str, Any] = {
 VALID_FONT_SCALES: tuple[str, ...] = ("standard", "comfortable", "large")
 DEFAULT_FONT_SCALE = "comfortable"
 
+VALID_FONT_FAMILIES: tuple[str, ...] = (
+    "songti",
+    "noto-sans",
+    "noto-serif",
+    "yahei",
+    "heiti",
+    "kaiti",
+    "fangsong",
+    "lxgw-wenkai",
+    "inter",
+    "roboto",
+)
+DEFAULT_FONT_FAMILY = "songti"
+
+VALID_LANGUAGES: tuple[str, ...] = ("zh-CN", "zh-TW", "en", "ja")
+DEFAULT_LANGUAGE = "zh-CN"
+
 DEFAULT_MODEL_SLOTS: dict[str, Any] = {
     "chat": {"provider_id": "deepseek", "model": "deepseek-chat"},
     "reasoning": {"provider_id": "deepseek", "model": "deepseek-reasoner"},
@@ -148,6 +165,8 @@ class WorkspaceManager:
                         "workspace_root": _display_workspace_path(self.workspace_root),
                         "theme": "system",
                         "font_scale": DEFAULT_FONT_SCALE,
+                        "font_family": DEFAULT_FONT_FAMILY,
+                        "language": DEFAULT_LANGUAGE,
                         "grounding_defaults": copy.deepcopy(DEFAULT_GROUNDING),
                         "model_slots": copy.deepcopy(DEFAULT_MODEL_SLOTS),
                         "providers": copy.deepcopy(BUILTIN_PROVIDERS),
@@ -229,6 +248,10 @@ class WorkspaceManager:
         data.setdefault("theme", "system")
         if data.get("font_scale") not in VALID_FONT_SCALES:
             data["font_scale"] = DEFAULT_FONT_SCALE
+        if data.get("font_family") not in VALID_FONT_FAMILIES:
+            data["font_family"] = DEFAULT_FONT_FAMILY
+        if data.get("language") not in VALID_LANGUAGES:
+            data["language"] = DEFAULT_LANGUAGE
         gd = copy.deepcopy(DEFAULT_GROUNDING)
         gd.update(data.get("grounding_defaults") or {})
         data["grounding_defaults"] = gd
@@ -285,6 +308,8 @@ class WorkspaceManager:
             "workspace_root": raw["workspace_root"],
             "theme": raw["theme"],
             "font_scale": raw.get("font_scale", DEFAULT_FONT_SCALE),
+            "font_family": raw.get("font_family", DEFAULT_FONT_FAMILY),
+            "language": raw.get("language", DEFAULT_LANGUAGE),
             "grounding_defaults": raw["grounding_defaults"],
             "model_slots": raw["model_slots"],
             "providers": providers_view,
@@ -322,6 +347,26 @@ class WorkspaceManager:
                     status_code=400,
                 )
             raw["font_scale"] = fs
+
+        if "font_family" in patch and patch["font_family"] is not None:
+            ff = str(patch["font_family"]).strip()
+            if ff not in VALID_FONT_FAMILIES:
+                raise AppError(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"无效的界面字体 font_family: {ff}",
+                    status_code=400,
+                )
+            raw["font_family"] = ff
+
+        if "language" in patch and patch["language"] is not None:
+            lang = str(patch["language"]).strip()
+            if lang not in VALID_LANGUAGES:
+                raise AppError(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"无效的界面语言 language: {lang}（仅支持 zh-CN / zh-TW / en / ja）",
+                    status_code=400,
+                )
+            raw["language"] = lang
 
         if "grounding_defaults" in patch and patch["grounding_defaults"] is not None:
             raw["grounding_defaults"].update(patch["grounding_defaults"])

@@ -1,5 +1,6 @@
 import { KeyRound, ShieldAlert } from 'lucide-react';
 import { useAppStore } from '@/stores/useAppStore';
+import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -11,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 
 export function ApiKeyMissingDialog() {
+  const { t } = useI18n();
   const apiKeyAlert = useAppStore((s) => s.apiKeyAlert);
   const { closeApiKeyAlert, openModelSettings } = useAppStore.getState();
   const isOpen = Boolean(apiKeyAlert?.open);
@@ -28,23 +30,22 @@ export function ApiKeyMissingDialog() {
             </div>
             <div className="flex items-center gap-2 min-w-0">
               <DialogTitle className="text-[17px] font-bold text-foreground">
-                {apiKeyAlert?.title || '尚未配置大模型 API Key'}
+                {apiKeyAlert?.title || t('apiKey.defaultTitle')}
               </DialogTitle>
             </div>
           </div>
           <DialogDescription className="text-[14px] leading-relaxed text-secondary-foreground">
-            {apiKeyAlert?.description ||
-              '当前尚未配置可用的 AI API Key，请前往AI设置填入密钥并绑定默认模型。'}
+            {apiKeyAlert?.description || t('apiKey.defaultDesc')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="rounded-lg border border-border bg-canvas/85 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
-          所有 API Key 均由本地系统凭据管理器安全加密托管，工作区磁盘不保存任何明文。
+          {t('aiSettings.footerHint')}
         </div>
 
         <DialogFooter className="mt-5">
           <Button variant="ghost" onClick={closeApiKeyAlert}>
-            稍后再说
+            {t('apiKey.later')}
           </Button>
           <Button
             data-testid="api-key-missing-go-settings"
@@ -52,7 +53,7 @@ export function ApiKeyMissingDialog() {
             className="bg-cinnabar text-white hover:bg-cinnabar/90"
           >
             <KeyRound className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
-            前往AI设置
+            {t('apiKey.goSettings')}
           </Button>
         </DialogFooter>
       </DialogContent>

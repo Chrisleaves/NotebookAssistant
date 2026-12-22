@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
-  FileText,
   ListTree,
   Loader2,
   Play,
@@ -34,6 +33,7 @@ import type {
 } from '@/api/types';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { toFullCitation, useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { StudioKindIcon } from '@/components/StudioKindIcon';
 import { GroundedMarkdown } from '@/views/Workbench/RightAgentPane/GroundedMarkdown';
 import {
   canFetchArtifactDetail,
@@ -355,7 +355,7 @@ export function ReportCanvas({
       <div ref={containerRef} className="flex h-full flex-col bg-canvas">
         <div className="flex min-h-10 flex-wrap shrink-0 items-center justify-between gap-2 border-b border-border bg-elevated px-3.5 py-1.5">
           <div className="flex items-center gap-2 min-w-0">
-            <FileText className="h-4 w-4 shrink-0 text-blue-500" strokeWidth={1.6} aria-hidden="true" />
+            <StudioKindIcon kind="report" size="sm" />
             <span className="truncate text-xs font-semibold text-foreground">
               深度报告 · 阶段一大纲审阅
             </span>
@@ -522,7 +522,7 @@ export function ReportCanvas({
           >
             <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
-          <FileText className="h-4 w-4 shrink-0 text-blue-500" strokeWidth={1.6} aria-hidden="true" />
+          <StudioKindIcon kind="report" size="sm" />
           <span className="truncate text-xs font-semibold text-foreground">{title}</span>
           {isStreaming ? (
             <Badge variant="accent">

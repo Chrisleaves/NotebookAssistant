@@ -63,6 +63,7 @@ import {
 import { pushToast } from '@/components/ui/toast';
 import { ensureModelConfigured, triggerApiKeyAlertIfMatched } from '@/lib/modelGuard';
 import { cn, formatRelativeTime, getExtension } from '@/lib/utils';
+import { useI18n, type TranslationKey } from '@/i18n';
 
 interface StudioTabProps {
   notebookId: string;
@@ -74,39 +75,39 @@ type ArtifactFilterKind = 'all' | StudioVisualKind;
 
 const STUDIO_GENERATORS: Array<{
   id: LauncherKind;
-  title: string;
-  desc: string;
-  cta: string;
+  titleKey: TranslationKey;
+  descKey: TranslationKey;
+  ctaKey: TranslationKey;
 }> = [
   {
     id: 'report',
-    title: '深度研读报告',
-    desc: '结构化长文分析与原文溯源，支持导出 Word 与 PDF',
-    cta: '新建报告',
+    titleKey: 'studio.reportTitle',
+    descKey: 'studio.reportDesc',
+    ctaKey: 'studio.reportBtn',
   },
   {
     id: 'deck',
-    title: '演示文稿 PPT',
-    desc: '16:9 专业图文幻灯片，支持多套配色与自定义母版导出',
-    cta: '生成 PPT',
+    titleKey: 'studio.deckTitle',
+    descKey: 'studio.deckDesc',
+    ctaKey: 'studio.deckBtn',
   },
   {
     id: 'concept',
-    title: '概念知识卡',
-    desc: '单卡居中翻转学习，正面核心术语、背面原文解析与页码出处',
-    cta: '生成概念卡',
+    titleKey: 'studio.cardsTitle',
+    descKey: 'studio.cardsDesc',
+    ctaKey: 'studio.cardsBtn',
   },
   {
     id: 'quiz',
-    title: '问答自测',
-    desc: 'AI 基于来源出题（单选、多选与填空），提交即时批改判分并附解析',
-    cta: '生成问答',
+    titleKey: 'studio.quizTitle',
+    descKey: 'studio.quizDesc',
+    ctaKey: 'studio.quizBtn',
   },
   {
     id: 'mindmap',
-    title: '层级思维导图',
-    desc: '可视化层级知识脉络，支持缩放折叠与节点原文直达',
-    cta: '生成导图',
+    titleKey: 'studio.mindmapTitle',
+    descKey: 'studio.mindmapDesc',
+    ctaKey: 'studio.mindmapBtn',
   },
 ];
 
@@ -151,19 +152,11 @@ const CARDS_MODAL_META: Record<
   },
 };
 
-const QUIZ_TYPE_OPTIONS: Array<{ id: QuizQuestionType; label: string }> = [
-  { id: 'single_choice', label: '单选题' },
-  { id: 'multiple_choice', label: '多选题' },
-  { id: 'fill_blank', label: '填空题' },
+const QUIZ_TYPE_OPTIONS: Array<{ id: QuizQuestionType; labelKey: TranslationKey }> = [
+  { id: 'single_choice', labelKey: 'studio.quizSingle' },
+  { id: 'multiple_choice', labelKey: 'studio.quizMultiple' },
+  { id: 'fill_blank', labelKey: 'studio.quizFill' },
 ];
-
-const ARTIFACT_BADGE_LABEL: Record<StudioVisualKind, string> = {
-  report: '报告',
-  deck: 'PPT',
-  concept: '概念卡',
-  quiz: '问答',
-  mindmap: '导图',
-};
 
 function flattenTreeFiles(nodes: TreeNode[]): TreeFileNode[] {
   const out: TreeFileNode[] = [];
@@ -214,6 +207,7 @@ function ModalSourcePicker({
   onToggleOpen,
   onChangeSelected,
 }: ModalSourcePickerProps) {
+  const { t } = useI18n();
   const allSelected =
     sources.length > 0 && sources.every((src) => selectedIds.includes(src.id));
 
@@ -228,7 +222,7 @@ function ModalSourcePicker({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-[13.5px] font-medium text-foreground">参考来源</span>
+        <span className="text-[13.5px] font-medium text-foreground">{t('studio.modalSourceLabel')}</span>
         <button
           type="button"
           data-testid="studio-source-picker-toggle"
@@ -243,7 +237,7 @@ function ModalSourcePicker({
         >
           <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            选择来源（已选 {selectedIds.length} / {sources.length} 份）
+            {t('studio.modalPickSources', { selected: selectedIds.length, total: sources.length })}
           </span>
           <ChevronDown
             className={cn('h-3.5 w-3.5 transition-transform duration-200', open && 'rotate-180')}
@@ -259,12 +253,12 @@ function ModalSourcePicker({
         >
           {sources.length === 0 ? (
             <p className="py-2 text-center text-[12px] text-muted-foreground">
-              当前笔记本暂无来源文档，请先在左栏导入资料
+              {t('studio.sourcePickerEmpty')}
             </p>
           ) : (
             <>
               <div className="flex items-center justify-between border-b border-border/70 pb-1.5 text-[12px]">
-                <span className="text-muted-foreground">勾选本次生成需要参考的来源</span>
+                <span className="text-muted-foreground">{t('studio.sourcePickerHint')}</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -272,7 +266,7 @@ function ModalSourcePicker({
                   }
                   className="font-medium text-accent hover:underline cursor-pointer"
                 >
-                  {allSelected ? '清空选择' : '全选来源'}
+                  {allSelected ? t('studio.sourcePickerClear') : t('studio.sourcePickerAll')}
                 </button>
               </div>
               <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
@@ -310,6 +304,7 @@ function ModalSourcePicker({
 }
 
 export function StudioTab({ notebookId }: StudioTabProps) {
+  const { t, language } = useI18n();
   const queryClient = useQueryClient();
   const selectedSourceIds = useScopeStore((s) => s.selectedSourceIds);
   const { openDocumentTab, closeTab } = useWorkbenchStore.getState();
@@ -803,6 +798,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const handleOpenArtifact = (artifact: StudioArtifactSummary) => {
     markArtifactSeen(artifact.id);
     const cardsMode = extractCardsModeFromMeta(artifact);
+    const visualKind = resolveStudioVisualKind(artifact.artifact_type, cardsMode);
     const friendlyTitle = formatStudioTabTitle(
       artifact.title || artifact.rel_path.split('/').pop() || '',
       artifact.artifact_type,
@@ -816,6 +812,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       fileExt: getExtension(artifact.rel_path) || '.json',
       relPath: artifact.rel_path,
       studioType: artifact.artifact_type,
+      studioVisualKind: visualKind,
     });
   };
 
@@ -875,13 +872,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     {activeJob.title}
                   </div>
                   <div className="text-[11.5px] font-medium text-accent">
-                    {activeJob.typeLabel || getStudioTypeDisplayLabel(activeJob.type)} · 后台生成中
+                    {activeJob.typeLabel || getStudioTypeDisplayLabel(activeJob.type)} · {t('studio.runningBg')}
                   </div>
                 </div>
               </div>
               <Button size="xs" variant="destructive" onClick={abortActiveJob}>
                 <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                停止
+                {t('ask.stop')}
               </Button>
             </div>
             <p className="truncate text-[12px] text-secondary-foreground">{activeJob.stageDetail}</p>
@@ -893,10 +890,10 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       <section className="shrink-0 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[12.5px] font-semibold tracking-wider text-secondary-foreground">
-            Studio 生成
+            {t('studio.generateSection')}
           </span>
           <Badge variant={selectedSourceIds.length > 0 ? 'zeroloss' : 'neutral'}>
-            已选 {selectedSourceIds.length} 份来源
+            {t('studio.selectedSources', { count: selectedSourceIds.length })}
           </Badge>
         </div>
 
@@ -917,14 +914,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="text-[14px] font-semibold leading-snug text-foreground">
-                    {item.title}
+                    {t(item.titleKey)}
                   </span>
                   <Badge variant="accent" className="shrink-0 whitespace-nowrap">
-                    {item.cta}
+                    {t(item.ctaKey)}
                   </Badge>
                 </div>
                 <p className="mt-1 text-[12.5px] leading-relaxed text-secondary-foreground">
-                  {item.desc}
+                  {t(item.descKey)}
                 </p>
               </div>
             </button>
@@ -936,7 +933,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       <section className="shrink-0 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[12.5px] font-semibold tracking-wider text-secondary-foreground">
-            Studio 产物 ({allArtifacts.length})
+            {t('studio.artifactsSection')} ({allArtifacts.length})
           </span>
         </div>
 
@@ -944,12 +941,12 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              { id: 'all', label: '全部' },
-              { id: 'report', label: '报告' },
-              { id: 'deck', label: 'PPT' },
-              { id: 'concept', label: '概念卡' },
-              { id: 'quiz', label: '问答' },
-              { id: 'mindmap', label: '导图' },
+              { id: 'all', label: t('studio.filterAll') },
+              { id: 'report', label: t('studio.filterReport') },
+              { id: 'deck', label: t('studio.filterDeck') },
+              { id: 'concept', label: t('studio.filterCards') },
+              { id: 'quiz', label: t('studio.filterQuiz') },
+              { id: 'mindmap', label: t('studio.filterMindmap') },
             ] as const
           ).map((f) => (
             <button
@@ -971,7 +968,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         {artifacts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-elevated/55 py-9 text-center text-[13.5px] text-muted-foreground">
             <Sparkles className="mx-auto mb-2 h-5 w-5 opacity-60" strokeWidth={1.5} aria-hidden="true" />
-            暂无对应 Studio 产物
+            {t('studio.emptyArtifacts')}
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -980,7 +977,16 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               const visualKind = resolveStudioVisualKind(art.artifact_type, cardsMode);
               const canExport = art.artifact_type === 'report' || art.artifact_type === 'deck';
               const isUnseen = unseenArtifactIds.includes(art.id);
-              const typeBadgeLabel = ARTIFACT_BADGE_LABEL[visualKind];
+              const typeBadgeLabel =
+                visualKind === 'report'
+                  ? t('studio.filterReport')
+                  : visualKind === 'deck'
+                    ? t('studio.filterDeck')
+                    : visualKind === 'concept'
+                      ? t('studio.filterCards')
+                      : visualKind === 'quiz'
+                        ? t('studio.filterQuiz')
+                        : t('studio.filterMindmap');
               return (
                 <div
                   key={art.id}
@@ -1007,7 +1013,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                         {isUnseen && (
                           <span
                             data-testid={`studio-artifact-unseen-${art.id}`}
-                            title="新生成产物"
+                            title={t('studio.artifactsSection')}
                             className="relative inline-flex h-2 w-2 shrink-0"
                           >
                             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
@@ -1022,11 +1028,11 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[12px] text-muted-foreground">
-                    <span className="shrink-0">{formatRelativeTime(art.updated_at)}</span>
+                    <span className="shrink-0">{formatRelativeTime(art.updated_at, language)}</span>
                     <div className="flex flex-wrap items-center justify-end gap-1">
                       <Button size="xs" variant="ghost" onClick={() => handleOpenArtifact(art)}>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        打开
+                        {t('common.open')}
                       </Button>
                       {canExport && (
                         <Button
@@ -1034,14 +1040,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                           variant="ghost"
                           disabled={exportingId === art.id}
                           onClick={() => void handleQuickExport(art)}
-                          title={art.artifact_type === 'deck' ? '导出原生 .pptx' : '导出 .docx'}
+                          title={art.artifact_type === 'deck' ? t('studio.deckExportPptx') : t('studio.export')}
                         >
                           {exportingId === art.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                           ) : (
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
-                          导出
+                          {t('studio.export')}
                         </Button>
                       )}
                       <Button
@@ -1051,7 +1057,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                         onClick={() => promoteMutation.mutate(art.id)}
                       >
                         <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        转笔记
+                        {t('studio.promoteNote')}
                       </Button>
                       <Button
                         size="icon-sm"
@@ -1078,7 +1084,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2.5">
               <StudioKindIcon kind="report" size="sm" />
-              新建深度研读报告
+              {t('studio.modalReportTitle')}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3.5 text-[13.5px]">
@@ -1087,13 +1093,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 htmlFor="studio-report-title"
                 className="mb-1.5 block font-medium text-foreground"
               >
-                报告标题
+                {t('studio.modalReportTitleLabel')}
               </label>
               <Input
                 id="studio-report-title"
                 value={reportTitle}
                 onChange={(e) => setReportTitle(e.target.value)}
-                placeholder="例如：系统架构综合评估报告（留空将自动按来源命名）"
+                placeholder={t('studio.modalTitleLabel')}
               />
             </div>
             <div>
@@ -1101,14 +1107,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 htmlFor="studio-report-focus"
                 className="mb-1.5 block font-medium text-foreground"
               >
-                侧重内容（可选）
+                {t('studio.modalFocusLabel')}
               </label>
               <textarea
                 id="studio-report-focus"
                 rows={3}
                 value={reportFocus}
                 onChange={(e) => setReportFocus(e.target.value)}
-                placeholder="例如：重点关注核心指标对比、成本效益与风险落地建议（可留空）"
+                placeholder={t('studio.modalFocusLabel')}
                 className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               />
             </div>
@@ -1122,19 +1128,19 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             />
 
             <label className="flex items-center justify-between rounded-xl border border-border bg-canvas/70 px-3.5 py-2.5 cursor-pointer">
-              <div className="font-medium text-foreground">开启严苛核查模式</div>
+              <div className="font-medium text-foreground">{t('studio.modalReportStrict')}</div>
               <Switch
                 checked={reportStrictVerify}
                 onCheckedChange={setReportStrictVerify}
-                aria-label="开启报告严苛核查"
+                aria-label={t('studio.modalReportStrict')}
               />
             </label>
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpenModal(null)}>
-              取消
+              {t('common.cancel')}
             </Button>
-            <Button onClick={() => void handleStartReport()}>开始生成报告</Button>
+            <Button onClick={() => void handleStartReport()}>{t('studio.modalReportSubmit')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1145,7 +1151,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2.5">
               <StudioKindIcon kind="deck" size="sm" />
-              生成演示文稿 PPT
+              {t('studio.modalDeckTitle')}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3.5 text-[13.5px]">
@@ -1155,13 +1161,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   htmlFor="studio-deck-title"
                   className="mb-1.5 block font-medium text-foreground"
                 >
-                  演示文稿主题
+                  {t('studio.modalDeckTitleLabel')}
                 </label>
                 <Input
                   id="studio-deck-title"
                   value={deckTitle}
                   onChange={(e) => setDeckTitle(e.target.value)}
-                  placeholder="例如：季度技术评审汇报（留空自动命名）"
+                  placeholder={t('studio.modalDeckTitleLabel')}
                 />
               </div>
               <div>
@@ -1169,7 +1175,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   htmlFor="studio-deck-slide-count"
                   className="mb-1.5 block font-medium text-foreground"
                 >
-                  目标页数
+                  {t('studio.modalSlideCount')}
                 </label>
                 <Input
                   id="studio-deck-slide-count"
@@ -1184,7 +1190,12 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     }
                   }}
                   onBlur={() => {
-                    const { error } = parseValidatedRange(deckSlideCountText, 3, 30, '目标页数');
+                    const { error } = parseValidatedRange(
+                      deckSlideCountText,
+                      3,
+                      30,
+                      t('studio.modalSlideCount')
+                    );
                     setDeckCountError(error);
                   }}
                   placeholder="3–30"
@@ -1207,14 +1218,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 htmlFor="studio-deck-focus"
                 className="mb-1.5 block font-medium text-foreground"
               >
-                侧重内容（可选）
+                {t('studio.modalFocusLabel')}
               </label>
               <textarea
                 id="studio-deck-focus"
                 rows={2}
                 value={deckFocus}
                 onChange={(e) => setDeckFocus(e.target.value)}
-                placeholder="例如：重点讲解核心原理、关键实验数据与对比结论（可留空）"
+                placeholder={t('studio.modalFocusLabel')}
                 className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               />
             </div>
@@ -1229,17 +1240,17 @@ export function StudioTab({ notebookId }: StudioTabProps) {
 
             <div>
               <label className="mb-1.5 block font-medium text-foreground">
-                版式主题配色
+                {t('studio.modalDeckThemeLabel')}
               </label>
               <div className="grid grid-cols-3 gap-2">
-                {Object.values(DECK_THEMES).map((t) => (
+                {Object.values(DECK_THEMES).map((themeItem) => (
                   <button
-                    key={t.id}
+                    key={themeItem.id}
                     type="button"
-                    onClick={() => setDeckTheme(t.id)}
+                    onClick={() => setDeckTheme(themeItem.id)}
                     className={cn(
                       'flex flex-col items-start gap-1.5 rounded-xl border p-2.5 text-left transition-colors cursor-pointer',
-                      deckTheme === t.id
+                      deckTheme === themeItem.id
                         ? 'border-accent bg-accent-soft/75 text-accent'
                         : 'border-border bg-canvas hover:bg-muted'
                     )}
@@ -1247,11 +1258,11 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     <div className="flex w-full items-center justify-between">
                       <span
                         className="h-3.5 w-3.5 rounded-full border border-border-strong"
-                        style={{ backgroundColor: t.swatch }}
+                        style={{ backgroundColor: themeItem.swatch }}
                       />
                       <span className="font-mono text-[12px] opacity-75">16:9</span>
                     </div>
-                    <span className="text-[13px] font-semibold">{t.label}</span>
+                    <span className="text-[13px] font-semibold">{themeItem.label}</span>
                   </button>
                 ))}
               </div>
@@ -1266,9 +1277,9 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpenModal(null)}>
-              取消
+              {t('common.cancel')}
             </Button>
-            <Button onClick={() => void handleStartDeck()}>开始生成 PPT</Button>
+            <Button onClick={() => void handleStartDeck()}>{t('studio.modalDeckSubmit')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1280,13 +1291,37 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             ? openModal
             : null;
         const modalMeta = directMode ? CARDS_MODAL_META[directMode] : null;
+        const localizedModalTitle =
+          directMode === 'concept'
+            ? t('studio.modalConceptTitle')
+            : directMode === 'quiz'
+              ? t('studio.modalQuizTitle')
+              : directMode === 'mindmap'
+                ? t('studio.modalMindmapTitle')
+                : '';
+        const localizedCountLabel =
+          directMode === 'concept'
+            ? t('studio.modalCardCount')
+            : directMode === 'quiz'
+              ? t('studio.modalQuizCount')
+              : directMode === 'mindmap'
+                ? t('studio.modalNodeCount')
+                : '';
+        const localizedSubmitLabel =
+          directMode === 'concept'
+            ? t('studio.modalConceptSubmit')
+            : directMode === 'quiz'
+              ? t('studio.modalQuizSubmit')
+              : directMode === 'mindmap'
+                ? t('studio.modalMindmapSubmit')
+                : t('common.confirm');
         return (
           <Dialog open={Boolean(directMode)} onOpenChange={(v) => !v && setOpenModal(null)}>
             <DialogContent className="max-w-md" data-testid="studio-direct-cards-modal">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2.5">
                   {directMode && <StudioKindIcon kind={directMode} size="sm" />}
-                  {modalMeta?.title}
+                  {localizedModalTitle}
                 </DialogTitle>
               </DialogHeader>
               <div className="space-y-3.5 text-[13.5px]">
@@ -1296,7 +1331,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                       htmlFor="studio-cards-title"
                       className="mb-1.5 block font-medium text-foreground"
                     >
-                      标题
+                      {t('studio.modalTitleLabel')}
                     </label>
                     <Input
                       id="studio-cards-title"
@@ -1310,7 +1345,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                       htmlFor="studio-cards-count"
                       className="mb-1.5 block font-medium text-foreground"
                     >
-                      {modalMeta?.countLabel}
+                      {localizedCountLabel}
                     </label>
                     <Input
                       id="studio-cards-count"
@@ -1325,13 +1360,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                         }
                       }}
                       onBlur={() => {
-                        if (!modalMeta || !directMode) return;
+                        if (!directMode) return;
                         const minCount = directMode === 'mindmap' ? 2 : 1;
                         const { error } = parseValidatedRange(
                           cardsCountText,
                           minCount,
                           20,
-                          modalMeta.countLabel
+                          localizedCountLabel
                         );
                         setCardsCountError(error);
                       }}
@@ -1353,7 +1388,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 {directMode === 'quiz' && (
                   <div>
                     <label className="mb-1.5 block font-medium text-foreground">
-                      出题题型（可多选）
+                      {t('studio.modalQuizTypes')}
                     </label>
                     <div
                       data-testid="quiz-type-selector"
@@ -1371,10 +1406,10 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                               setQuizQuestionTypes((prev) => {
                                 if (prev.includes(opt.id)) {
                                   if (prev.length === 1) {
-                                    pushToast('至少保留一种出题题型', 'warning');
+                                    pushToast(t('studio.modalQuizTypes'), 'warning');
                                     return prev;
                                   }
-                                  return prev.filter((t) => t !== opt.id);
+                                  return prev.filter((item) => item !== opt.id);
                                 }
                                 return [...prev, opt.id];
                               });
@@ -1386,7 +1421,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                                 : 'border-border bg-canvas text-secondary-foreground hover:bg-muted'
                             )}
                           >
-                            {opt.label}
+                            {t(opt.labelKey)}
                           </button>
                         );
                       })}
@@ -1399,7 +1434,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     htmlFor="studio-cards-focus"
                     className="mb-1.5 block font-medium text-foreground"
                   >
-                    侧重内容（可选）
+                    {t('studio.modalFocusLabel')}
                   </label>
                   <textarea
                     id="studio-cards-focus"
@@ -1421,12 +1456,12 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               </div>
               <DialogFooter>
                 <Button variant="ghost" onClick={() => setOpenModal(null)}>
-                  取消
+                  {t('common.cancel')}
                 </Button>
                 <Button
                   onClick={() => directMode && void handleStartCardsOrMindmap(directMode)}
                 >
-                  {modalMeta?.submitLabel ?? '开始生成'}
+                  {localizedSubmitLabel}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -1438,14 +1473,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(v) => !v && setDeleteTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>确认删除 Studio 产物</DialogTitle>
+            <DialogTitle>{t('studio.modalDeleteTitle')}</DialogTitle>
             <DialogDescription>
-              将移除产物「{deleteTarget?.title}」及其关联元数据，是否继续？
+              {t('studio.modalDeleteDesc', { title: deleteTarget?.title ?? '' })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -1455,7 +1490,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               {deleteMutation.isPending && (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               )}
-              确认删除
+              {t('aiSettings.confirmDeleteBtn')}
             </Button>
           </DialogFooter>
         </DialogContent>

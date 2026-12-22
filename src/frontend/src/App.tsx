@@ -5,7 +5,13 @@ import { listNotebooks } from '@/api/endpoints/notebooks';
 import { fetchHealth, fetchSettings } from '@/api/endpoints/settings';
 import { getBackendConfig } from '@/api/tauriBridge';
 import { signalAppReady } from '@/splash';
-import { applyFontScaleToDom, applyThemeToDom, useAppStore } from '@/stores/useAppStore';
+import {
+  applyFontScaleToDom,
+  applyLanguageToDom,
+  applyThemeToDom,
+  useAppStore,
+} from '@/stores/useAppStore';
+import { applyFontFamilyToDom } from '@/lib/fonts';
 import { useChatStore } from '@/stores/useChatStore';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
@@ -52,6 +58,8 @@ function AppShell() {
     isExitingToHome,
     theme,
     fontScale,
+    fontFamily,
+    language,
     appSettingsOpen,
     modelSettingsOpen,
   } = useAppStore(
@@ -60,11 +68,14 @@ function AppShell() {
       isExitingToHome: Boolean(s.activeNotebookId && s.notebookTransition?.direction === 'exit'),
       theme: s.theme,
       fontScale: s.fontScale,
+      fontFamily: s.fontFamily,
+      language: s.language,
       appSettingsOpen: s.appSettingsOpen,
       modelSettingsOpen: s.modelSettingsOpen,
     }))
   );
-  const { setTheme, setFontScale, setSearchOpen, setBackendMeta } = useAppStore.getState();
+  const { setTheme, setFontScale, setFontFamily, setLanguage, setSearchOpen, setBackendMeta } =
+    useAppStore.getState();
   const { setStrictVerify } = useChatStore.getState();
 
   // Apply initial theme and listen to OS theme changes when set to 'system'
@@ -81,6 +92,40 @@ function AppShell() {
   useEffect(() => {
     applyFontScaleToDom(fontScale);
   }, [fontScale]);
+
+  // Apply root UI font family (with on-demand Google Fonts + locale JP/TC loading)
+  useEffect(() => {
+    applyFontFamilyToDom(fontFamily, language);
+  }, [fontFamily, language]);
+
+  // Apply document language attribute
+  useEffect(() => {
+    applyLanguageToDom(language);
+  }, [language]);
+
+  // Suppress WebView2 / browser native context menu on non-editable blank UI surfaces
+  // while keeping text inputs, Markdown editor, active text selection, and custom Radix ContextMenus working.
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        target.closest(
+          'input, textarea, [contenteditable="true"], .cm-content, [data-allow-native-context="true"]'
+        )
+      ) {
+        return;
+      }
+      const selected = window.getSelection?.()?.toString().trim();
+      if (selected && selected.length > 0) {
+        return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
 
   // Global Ctrl+K shortcut for visible InlineGlobalSearch
   useEffect(() => {
@@ -124,6 +169,12 @@ function AppShell() {
         }
         if (!window.localStorage.getItem('na_font_scale') && settings.font_scale) {
           setFontScale(settings.font_scale);
+        }
+        if (!window.localStorage.getItem('na_font_family') && settings.font_family) {
+          setFontFamily(settings.font_family);
+        }
+        if (!window.localStorage.getItem('na_locale') && settings.language) {
+          setLanguage(settings.language);
         }
       } catch {
         if (!active) return;

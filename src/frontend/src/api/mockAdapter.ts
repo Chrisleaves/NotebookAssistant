@@ -112,6 +112,8 @@ const INITIAL_SETTINGS_STATE: SettingsData = {
   workspace_root: './local_workspace',
   theme: 'light',
   font_scale: 'comfortable',
+  font_family: 'songti',
+  language: 'zh-CN',
   grounding_defaults: {
     zero_loss_token_limit: 48000,
     strict_verify_default: false,
@@ -1747,6 +1749,12 @@ export const mockAdapter = {
     }
     if (payload.font_scale !== undefined) {
       settingsState.font_scale = payload.font_scale;
+    }
+    if (payload.font_family !== undefined) {
+      settingsState.font_family = payload.font_family;
+    }
+    if (payload.language !== undefined) {
+      settingsState.language = payload.language;
     }
     if (payload.grounding_defaults) {
       settingsState.grounding_defaults = {

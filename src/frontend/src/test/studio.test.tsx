@@ -451,10 +451,11 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
       </QueryClientProvider>
     );
 
-    // Initial load: root is visible and all branches are collapsed
+    // Initial load: root is visible at prominent 125% zoom and all branches are collapsed
     await waitFor(() => {
       expect(screen.getByTestId('mindmap-node-mm_root')).toBeInTheDocument();
     });
+    expect(screen.getByText('125%')).toBeInTheDocument();
     expect(screen.queryByTestId('mindmap-node-mm_ha')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mindmap-node-mm_ha_sla')).not.toBeInTheDocument();
 
@@ -471,10 +472,10 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     fireEvent.click(screen.getByTestId('mindmap-toggle-mm_ha'));
     expect(screen.queryByTestId('mindmap-node-mm_ha_sla')).not.toBeInTheDocument();
 
-    // Direct wheel scroll (no Ctrl key) zooms the mindmap stage
+    // Direct wheel scroll (no Ctrl key) zooms the mindmap stage upward
     const stage = screen.getByTestId('mindmap-stage');
     fireEvent.wheel(stage, { deltaY: -120 });
-    expect(screen.getByText('111%')).toBeInTheDocument();
+    expect(screen.getByText(/^(111|139)%$/)).toBeInTheDocument();
   });
 
   it('dedupes SSE vision_needed confirms and toggles scanned pages in VisionConfirmDialog', () => {

@@ -3,7 +3,9 @@ import { Columns2, Network, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
 import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
+import { StudioKindIcon, resolveStudioVisualKind } from '@/components/StudioKindIcon';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 function TabIcon({ tab }: { tab: WorkbenchTab }) {
@@ -14,18 +16,36 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
     tab.zone === 'studio' || tab.studioType
       ? tab.studioType || inferStudioTypeFromPath(tab.relPath, tab.fileExt)
       : null;
+  if (studioKind) {
+    const visualKind =
+      tab.studioVisualKind ||
+      resolveStudioVisualKind(
+        studioKind,
+        tab.title.includes('问答自测') || tab.title.includes('AI Quiz') || tab.title.includes('クイズ')
+          ? 'quiz'
+          : undefined
+      );
+    return (
+      <StudioKindIcon
+        kind={visualKind}
+        size="sm"
+        className="h-[1.45rem] w-[1.45rem] rounded-full"
+      />
+    );
+  }
   return (
     <FileTypeBadgeIcon
       ext={tab.fileExt}
       name={tab.title}
       zone={tab.zone}
-      studioType={studioKind}
+      studioType={null}
       className="h-[1.35rem] w-[1.35rem]"
     />
   );
 }
 
 export function TabBar() {
+  const { t } = useI18n();
   const { tabs, activeTabId, secondaryTabId } = useWorkbenchStore(
     useShallow((s) => ({
       tabs: s.tabs,
@@ -52,7 +72,7 @@ export function TabBar() {
       <div
         ref={tabListRef}
         role="tablist"
-        aria-label="已打开的文档标签"
+        aria-label={t('tab.openTabsLabel')}
         className="flex h-full flex-1 items-center overflow-x-auto"
       >
         {tabs.map((tab) => {
@@ -91,7 +111,7 @@ export function TabBar() {
               )}
               <button
                 type="button"
-                aria-label={`关闭标签 ${tab.title}`}
+                aria-label={`${t('common.close')} ${tab.title}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   closeTab(tab.id);
@@ -110,8 +130,8 @@ export function TabBar() {
           <button
             type="button"
             onClick={() => toggleSplitView()}
-            aria-label={secondaryTabId ? '关闭左右分屏' : '开启中栏左右分屏对照'}
-            title={secondaryTabId ? '关闭左右分屏' : '开启中栏左右分屏对照'}
+            aria-label={secondaryTabId ? t('tab.closeSplit') : t('tab.openSplit')}
+            title={secondaryTabId ? t('tab.closeSplit') : t('tab.openSplit')}
             className={cn(
               'flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer',
               secondaryTabId

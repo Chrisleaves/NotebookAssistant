@@ -5,12 +5,14 @@ import { useStudioStore } from '@/stores/useStudioStore';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import { StudioTab } from '@/views/Workbench/RightAgentPane/StudioTab';
+import { useI18n } from '@/i18n';
 
 interface RightAgentPaneProps {
   notebookId: string;
 }
 
 export const RightAgentPane = memo(function RightAgentPane({ notebookId }: RightAgentPaneProps) {
+  const { t } = useI18n();
   const rightTab = useWorkbenchStore((s) => s.rightTab);
   const setRightTab = useWorkbenchStore.getState().setRightTab;
   const hasUnseenStudio = useStudioStore((s) => s.unseenArtifactIds.length > 0);
@@ -30,11 +32,11 @@ export const RightAgentPane = memo(function RightAgentPane({ notebookId }: Right
           <TabsList className="w-full">
             <TabsTrigger value="ask" className="flex-1">
               <MessageSquareText className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-              Ask 溯源研读
+              {t('pane.askTab')}
             </TabsTrigger>
             <TabsTrigger value="studio" className="relative flex-1">
               <Sparkles className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
-              Studio 产物
+              {t('pane.studioTab')}
               {hasUnseenStudio ? (
                 <span
                   data-testid="studio-tab-unseen-dot"

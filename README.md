@@ -67,8 +67,18 @@
 > 所有 Studio 产物在右侧列表、中间标签页与画布顶栏统一采用专属双色图标标识，并支持一键转存为个人 Markdown 笔记，持续沉淀到你的知识库中。
 
 <p align="center">
-  <img alt="Studio 知识创作与 16:9 幻灯片画布" src="./docs/screenshots/workbench-studio.png" width="100%" />
-  <sub>Studio 面板与 16:9 幻灯片实时编辑画布：右侧五大定制双色图标创作入口，中间支持在线编辑与原生 .pptx 导出</sub>
+  <img alt="Studio 演示文稿 PPT 实时编辑画布" src="./docs/screenshots/studio-ppt.png" width="100%" />
+  <sub>Studio 演示文稿 PPT：支持多套主题配色、自定义 .pptx 母版导入、单页 AI 重写、演讲者备注与原生 .pptx 导出</sub>
+</p>
+
+<p align="center">
+  <img alt="Studio 概念知识卡居中翻卡学习" src="./docs/screenshots/studio-flashcards.png" width="100%" />
+  <sub>Studio 概念知识卡：单卡居中呈现与丝滑 3D 翻转学习，底部进度条与左右箭头快速切卡，背面直达原文出处</sub>
+</p>
+
+<p align="center">
+  <img alt="Studio AI 问答自测与溯源解析" src="./docs/screenshots/studio-quiz.png" width="100%" />
+  <sub>Studio AI 问答自测：右侧完整五大 Studio 生成入口，中栏单题居中作答、即时批改判分并附放大易读的原文溯源解析</sub>
 </p>
 
 ---

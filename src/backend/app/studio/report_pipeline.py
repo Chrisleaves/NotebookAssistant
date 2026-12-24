@@ -239,7 +239,7 @@ async def generate_report_stream(
         return
 
     try:
-        target = gateway.resolve_target(slot="chat")
+        target = gateway.resolve_slot_with_fallback(primary="chat", fallback="reasoning")
     except AppError as exc:
         yield (
             "error",

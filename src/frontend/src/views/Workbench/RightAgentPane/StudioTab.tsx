@@ -443,11 +443,15 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     setOpenModal(null);
 
     try {
-      const outlineRes = await generateReportOutline(notebookId, {
-        title: cleanTitle,
-        instruction: focusText,
-        source_ids: chosenSources,
-      });
+      const outlineRes = await generateReportOutline(
+        notebookId,
+        {
+          title: cleanTitle,
+          instruction: focusText,
+          source_ids: chosenSources,
+        },
+        controller.signal
+      );
       if (controller.signal.aborted) {
         clearActiveJob(tabId);
         return;

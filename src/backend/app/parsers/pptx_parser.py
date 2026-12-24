@@ -30,7 +30,7 @@ from app.storage.atomic_io import atomic_write_bytes, atomic_write_json
 logger = logging.getLogger(__name__)
 
 _MIN_EXTRACTED_IMAGE_DIM = 16
-_MAX_EXTRACTED_IMAGE_SIDE = 1920
+_MAX_EXTRACTED_IMAGE_SIDE = 1280
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _WHITESPACE_RE = re.compile(r"\s+")
 # Standalone hex color swatches occasionally left off-canvas / in slide masters (e.g. "#3BABA6", "#2C71B6")

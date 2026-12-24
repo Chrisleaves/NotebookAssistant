@@ -55,11 +55,49 @@ SKIP_SHARE_DIRS = {
     "classification",
     "emojiconfig",
     "theme_definitions",
+    "xslt",
+    "palette",
+    "fingerprint",
+    "dtd",
+    "themes",
+    "toolbarmode",
 }
 
 SKIP_SHARE_CONFIG_GLOBS = (
     "images_*.zip",
 )
+
+# Non-Impress desktop UI definition directories under share/config/soffice.cfg/
+SKIP_SOFFICE_CFG_DIRS = {
+    "cui",
+    "dbaccess",
+    "fps",
+    "writerperfect",
+    "xmlsec",
+}
+
+SKIP_SOFFICE_CFG_MODULES = {
+    "BasicIDE",
+    "dbreport",
+    "dbapp",
+    "dbbrowser",
+    "dbquery",
+    "dbrelation",
+    "dbtable",
+    "dbtdata",
+    "sabpilot",
+    "sbibliography",
+    "scalc",
+    "scanner",
+    "sdraw",
+    "sglobal",
+    "spropctrlr",
+    "sweb",
+    "swform",
+    "swreport",
+    "swriter",
+    "swxform",
+}
 
 SKIP_PROGRAM_DIRS = (
     "python-core-*",
@@ -67,11 +105,12 @@ SKIP_PROGRAM_DIRS = (
     "shlxthdl",
     "wizards",
     "__pycache__",
+    "intl",
 )
 
 # Non-Impress modules & desktop GUI entrypoints safely pruned for headless PPTX -> PDF export.
-# Keeps mergedlo.dll (and its static PE imports: clucene, coinmp, etonyek, mwaw, staroffice, wps),
-# plus sdlo.dll, skialo.dll, pdfiumlo.dll, smlo.dll (math), icu*, chart*, oox*, etc.
+# Keeps mergedlo.dll (and its static PE imports), sdlo.dll, skialo.dll, pdfiumlo.dll, smlo.dll,
+# libcrypto-3/libssl-3 (dynamically loaded by PDF/OOXML export), icu*, chart*, oox*, etc.
 SKIP_PROGRAM_FILES = {
     "swlo.dll",
     "sclo.dll",
@@ -106,6 +145,22 @@ SKIP_PROGRAM_FILES = {
     "regview.exe",
     "odbcconfig.exe",
     "gengal.exe",
+    # PE-verified unreferenced DB / GUI / updater binaries (safe for headless Impress PDF export)
+    "postgresql-sdbc-impllo.dll",
+    "libpq.dll",
+    "pcrlo.dll",
+    "pdfimportlo.dll",
+    "deploymentgui.dll",
+    "scnlo.dll",
+    "jdbclo.dll",
+    "hsqldb.dll",
+    "dbplo.dll",
+    "abplo.dll",
+    "calclo.dll",
+    "updater.exe",
+    "mar.exe",
+    "minidump_upload.exe",
+    "gpgme-w32spawn.exe",
 }
 
 
@@ -197,11 +252,98 @@ def _copy_share_config(src_cfg: Path, dst_cfg: Path) -> None:
     dst_cfg.mkdir(parents=True, exist_ok=True)
     for entry in src_cfg.iterdir():
         if entry.is_dir():
-            shutil.copytree(entry, dst_cfg / entry.name)
+            if entry.name == "soffice.cfg":
+                _copy_soffice_cfg(entry, dst_cfg / "soffice.cfg")
+            else:
+                shutil.copytree(entry, dst_cfg / entry.name)
         else:
             if _matches_any(entry.name, SKIP_SHARE_CONFIG_GLOBS):
                 continue
             shutil.copy2(entry, dst_cfg / entry.name)
+
+
+def _copy_soffice_cfg(src_soffice_cfg: Path, dst_soffice_cfg: Path) -> None:
+    dst_soffice_cfg.mkdir(parents=True, exist_ok=True)
+    for entry in src_soffice_cfg.iterdir():
+        if entry.is_dir():
+            if entry.name in SKIP_SOFFICE_CFG_DIRS:
+                continue
+            if entry.name == "modules":
+                dst_mods = dst_soffice_cfg / "modules"
+                dst_mods.mkdir(parents=True, exist_ok=True)
+                for mod in entry.iterdir():
+                    if mod.is_dir():
+                        if mod.name in SKIP_SOFFICE_CFG_MODULES:
+                            continue
+                        shutil.copytree(mod, dst_mods / mod.name)
+                    else:
+                        shutil.copy2(mod, dst_mods / mod.name)
+            else:
+                shutil.copytree(entry, dst_soffice_cfg / entry.name)
+        else:
+            shutil.copy2(entry, dst_soffice_cfg / entry.name)
+
+
+def prune_existing_bundle(dest: Path) -> dict[str, object]:
+    """Apply the latest pruning rules in-place to an existing vendor/libreoffice bundle."""
+    root = dest.resolve()
+    before_bytes, before_files = _dir_size_bytes(root)
+
+    share_dir = root / "share"
+    if share_dir.is_dir():
+        for name in SKIP_SHARE_DIRS:
+            cand = share_dir / name
+            if cand.is_dir():
+                shutil.rmtree(cand, ignore_errors=True)
+        soffice_cfg = share_dir / "config" / "soffice.cfg"
+        if soffice_cfg.is_dir():
+            for name in SKIP_SOFFICE_CFG_DIRS:
+                cand = soffice_cfg / name
+                if cand.is_dir():
+                    shutil.rmtree(cand, ignore_errors=True)
+            mods_dir = soffice_cfg / "modules"
+            if mods_dir.is_dir():
+                for name in SKIP_SOFFICE_CFG_MODULES:
+                    cand = mods_dir / name
+                    if cand.is_dir():
+                        shutil.rmtree(cand, ignore_errors=True)
+
+    prog_dir = root / "program"
+    if prog_dir.is_dir():
+        for entry in list(prog_dir.iterdir()):
+            if entry.is_dir() and _matches_any(entry.name, SKIP_PROGRAM_DIRS):
+                shutil.rmtree(entry, ignore_errors=True)
+            elif entry.is_file() and entry.name.lower() in SKIP_PROGRAM_FILES:
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    after_bytes, after_files = _dir_size_bytes(root)
+    manifest_path = root / "bundle_manifest.json"
+    orig_source_bytes = before_bytes
+    orig_source_files = before_files
+    if manifest_path.is_file():
+        try:
+            old = json.loads(manifest_path.read_text(encoding="utf-8"))
+            orig_source_bytes = int(old.get("source_bytes") or before_bytes)
+            orig_source_files = int(old.get("source_files") or before_files)
+        except Exception:
+            pass
+    manifest = {
+        "schema_version": 1,
+        "bundled_at": int(time.time()),
+        "source_bytes": orig_source_bytes,
+        "source_files": orig_source_files,
+        "bundled_bytes": after_bytes,
+        "bundled_files": after_files,
+        "saved_bytes": max(0, orig_source_bytes - after_bytes),
+        "saved_pct": round((1.0 - after_bytes / max(1, orig_source_bytes)) * 100.0, 2),
+        "pruned_delta_bytes": max(0, before_bytes - after_bytes),
+        "entrypoint": "program/soffice.exe",
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    return manifest
 
 
 def _copy_program_dir(src_prog: Path, dst_prog: Path) -> None:
@@ -309,23 +451,35 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Target bundled directory (default: {DEFAULT_DEST}).",
     )
     parser.add_argument(
+        "--prune-in-place",
+        action="store_true",
+        help="Prune an existing bundled runtime at --dest in-place without requiring --source.",
+    )
+    parser.add_argument(
         "--verify-pptx",
         action="append",
         default=[],
         help="Optional .pptx file(s) to render via the trimmed runtime to verify completeness.",
     )
     args = parser.parse_args(argv)
-    if not args.source:
-        parser.error("Please pass --source <libreoffice_dir> or set LIBREOFFICE_SOURCE_DIR.")
-
-    source = Path(args.source)
     dest = Path(args.dest)
-    manifest = trim_and_copy_libreoffice(source, dest)
-    print(
-        f"BUNDLED_LIBREOFFICE: source={manifest['source_bytes'] / 1048576:.2f}MB "
-        f"-> bundled={manifest['bundled_bytes'] / 1048576:.2f}MB "
-        f"(saved {manifest['saved_pct']}%, files={manifest['bundled_files']})"
-    )
+    if args.prune_in_place:
+        manifest = prune_existing_bundle(dest)
+        print(
+            f"PRUNED_LIBREOFFICE: bundled={manifest['bundled_bytes'] / 1048576:.2f}MB "
+            f"(delta=-{manifest['pruned_delta_bytes'] / 1048576:.2f}MB, "
+            f"total saved {manifest['saved_pct']}%, files={manifest['bundled_files']})"
+        )
+    else:
+        if not args.source:
+            parser.error("Please pass --source <libreoffice_dir> or set LIBREOFFICE_SOURCE_DIR.")
+        source = Path(args.source)
+        manifest = trim_and_copy_libreoffice(source, dest)
+        print(
+            f"BUNDLED_LIBREOFFICE: source={manifest['source_bytes'] / 1048576:.2f}MB "
+            f"-> bundled={manifest['bundled_bytes'] / 1048576:.2f}MB "
+            f"(saved {manifest['saved_pct']}%, files={manifest['bundled_files']})"
+        )
 
     if args.verify_pptx:
         ver_results = verify_bundled_render(dest, [Path(p) for p in args.verify_pptx])

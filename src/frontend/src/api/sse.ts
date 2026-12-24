@@ -12,7 +12,7 @@ export class SseParser {
   private buffer = '';
 
   feed(chunk: string): ParsedSseFrame[] {
-    this.buffer += chunk.replace(/\r\n/g, '\n');
+    this.buffer = (this.buffer + chunk).replace(/\r\n/g, '\n');
     const frames: ParsedSseFrame[] = [];
 
     let delimiterIdx = this.buffer.indexOf('\n\n');
@@ -150,6 +150,10 @@ export async function streamSse(options: StreamSseOptions): Promise<void> {
       if (done) break;
       const chunk = decoder.decode(value, { stream: true });
       emitFrames(parser.feed(chunk));
+    }
+    const trailing = decoder.decode();
+    if (trailing) {
+      emitFrames(parser.feed(trailing));
     }
     emitFrames(parser.flush());
   } finally {

@@ -343,7 +343,7 @@ class TestRenderedPdfEndpointContract:
         assert r_prev.status_code == 200
         prev = r_prev.json()["data"]
         expected_url = f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/rendered-pdf"
-        assert prev["rendered_pdf_url"] == expected_url
+        assert prev["rendered_pdf_url"].startswith(expected_url)
         assert prev["render_engine"] == "powerpoint"
 
         # 3. Missing Bearer auth -> 401

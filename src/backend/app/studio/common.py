@@ -313,20 +313,45 @@ def render_artifact_as_obsidian_markdown(
     if art_type == "cards":
         data = payload if isinstance(payload, dict) else {}
         mode = data.get("mode", "concept")
-        callout_kind = {"flashcard": "question", "compare": "info", "concept": "tip"}.get(mode, "tip")
+        callout_kind = {"flashcard": "question", "compare": "info", "concept": "tip", "quiz": "question"}.get(mode, "tip")
+        qtype_labels = {
+            "single_choice": "单选题",
+            "multiple_choice": "多选题",
+            "fill_blank": "填空题",
+        }
         lines = [*frontmatter, f"# {title}", ""]
         all_cits = []
         seen_anchors = set()
-        for item in data.get("items") or []:
+        for idx, item in enumerate(data.get("items") or [], start=1):
             tags_str = " ".join(f"#{t}" for t in (item.get("tags") or []))
-            lines.append(f"## {item.get('title', '知识卡片')}")
-            if tags_str:
-                lines.append(tags_str)
-            lines.append("")
-            lines.append(f"> [!{callout_kind}] {item.get('front', '')}")
-            for back_line in str(item.get("back") or "").splitlines():
-                lines.append(f"> {back_line}")
-            lines.append("")
+            if mode == "quiz":
+                qt_label = qtype_labels.get(str(item.get("question_type") or ""), "问答")
+                lines.append(f"## 第 {idx} 题（{qt_label}）{item.get('title', '')}".strip())
+                lines.append("")
+                lines.append(str(item.get("front") or ""))
+                options = item.get("options") or []
+                if options:
+                    lines.append("")
+                    for opt in options:
+                        lines.append(f"- {opt}")
+                answers = item.get("correct_answers") or []
+                lines.append("")
+                if answers:
+                    lines.append(f"> [!success] 参考答案：{'、'.join(str(a) for a in answers)}")
+                else:
+                    lines.append("> [!success] 解析")
+                for back_line in str(item.get("back") or "").splitlines():
+                    lines.append(f"> {back_line}")
+                lines.append("")
+            else:
+                lines.append(f"## {item.get('title', '知识卡片')}")
+                if tags_str:
+                    lines.append(tags_str)
+                lines.append("")
+                lines.append(f"> [!{callout_kind}] {item.get('front', '')}")
+                for back_line in str(item.get("back") or "").splitlines():
+                    lines.append(f"> {back_line}")
+                lines.append("")
             for c in item.get("citations") or []:
                 ac = str(c.get("anchor_code") or "")
                 if ac and ac not in seen_anchors:

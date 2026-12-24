@@ -12,6 +12,7 @@ import {
   watchNotebookDir,
 } from '@/api/tauriBridge';
 import type { TreeFileNode, TreeNode } from '@/api/types';
+import { useAppStore } from '@/stores/useAppStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
@@ -174,8 +175,37 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     [treeQuery.data]
   );
 
+  // Consume any deferred document/page jump queued by cross-notebook Global Search
+  useEffect(() => {
+    const pending = useAppStore.getState().consumePendingOpenDoc(notebookId);
+    if (!pending) return;
+    openDocumentTab({
+      documentId: pending.documentId,
+      title: pending.title,
+      zone: pending.zone,
+      fileExt: pending.fileExt,
+      relPath: pending.relPath,
+    });
+    if (pending.pageNo && pending.pageNo > 0) {
+      useWorkbenchStore.getState().jumpToCitation({
+        index: 1,
+        unit_id: pending.documentId,
+        document_id: pending.documentId,
+        document_name: pending.title,
+        anchor_code: `P${pending.pageNo}`,
+        page_no: pending.pageNo,
+        bbox: null,
+        excerpt: '',
+      });
+    }
+  }, [notebookId, openDocumentTab]);
+
   // Auto-open first PDF source on fresh notebook entry for immediate orientation
   useEffect(() => {
+    const transition = useAppStore.getState().notebookTransition;
+    if (transition && transition.direction === 'enter' && transition.notebookId !== notebookId) {
+      return;
+    }
     if (!treeQuery.data || tabs.length > 0) return;
     const preferredPdf = availableSources.find((f) => f.file_ext === '.pdf');
     const fallback = preferredPdf || availableNotes[0] || availableSources[0];
@@ -188,7 +218,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
         relPath: fallback.rel_path,
       });
     }
-  }, [treeQuery.data, tabs.length, availableSources, availableNotes, openDocumentTab]);
+  }, [notebookId, treeQuery.data, tabs.length, availableSources, availableNotes, openDocumentTab]);
 
   // Tauri 2.0 OS Native File Drag-and-Drop Listener (solves WebView2 HTML5 onDrop interception)
   const handleNativeDropPaths = useCallback(

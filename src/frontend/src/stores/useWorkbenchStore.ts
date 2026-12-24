@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { CitationObject, StudioArtifactType, StudioCitation, TreeZone } from '@/api/types';
 import type { StudioVisualKind } from '@/components/StudioKindIcon';
+import { useStudioStore } from '@/stores/useStudioStore';
 import { getExtension } from '@/lib/utils';
 
 export interface WorkbenchTab {
@@ -51,6 +52,7 @@ interface WorkbenchState {
   openDocumentTab: (tab: Omit<WorkbenchTab, 'id'>) => void;
   openGraphTab: () => void;
   replaceTabIdentity: (oldId: string, patch: Partial<WorkbenchTab>) => void;
+  renameTabsByPathPrefix: (oldRelPath: string, newRelPath: string) => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
   setTabDirty: (documentId: string, dirty: boolean) => void;
@@ -79,7 +81,7 @@ export function toFullCitation(citation: CitationObject | StudioCitation): Citat
   };
 }
 
-export const useWorkbenchStore = create<WorkbenchState>((set) => ({
+export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   leftWidth: 288,
   rightWidth: 416,
   leftCollapsed: false,
@@ -119,7 +121,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
               ? {
                   ...t,
                   title: doc.title || t.title,
+                  relPath: doc.relPath || t.relPath,
+                  fileExt: doc.fileExt || t.fileExt,
                   studioType: doc.studioType ?? t.studioType,
+                  studioVisualKind: doc.studioVisualKind ?? t.studioVisualKind,
                   artifactId: doc.artifactId ?? t.artifactId,
                 }
               : t
@@ -187,7 +192,32 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
       };
     }),
 
-  closeTab: (tabId) =>
+  renameTabsByPathPrefix: (oldRelPath, newRelPath) =>
+    set((s) => {
+      const oldPrefix = `${oldRelPath}/`;
+      return {
+        tabs: s.tabs.map((t) => {
+          if (!t.relPath) return t;
+          if (t.relPath === oldRelPath || t.relPath.startsWith(oldPrefix)) {
+            const updatedRel =
+              t.relPath === oldRelPath
+                ? newRelPath
+                : newRelPath + t.relPath.slice(oldRelPath.length);
+            const nextName = updatedRel.split('/').pop() || t.title;
+            return {
+              ...t,
+              relPath: updatedRel,
+              title: t.zone === 'studio' ? t.title : nextName,
+              fileExt: getExtension(nextName) || t.fileExt,
+            };
+          }
+          return t;
+        }),
+      };
+    }),
+
+  closeTab: (tabId) => {
+    const closing = get().tabs.find((t) => t.id === tabId);
     set((s) => {
       const idx = s.tabs.findIndex((t) => t.id === tabId);
       const nextTabs = s.tabs.filter((t) => t.id !== tabId);
@@ -202,7 +232,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set) => ({
         activeTabId: nextActive,
         secondaryTabId: nextSecondary,
       };
-    }),
+    });
+    // Evict completed non-streaming Studio drafts from RAM once their tab is closed
+    if (closing?.zone === 'studio') {
+      const studio = useStudioStore.getState();
+      if (studio.activeJob?.tabId !== tabId) {
+        const rep = studio.reportDrafts[tabId];
+        if (rep && rep.phase !== 'streaming') studio.removeReportDraft(tabId);
+        const deck = studio.deckStreams[tabId];
+        if (deck && deck.status !== 'streaming') studio.removeDeckStream(tabId);
+        const cards = studio.cardsStreams[tabId];
+        if (cards && cards.status !== 'streaming') studio.removeCardsStream(tabId);
+        const mm = studio.mindmapStreams[tabId];
+        if (mm && mm.status !== 'streaming') studio.removeMindmapStream(tabId);
+      }
+    }
+  },
 
   setActiveTab: (tabId) => set({ activeTabId: tabId }),
 

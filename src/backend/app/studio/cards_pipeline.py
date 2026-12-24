@@ -103,7 +103,7 @@ QUIZ_SYSTEM_PROMPT = """你是严谨的 AI 出题与评测专家，必须严格�
   ]
 }
 铁律：
-1. 必须合理搭配 single_choice（单选题）、multiple_choice（多选题，至少 2 个正确选项）与 fill_blank（填空题）三种题型；
+1. 必须严格按照用户指定的出题题型范围出题（仅生成指定题型；若包含多种题型则合理均衡搭配 single_choice 单选题、multiple_choice 多选题（至少 2 个正确选项）与 fill_blank 填空题）；
 2. single_choice / multiple_choice 必须给出 4 个格式为 "A. ..."、"B. ..."、"C. ..."、"D. ..." 的选项，correct_answers 只放对应大写字母（如 ["B"] 或 ["A", "C"]）；
 3. fill_blank 的 options 必须为空数组 []，correct_answers 放 1~3 个等价标准短答案（如 ["99.95%", "99.95"]），不要放长段句子；
 4. 所有题干、选项、正确答案与解析必须严格忠于来源原文，并标注合法原文页级锚点（如 S1-P1 / S1-SL5），严禁编造；
@@ -189,7 +189,9 @@ def _validate_card_item(
     options = [str(opt).strip() for opt in raw_options if str(opt).strip()][:6] if isinstance(raw_options, list) else []
     raw_answers = raw.get("correct_answers")
     if raw_answers is None and raw.get("answer") is not None:
-        raw_answers = [raw.get("answer")] if not isinstance(raw.get("answer"), list) else raw.get("answer")
+        raw_answers = raw.get("answer")
+    if isinstance(raw_answers, str):
+        raw_answers = [raw_answers]
     correct_answers: list[str] = []
     if isinstance(raw_answers, list):
         for ans in raw_answers:
@@ -527,7 +529,10 @@ async def generate_cards_or_mindmap_stream(
             return
 
         validated_items: list[dict[str, Any]] = []
-        for idx, raw_item in enumerate(raw_items[:safe_count], start=1):
+        allowed_set = set(allowed_quiz_types) if mode_clean == "quiz" and allowed_quiz_types else None
+        for idx, raw_item in enumerate(raw_items, start=1):
+            if len(validated_items) >= safe_count:
+                break
             if not isinstance(raw_item, dict):
                 continue
             card_obj = _validate_card_item(
@@ -535,8 +540,25 @@ async def generate_cards_or_mindmap_stream(
                 idx=len(validated_items) + 1,
                 exposed_anchors=packed.exposed_anchors,
             )
+            if allowed_set is not None:
+                qt = card_obj.get("question_type")
+                if qt not in allowed_set:
+                    continue
             validated_items.append(card_obj)
             yield ("item_ready", card_obj)
+
+        # Graceful fallback if the LLM ignored requested question_types completely
+        if not validated_items and allowed_set is not None:
+            for raw_item in raw_items[:safe_count]:
+                if not isinstance(raw_item, dict):
+                    continue
+                card_obj = _validate_card_item(
+                    raw_item,
+                    idx=len(validated_items) + 1,
+                    exposed_anchors=packed.exposed_anchors,
+                )
+                validated_items.append(card_obj)
+                yield ("item_ready", card_obj)
 
         if not validated_items:
             yield (

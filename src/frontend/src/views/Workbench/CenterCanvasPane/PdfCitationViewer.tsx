@@ -20,7 +20,6 @@ import type { SourcePreviewResponse, SourceTocNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
-import { observeOnceInView } from '@/lib/lazyObserver';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -141,6 +140,12 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
 
         renderTask = page.render({ canvasContext: ctx, viewport });
         await renderTask.promise;
+        // Release PDF.js operator list / font / image decode caches immediately after painting canvas
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors on destroyed doc
+        }
       } catch {
         // Ignore cancellation during rapid scrolling or zooming
       }
@@ -235,12 +240,32 @@ const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
-    if (inView || !wrapRef.current) return;
-    return observeOnceInView(wrapRef.current, () => setInView(true), '160px 0px');
-  }, [inView]);
+    const el = wrapRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setInView(entry.isIntersecting);
+        }
+      },
+      { rootMargin: '160px 0px', threshold: 0.01 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
-    if (!inView) return;
+    if (!inView) {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      return;
+    }
     let cancelled = false;
     let loadedPage: PDFPageProxy | null = null;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
@@ -272,6 +297,11 @@ const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         renderTask = page.render({ canvasContext: ctx, viewport: vp });
         await renderTask.promise;
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
       } catch {
         // Ignore cancellation
       }
@@ -535,6 +565,17 @@ export function PdfCitationViewer({
     }
     return set;
   }, [visiblePages, pinnedPage, pageCount]);
+
+  // Release pinnedPage once it enters visiblePages or after scroll settles, preventing 5 extra canvases from staying pinned in GPU RAM
+  useEffect(() => {
+    if (pinnedPage === null) return;
+    if (visiblePages.includes(pinnedPage)) {
+      const clearTimer = window.setTimeout(() => setPinnedPage(null), 600);
+      return () => window.clearTimeout(clearTimer);
+    }
+    const fallbackTimer = window.setTimeout(() => setPinnedPage(null), 2000);
+    return () => window.clearTimeout(fallbackTimer);
+  }, [pinnedPage, visiblePages]);
 
   const scrollToPage = useCallback((pageNo: number) => {
     setPinnedPage(pageNo);

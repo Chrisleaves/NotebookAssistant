@@ -76,6 +76,7 @@ export async function compressCoverImageFile(file: File): Promise<string> {
 
   if (typeof document === 'undefined') return rawDataUrl;
 
+  const canvas = document.createElement('canvas');
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
@@ -86,11 +87,10 @@ export async function compressCoverImageFile(file: File): Promise<string> {
 
     const targetW = 720;
     const targetH = 320;
-    const canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return rawDataUrl;
+    if (!ctx) throw new Error('无法初始化图片压缩画布');
 
     const srcRatio = img.width / Math.max(1, img.height);
     const dstRatio = targetW / targetH;
@@ -111,8 +111,11 @@ export async function compressCoverImageFile(file: File): Promise<string> {
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
     return canvas.toDataURL('image/jpeg', 0.82);
-  } catch {
-    return rawDataUrl;
+  } catch (err) {
+    throw err instanceof Error ? err : new Error('封皮图片处理失败，请更换图片重试');
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }
 

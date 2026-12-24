@@ -81,7 +81,8 @@ export const ProjectTree = memo(function ProjectTree({
   );
   const { syncFromTree, setScope } = useScopeStore.getState();
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
-  const { openDocumentTab, openGraphTab, closeTab } = useWorkbenchStore.getState();
+  const { openDocumentTab, openGraphTab, closeTab, renameTabsByPathPrefix } =
+    useWorkbenchStore.getState();
 
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
     'sources/specs': true,
@@ -253,7 +254,7 @@ export const ProjectTree = memo(function ProjectTree({
 
   const reindexMutation = useMutation({
     mutationFn: ({ documentId }: { documentId: string }) =>
-      reindexSource(notebookId, documentId, { enable_vision: false }),
+      reindexSource(notebookId, documentId, { enable_vision: false, skip_vision_confirm: true }),
     onSuccess: (_data, vars) => {
       invalidateTree();
       void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, vars.documentId] });
@@ -310,7 +311,11 @@ export const ProjectTree = memo(function ProjectTree({
         const parent = promptModal.node.rel_path.split('/').slice(0, -1).join('/');
         const newRelPath = parent ? `${parent}/${raw}` : raw;
         await renameTreeNode(notebookId, promptModal.node.rel_path, newRelPath);
+        renameTabsByPathPrefix(promptModal.node.rel_path, newRelPath);
         invalidateTree();
+        void queryClient.invalidateQueries({ queryKey: ['note', notebookId] });
+        void queryClient.invalidateQueries({ queryKey: ['preview', notebookId] });
+        void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
         pushToast(`已重命名为 ${raw}`, 'success');
       }
       setPromptModal(null);
@@ -323,11 +328,18 @@ export const ProjectTree = memo(function ProjectTree({
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await deleteTreeNode(notebookId, deleteTarget.rel_path, false);
+      const res = await deleteTreeNode(notebookId, deleteTarget.rel_path, false);
+      const removedIds = Array.isArray(res?.removed_document_ids)
+        ? res.removed_document_ids
+        : [];
+      for (const removedId of removedIds) {
+        closeTab(removedId);
+      }
       if (deleteTarget.node_type === 'file') {
         closeTab(deleteTarget.id);
       }
       invalidateTree();
+      void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
       pushToast(`已将「${deleteTarget.name}」移入回收站`, 'info');
       setDeleteTarget(null);
     } catch (err) {

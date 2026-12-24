@@ -40,14 +40,17 @@ export function OfficePreviewer({
   const [highlightedUnitId, setHighlightedUnitId] = useState<string | null>(null);
   const unitRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
+  const isPpt = fileExt === '.pptx';
   const previewQuery = useQuery({
     queryKey: ['preview', notebookId, documentId],
-    queryFn: () => fetchSourcePreview(notebookId, documentId),
+    queryFn: () =>
+      fetchSourcePreview(notebookId, documentId, isPpt ? { unitsMode: 'page_summary' } : undefined),
     gcTime: 120_000,
   });
 
   const retryRenderMutation = useMutation({
-    mutationFn: () => reindexSource(notebookId, documentId, { enable_vision: false }),
+    mutationFn: () =>
+      reindexSource(notebookId, documentId, { enable_vision: false, skip_vision_confirm: true }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, documentId] });
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
@@ -58,7 +61,6 @@ export function OfficePreviewer({
     },
   });
 
-  const isPpt = fileExt === '.pptx';
   const preview = previewQuery.data;
 
   const handleOpenWithDefaultApp = useCallback(async () => {

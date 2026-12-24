@@ -34,8 +34,8 @@ export function InlineGlobalSearch({
       activeNotebookId: s.activeNotebookId,
     }))
   );
-  const { setSearchOpen, openNotebook } = useAppStore.getState();
-  const { openDocumentTab, resetForNotebook } = useWorkbenchStore.getState();
+  const { setSearchOpen, openNotebook, setPendingOpenDoc } = useAppStore.getState();
+  const { openDocumentTab, jumpToCitation, resetForNotebook } = useWorkbenchStore.getState();
   const resetChatForNotebook = useChatStore.getState().resetForNotebook;
   const resetStudioForNotebook = useStudioStore.getState().resetForNotebook;
 
@@ -101,19 +101,44 @@ export function InlineGlobalSearch({
   const items = searchQuery.data?.items ?? [];
 
   const handleSelect = (item: GlobalSearchItem) => {
+    const fileExt = getExtension(item.title) || '.md';
     if (activeNotebookId !== item.notebook_id) {
-      resetForNotebook();
-      resetChatForNotebook();
-      resetStudioForNotebook();
+      if (!useAppStore.getState().transitionHostMounted) {
+        resetForNotebook();
+        resetChatForNotebook();
+        resetStudioForNotebook();
+      }
+      setPendingOpenDoc({
+        notebookId: item.notebook_id,
+        documentId: item.document_id,
+        title: item.title,
+        zone: item.zone,
+        fileExt,
+        relPath: item.rel_path,
+        pageNo: item.page_no ?? null,
+      });
       openNotebook(item.notebook_id, { title: item.notebook_title });
+    } else {
+      openDocumentTab({
+        documentId: item.document_id,
+        title: item.title,
+        zone: item.zone,
+        fileExt,
+        relPath: item.rel_path,
+      });
+      if (item.page_no && item.page_no > 0) {
+        jumpToCitation({
+          index: 1,
+          unit_id: item.document_id,
+          document_id: item.document_id,
+          document_name: item.title,
+          anchor_code: `P${item.page_no}`,
+          page_no: item.page_no,
+          bbox: null,
+          excerpt: item.snippet || '',
+        });
+      }
     }
-    openDocumentTab({
-      documentId: item.document_id,
-      title: item.title,
-      zone: item.zone,
-      fileExt: getExtension(item.title) || '.md',
-      relPath: item.rel_path,
-    });
     setOpen(false);
     setKeyword('');
     inputRef.current?.blur();

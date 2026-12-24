@@ -10,6 +10,9 @@ import {
 } from '@/stores/useAppStore';
 import { InkMountainBackdrop, InkWashEmblem } from '@/components/InkMotifs';
 import { useI18n } from '@/i18n';
+import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { useChatStore } from '@/stores/useChatStore';
+import { useStudioStore } from '@/stores/useStudioStore';
 
 function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
   const out: TreeFileNode[] = [];
@@ -398,6 +401,13 @@ function EnterTransitionSession({
       await waitMs(expandMs);
       if (cancelled) return;
 
+      // Reset prior notebook UI stores only once the opaque curtain covers 100% of viewport
+      const prevActiveNb = useAppStore.getState().activeNotebookId;
+      if (prevActiveNb && prevActiveNb !== snapshot.notebookId) {
+        useWorkbenchStore.getState().resetForNotebook();
+        useChatStore.getState().resetForNotebook();
+        useStudioStore.getState().resetForNotebook();
+      }
       commitNotebookTransitionMount(snapshot.notebookId);
 
       await Promise.race([

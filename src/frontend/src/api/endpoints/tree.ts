@@ -186,10 +186,10 @@ export async function deleteTreeNode(
   notebookId: string,
   relPath: string,
   permanent = false
-): Promise<{ deleted?: boolean }> {
+): Promise<{ deleted?: boolean; removed_document_ids?: string[] }> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) return (await getMockAdapter()).deleteNode(notebookId, relPath);
-  return apiRequest<{ deleted?: boolean }>(
+  return apiRequest<{ deleted?: boolean; removed_document_ids?: string[] }>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/nodes`,
     {
       method: 'DELETE',

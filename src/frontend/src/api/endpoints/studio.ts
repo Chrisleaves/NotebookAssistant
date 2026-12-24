@@ -294,13 +294,14 @@ export async function promoteArtifactToNote(
 
 export async function generateReportOutline(
   notebookId: string,
-  payload: ReportOutlineRequest
+  payload: ReportOutlineRequest,
+  signal?: AbortSignal
 ): Promise<ReportOutlineResponse> {
   const cfg = await getBackendConfig();
   if (cfg.use_mock) return (await getMockAdapter()).generateReportOutline(notebookId, payload);
   return apiRequest<ReportOutlineResponse>(
     `/api/v1/notebooks/${encodeURIComponent(notebookId)}/studio/reports/outline`,
-    { method: 'POST', body: payload }
+    { method: 'POST', body: payload, signal }
   );
 }
 

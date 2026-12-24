@@ -781,6 +781,9 @@ export function AskTab({ notebookId }: AskTabProps) {
       setGreeting((prev) => pickTimeGreeting(new Date(), prev, useAppStore.getState().language));
       void queryClient.invalidateQueries({ queryKey: ['sessions', notebookId] });
     },
+    onError: (err: Error) => {
+      pushToast('删除会话失败', 'error', err.message);
+    },
   });
 
   const handleSend = useCallback(
@@ -788,14 +791,20 @@ export function AskTab({ notebookId }: AskTabProps) {
       const text = rawText.trim();
       if (!text || useChatStore.getState().isStreaming) return false;
 
+      const overrideChoice = activeModel
+        ? { provider_id: activeModel.provider_id, model: activeModel.model }
+        : null;
+
       // Preflight API Key check BEFORE creating a session or appending an optimistic message
-      const modelReady = await ensureModelConfigured(queryClient, 'chat');
+      const modelReady = await ensureModelConfigured(queryClient, 'chat', overrideChoice);
       if (!modelReady) {
         return false;
       }
 
-      // Guard against concurrent stream start during async preflight
+      // Guard against notebook switch or concurrent stream start during async preflight
       if (useChatStore.getState().isStreaming) return false;
+      const currentActiveNb = useAppStore.getState().activeNotebookId;
+      if (currentActiveNb && currentActiveNb !== notebookId) return false;
 
       const scopedIds = useScopeStore.getState().selectedSourceIds;
       const useStrict = useChatStore.getState().strictVerify;
@@ -805,6 +814,10 @@ export function AskTab({ notebookId }: AskTabProps) {
         try {
           // Pass default "新对话" so backend immediately applies smart fallback & AI first-sentence auto-titling
           const created = await createChatSession(notebookId, '新对话');
+          const afterNb = useAppStore.getState().activeNotebookId;
+          if (afterNb && afterNb !== notebookId) {
+            return false;
+          }
           sessionId = created.id;
           // Insert into sessions cache BEFORE selecting so the session-existence guard
           // and dropdown immediately recognize the newly created session without racing refetch.
@@ -843,9 +856,6 @@ export function AskTab({ notebookId }: AskTabProps) {
       );
 
       const controller = new AbortController();
-      const overrideChoice = activeModel
-        ? { provider_id: activeModel.provider_id, model: activeModel.model }
-        : null;
       beginStream(controller, {
         provider_id: overrideChoice?.provider_id ?? null,
         model_id: overrideChoice?.model ?? null,

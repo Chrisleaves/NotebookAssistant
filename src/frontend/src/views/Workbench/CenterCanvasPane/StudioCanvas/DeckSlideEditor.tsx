@@ -205,6 +205,11 @@ export function DeckSlideEditor({
   const regenMutation = useMutation({
     mutationFn: async () => {
       if (!activeArtifactId) throw new Error('演示文稿尚未完成落盘');
+      if (dirty && localDeck) {
+        await saveDeck(notebookId, activeArtifactId, localDeck);
+        setDirty(false);
+        setTabDirty(tabId, false);
+      }
       return regenerateDeckSlide(notebookId, activeArtifactId, {
         slide_index: selectedIndex,
         instruction: regenInstruction.trim() || '精简提炼要点并保留原文引用',

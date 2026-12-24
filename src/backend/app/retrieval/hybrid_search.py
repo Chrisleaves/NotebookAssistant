@@ -252,13 +252,6 @@ def vector_search_scoped_units(
     if not scoped_source_ids or not query_vector or not model_id or top_k <= 0:
         return []
 
-    rows = db.list_unit_embedding_blobs_for_documents(
-        document_ids=scoped_source_ids,
-        model_id=model_id,
-    )
-    if not rows:
-        return []
-
     q_tuple = tuple(float(x) for x in query_vector)
     q_dim = len(q_tuple)
     q_norm_sq = float(_SUMPROD(q_tuple, q_tuple)) if _SUMPROD is not None else sum(x * x for x in q_tuple)
@@ -272,8 +265,12 @@ def vector_search_scoped_units(
     sumprod = _SUMPROD
     sqrt = math.sqrt
 
-    scored_meta: list[tuple[float, str, int, str]] = []
-    for unit_id, doc_id, unit_idx, dim, blob in rows:
+    # Bounded min-heap of size top_k storing (sim, doc_id, unit_idx, unit_id) while streaming SQLite cursor
+    top_heap: list[tuple[float, str, int, str]] = []
+    for unit_id, doc_id, unit_idx, dim, blob in db.iter_unit_embedding_blobs_for_documents(
+        document_ids=scoped_source_ids,
+        model_id=model_id,
+    ):
         if dim != q_dim or len(blob) != expected_bytes:
             continue
         vec = unpack(fmt, blob)
@@ -288,21 +285,25 @@ def vector_search_scoped_units(
             continue
         sim = dot / (q_norm * v_norm)
         if sim > 0.0:
-            scored_meta.append((-sim, doc_id, unit_idx, unit_id))
+            entry = (sim, doc_id, unit_idx, unit_id)
+            if len(top_heap) < top_k:
+                heapq.heappush(top_heap, entry)
+            elif sim > top_heap[0][0]:
+                heapq.heapreplace(top_heap, entry)
 
-    if not scored_meta:
+    if not top_heap:
         return []
 
-    winners = heapq.nsmallest(top_k, scored_meta)
+    winners = sorted(top_heap, key=lambda x: (-x[0], x[1], x[2]))
     hydrated_by_id = db.list_units_by_ids([uid for _, _, _, uid in winners])
 
     results: list[dict[str, Any]] = []
-    for neg_sim, _doc_id, _unit_idx, uid in winners:
+    for sim, _doc_id, _unit_idx, uid in winners:
         unit = hydrated_by_id.get(uid)
         if unit is None:
             continue
         item = dict(unit)
-        item["vector_score"] = round(-neg_sim, 6)
+        item["vector_score"] = round(sim, 6)
         results.append(item)
     return results
 

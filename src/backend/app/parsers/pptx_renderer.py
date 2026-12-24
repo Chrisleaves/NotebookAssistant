@@ -44,6 +44,8 @@ _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 _RENDER_LOCKS_GUARD = threading.Lock()
 _RENDER_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+# Limit concurrent headless LibreOffice instances to prevent multi-hundred-MB RAM spikes
+_LIBREOFFICE_SEMAPHORE = threading.Semaphore(1)
 
 
 @dataclass(slots=True)
@@ -562,6 +564,25 @@ def render_with_wps(
     return _run_com_via_powershell(prog_ids, "wpp.exe", pptx_path, out_pdf, timeout_sec)
 
 
+def _kill_process_tree(pid: int) -> None:
+    """Terminate a subprocess and all its children (prevents orphaned soffice.bin on Windows)."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(pid)],
+                capture_output=True,
+                timeout=5,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return
+        except Exception:
+            pass
+    try:
+        os.kill(pid, 9)
+    except Exception:
+        pass
+
+
 def render_with_libreoffice(
     pptx_path: Path,
     out_pdf: Path,
@@ -570,39 +591,55 @@ def render_with_libreoffice(
     timeout_sec: float = _DEFAULT_TIMEOUT_SEC,
 ) -> bool:
     """Convert .pptx -> .pdf via LibreOffice headless with an isolated user profile."""
-    with tempfile.TemporaryDirectory(prefix="na_lo_") as tmp_dir:
+    with _LIBREOFFICE_SEMAPHORE:
+        tmp_dir = tempfile.mkdtemp(prefix="na_lo_")
         tmp_root = Path(tmp_dir)
-        profile_dir = tmp_root / "profile"
-        out_dir = tmp_root / "out"
-        profile_dir.mkdir(parents=True, exist_ok=True)
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        profile_uri = profile_dir.resolve().as_uri()
-        cmd = [
-            str(soffice_exe),
-            f"-env:UserInstallation={profile_uri}",
-            "--headless",
-            "--nologo",
-            "--nodefault",
-            "--norestore",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            str(out_dir),
-            str(pptx_path.resolve()),
-        ]
         try:
-            proc = subprocess.run(
+            profile_dir = tmp_root / "profile"
+            out_dir = tmp_root / "out"
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            profile_uri = profile_dir.resolve().as_uri()
+            cmd = [
+                str(soffice_exe),
+                f"-env:UserInstallation={profile_uri}",
+                "--headless",
+                "--nologo",
+                "--nodefault",
+                "--norestore",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(out_dir),
+                str(pptx_path.resolve()),
+            ]
+            proc = subprocess.Popen(
                 cmd,
-                capture_output=True,
-                timeout=timeout_sec,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 creationflags=_CREATE_NO_WINDOW,
             )
+            try:
+                _, stderr_bytes = proc.communicate(timeout=timeout_sec)
+            except subprocess.TimeoutExpired:
+                logger.warning(
+                    "LibreOffice render timed out after %.1fs for %s; killing process tree",
+                    timeout_sec,
+                    pptx_path.name,
+                )
+                _kill_process_tree(proc.pid)
+                try:
+                    proc.communicate(timeout=3)
+                except Exception:
+                    pass
+                return False
+
             if proc.returncode != 0:
                 logger.debug(
                     "LibreOffice render failed (rc=%s): %s",
                     proc.returncode,
-                    (proc.stderr or b"").decode("utf-8", errors="ignore").strip(),
+                    (stderr_bytes or b"").decode("utf-8", errors="ignore").strip(),
                 )
                 return False
             produced = out_dir / f"{pptx_path.stem}.pdf"
@@ -615,14 +652,11 @@ def render_with_libreoffice(
                 return False
             shutil.copyfile(produced, out_pdf)
             return _validate_pdf_file(out_pdf) > 0
-        except subprocess.TimeoutExpired:
-            logger.warning(
-                "LibreOffice render timed out after %.1fs for %s", timeout_sec, pptx_path.name
-            )
-            return False
         except Exception as exc:
             logger.debug("LibreOffice render error for %s: %s", pptx_path.name, exc)
             return False
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 # ----------------------------------------------------------------------

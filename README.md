@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是清爽的双链笔记与多格式文档库；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与五大 Studio 知识创作工具。
 
-[![Version](https://img.shields.io/badge/version-v0.0.12-47728A.svg)](#后续计划)
+[![Version](https://img.shields.io/badge/version-v0.0.13-47728A.svg)](#后续计划)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#本地运行指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)
@@ -92,7 +92,7 @@
 
 ### 5. 多厂商 AI 设置与个性化字体 / 多语言体验
 
-- **开箱适配 13 家主流云端大模型**：涵盖国内主流平台（DeepSeek、通义千问、豆包、智谱 GLM、Kimi、MiniMax、小米 MiMo、腾讯混元、百度千帆、讯飞星火、硅基流动）与国际平台（OpenAI、Google Gemini），同时兼容自定义接口。
+- **开箱适配 13 家主流云端大模型**：涵盖国内主流平台（DeepSeek、通义千问、豆包、智谱 GLM、Kimi、MiniMax、小米 MiMo、腾讯混元、百度千帆、讯飞星火、硅基流动）与国际平台（OpenAI、Google Gemini），同时兼容自定义 OpenAI 接口（支持无密钥本地网关）。
 - **向导式配置、任务分槽与密钥安全**：选厂商 → 输 Key 自动拉取可用模型 → 测试连通即可启用；支持按主对话 / 深度推理 / 视觉 / 向量任务槽位灵活分配，并内置 Token 用量与费用统计；全部 API Key 经 Windows 系统凭据管理器加密保存，工作区不留明文。
 - **10 款主流字体 × 4 种全站语言 × 三档全局缩放**：
   - **10 款主流中英文字体**：在清爽精简的「应用设置」中内置宋体、思源黑体、思源宋体、微软雅黑、苹方/黑体、楷体、仿宋、霞鹜文楷、Inter、Roboto，提供对应语种的实时样字预览；在线自动按需加载 Google Fonts（含简 / 繁 / 日子集），离线无缝回退本机字体；
@@ -113,7 +113,7 @@
 | 桌面端框架 | Tauri 2.0（Rust + Windows WebView2） |
 | 前端界面 | React 19、TypeScript、Vite、Tailwind CSS、Radix UI、Zustand、TanStack Query |
 | 编辑与预览组件 | CodeMirror 6（Markdown 双链编辑）、PDF.js（PDF 浏览）、内置裁剪版 LibreOffice（PPT 渲染） |
-| 后端与 AI 服务 | Python 3.11+、FastAPI、PydanticAI、SQLite（本地全文索引）、Windows 凭据管理器 |
+| 后端与 AI 服务 | Python 3.11+、FastAPI、OpenAI 兼容网关、SQLite（本地全文索引）、Windows 凭据管理器 |
 | 文档解析与导出 | PyMuPDF、`python-docx`、`python-pptx` |
 
 ---
@@ -157,7 +157,7 @@ npm run dev
 
 ## 后续计划
 
-- [x] **核心功能与体验打磨（`v0.0.1` ~ `v0.0.12`）**：已完成多本隔离大厅、多格式文档预览、AI 溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换及桌面端视觉精修。
+- [x] **核心功能与体验打磨（`v0.0.1` ~ `v0.0.13`）**：已完成多本隔离大厅、多格式文档预览、AI 溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、全栈前后端交互稳定化与体积/内存深度瘦身。
 - [ ] **独立 Windows 安装包交付**：封装独立后端运行环境，推出免配置一键安装的 Windows `.exe` 安装程序。
 
 ---

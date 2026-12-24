@@ -232,13 +232,9 @@ def pack_scoped_context(
             else search_scoped_units(db, query, valid_ids, top_k=24)
         )
         if not hits:
-            selected_units = []
-            budget = zero_loss_token_limit
-            for u in db.list_units_for_documents(valid_ids):
-                if budget - u["token_count"] < 0 and selected_units:
-                    break
-                selected_units.append(u)
-                budget -= u["token_count"]
+            selected_units = db.list_units_for_documents_budgeted(
+                valid_ids, zero_loss_token_limit
+            )
         else:
             by_doc_idx: dict[tuple[str, int], dict[str, Any]] = {
                 (h["document_id"], int(h["unit_index"])): h for h in hits

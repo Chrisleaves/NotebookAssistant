@@ -1,4 +1,4 @@
-"""Strict-grounding Agent: Zero-Loss injection, PydanticAI scoped read-only tools, and refusal guardrails."""
+"""Strict-grounding Agent: Zero-Loss injection, scoped read-only tools, and refusal guardrails."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
 import pymupdf
-from pydantic_ai import Agent, RunContext
 
 from app.agent.citation_verifier import StreamingCitationRewriter
 from app.agent.critic_node import CriticOverrideFn, run_critic_verification
@@ -257,46 +256,6 @@ def tool_read_source_pages(
         }
         for u in units
     ]
-
-
-def build_pydantic_grounded_agent(model: Any):
-    """Build a PydanticAI Agent equipped with the 4 strictly scoped read-only tools."""
-    agent: Agent[GroundedDeps, str] = Agent(
-        model=model,
-        deps_type=GroundedDeps,
-        system_prompt=GROUNDED_SYSTEM_PROMPT,
-    )
-
-    @agent.tool
-    def list_scoped_sources(ctx: RunContext[GroundedDeps]) -> list[dict[str, Any]]:
-        """列出当前勾选的来源文件名、页数与 Token 数。"""
-        return tool_list_scoped_sources(ctx.deps)
-
-    @agent.tool
-    def get_doc_tree(ctx: RunContext[GroundedDeps], document_id: str) -> list[dict[str, Any]]:
-        """返回指定已勾选文档的层级章节目录树。"""
-        return tool_get_doc_tree(ctx.deps, document_id)
-
-    @agent.tool
-    def search_scoped_chunks(
-        ctx: RunContext[GroundedDeps],
-        query: str,
-        top_k: int = 12,
-    ) -> list[dict[str, Any]]:
-        """在当前勾选的来源范围内执行关键词全文检索。"""
-        return tool_search_scoped_chunks(ctx.deps, query, top_k=top_k)
-
-    @agent.tool
-    def read_source_pages(
-        ctx: RunContext[GroundedDeps],
-        document_id: str,
-        page_start: int,
-        page_end: int,
-    ) -> list[dict[str, Any]]:
-        """按页读取已勾选文档的完整原文（单次最多 8 页）。"""
-        return tool_read_source_pages(ctx.deps, document_id, page_start, page_end)
-
-    return agent
 
 
 def build_chat_messages(

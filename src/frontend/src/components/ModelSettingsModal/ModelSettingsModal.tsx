@@ -97,6 +97,11 @@ export function ModelSettingsModal() {
     mutationFn: (nextSlots: ModelSlots) => updateSettings({ model_slots: nextSlots }),
     onSuccess: (updated) => {
       queryClient.setQueryData(['settings'], updated);
+      const activeNb = useAppStore.getState().activeNotebookId;
+      if (activeNb) {
+        void queryClient.invalidateQueries({ queryKey: ['tree', activeNb] });
+        void queryClient.invalidateQueries({ queryKey: ['notebook', activeNb] });
+      }
       setSlotsDraft(structuredClone(updated.model_slots));
       setSlotsDirty(false);
       if (activeNotebookId) {
@@ -195,6 +200,11 @@ export function ModelSettingsModal() {
       }
 
       queryClient.setQueryData(['settings'], updated);
+      const activeNb = useAppStore.getState().activeNotebookId;
+      if (activeNb) {
+        void queryClient.invalidateQueries({ queryKey: ['tree', activeNb] });
+        void queryClient.invalidateQueries({ queryKey: ['notebook', activeNb] });
+      }
       setSlotsDraft(structuredClone(updated.model_slots));
       setSlotsDirty(false);
       setViewState({ mode: 'list' });
@@ -233,6 +243,11 @@ export function ModelSettingsModal() {
       });
 
       queryClient.setQueryData(['settings'], updated);
+      const activeNb = useAppStore.getState().activeNotebookId;
+      if (activeNb) {
+        void queryClient.invalidateQueries({ queryKey: ['tree', activeNb] });
+        void queryClient.invalidateQueries({ queryKey: ['notebook', activeNb] });
+      }
       setSlotsDraft(structuredClone(updated.model_slots));
       setSlotsDirty(false);
       pushToast(`已删除大模型配置「${provider.name}」`, 'info', '凭据已清理且关联槽位已重置');

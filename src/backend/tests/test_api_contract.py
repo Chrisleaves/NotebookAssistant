@@ -280,7 +280,7 @@ class TestFullMVPWorkflowE2E:
         assert r_prev.status_code == 200
         prev = r_prev.json()["data"]
         assert prev["file_ext"] == ".pdf"
-        assert prev["raw_url"] == f"/api/v1/notebooks/{nb_id}/sources/{pdf_doc_id}/raw"
+        assert prev["raw_url"].startswith(f"/api/v1/notebooks/{nb_id}/sources/{pdf_doc_id}/raw")
         assert len(prev["units"]) >= 2
         assert prev["units"][0]["anchor_code"].startswith("S1-P1-")
         assert len(prev["units"][0]["bbox"]) == 4

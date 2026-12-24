@@ -89,6 +89,7 @@ class ImportSourcesRequest(BaseModel):
 class ReindexRequest(BaseModel):
     enable_vision: bool = False
     vision_pages: list[int] = Field(default_factory=list)
+    skip_vision_confirm: bool = False
 
 
 class UpdateScopeRequest(BaseModel):
@@ -156,6 +157,8 @@ def _build_zone_tree(
     zone_dir: Path,
     zone_name: str,
     docs_by_rel: dict[str, dict[str, Any]],
+    db: Any = None,
+    notebook_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Recursively build hierarchical folder/file nodes matching 01-API-CONTRACT.md §3.3."""
     if not zone_dir.exists() or not zone_dir.is_dir():
@@ -177,6 +180,8 @@ def _build_zone_tree(
                 zone_dir=child,
                 zone_name=zone_name,
                 docs_by_rel=docs_by_rel,
+                db=db,
+                notebook_id=notebook_id,
             )
             folders.append(
                 {
@@ -210,24 +215,74 @@ def _build_zone_tree(
                 )
             else:
                 stat = child.stat()
-                files.append(
-                    {
-                        "id": f"fs_{rel_posix.replace('/', '_')}",
-                        "name": child.name,
-                        "rel_path": rel_posix,
-                        "node_type": "file",
-                        "zone": zone_name,
-                        "file_ext": child.suffix.lower(),
-                        "size_bytes": stat.st_size,
-                        "page_count": 0,
-                        "token_count": 0,
-                        "index_status": "pending",
-                        "scanned_pages": [],
-                        "error_message": None,
-                        "selected_in_scope": False,
-                        "updated_at": "",
-                    }
-                )
+                ext = child.suffix.lower()
+                if (
+                    db is not None
+                    and notebook_id is not None
+                    and zone_name in ("sources", "notes")
+                    and ext in SUPPORTED_SOURCE_EXTS
+                ):
+                    doc = db.upsert_document_placeholder(
+                        doc_id=generate_id("doc"),
+                        rel_path=rel_posix,
+                        zone=zone_name,
+                        name=child.name,
+                        file_ext=ext,
+                        sha256=sha256_file(child),
+                        size_bytes=stat.st_size,
+                        mtime_ns=stat.st_mtime_ns,
+                        index_status="indexing",
+                        selected_in_scope=1 if zone_name == "sources" else 0,
+                    )
+                    try:
+                        doc = index_single_document(
+                            db=db,
+                            notebook_id=notebook_id,
+                            notebook_root=nb_root,
+                            document_id=doc["id"],
+                            rel_path=rel_posix,
+                            allow_pptx_prerender=False,
+                        )
+                    except Exception:
+                        doc = db.get_document(doc["id"]) or doc
+                    docs_by_rel[rel_posix] = doc
+                    files.append(
+                        {
+                            "id": doc["id"],
+                            "name": doc["name"],
+                            "rel_path": doc["rel_path"],
+                            "node_type": "file",
+                            "zone": doc["zone"],
+                            "file_ext": doc["file_ext"],
+                            "size_bytes": doc["size_bytes"],
+                            "page_count": doc["page_count"],
+                            "token_count": doc["token_count"],
+                            "index_status": doc["index_status"],
+                            "scanned_pages": doc["scanned_pages"],
+                            "error_message": doc["error_message"],
+                            "selected_in_scope": doc["selected_in_scope"],
+                            "updated_at": doc["updated_at"],
+                        }
+                    )
+                else:
+                    files.append(
+                        {
+                            "id": f"fs_{rel_posix.replace('/', '_')}",
+                            "name": child.name,
+                            "rel_path": rel_posix,
+                            "node_type": "file",
+                            "zone": zone_name,
+                            "file_ext": ext,
+                            "size_bytes": stat.st_size,
+                            "page_count": 0,
+                            "token_count": 0,
+                            "index_status": "pending",
+                            "scanned_pages": [],
+                            "error_message": None,
+                            "selected_in_scope": False,
+                            "updated_at": "",
+                        }
+                    )
 
     return [*folders, *files]
 
@@ -295,12 +350,16 @@ def get_project_tree(
             zone_dir=nb_root / "sources",
             zone_name="sources",
             docs_by_rel=docs_by_rel,
+            db=db,
+            notebook_id=notebook_id,
         ),
         "notes": _build_zone_tree(
             nb_root=nb_root,
             zone_dir=nb_root / "notes",
             zone_name="notes",
             docs_by_rel=docs_by_rel,
+            db=db,
+            notebook_id=notebook_id,
         ),
         "studio": _build_zone_tree(
             nb_root=nb_root,
@@ -707,8 +766,13 @@ async def reindex_source(
     vision_dpi = int(settings["grounding_defaults"].get("vision_render_dpi", 150))
     scanned_pages = updated.get("scanned_pages") or []
 
-    # PPTX reindex/re-render should succeed directly without blocking on legacy vision-confirmation 409
-    if not payload.enable_vision and not is_pptx_doc and len(scanned_pages) > threshold:
+    # PPTX reindex/re-render (or explicit skip_vision_confirm) succeeds directly without blocking on 409
+    if (
+        not payload.enable_vision
+        and not payload.skip_vision_confirm
+        and not is_pptx_doc
+        and len(scanned_pages) > threshold
+    ):
         raise AppError(
             ErrorCode.VISION_CONFIRMATION_REQUIRED,
             f"检测到 {len(scanned_pages)} 页扫描/图示页（超过阈值 {threshold}），请确认后启用视觉识别",
@@ -866,18 +930,24 @@ async def preview_source(
                 )
             render_engine = render_res.engine
             if render_res.pdf_path is not None and render_res.pdf_path.is_file():
+                pdf_ver = int(render_res.pdf_path.stat().st_mtime_ns)
                 rendered_pdf_url = (
-                    f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/rendered-pdf"
+                    f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/rendered-pdf?v={pdf_ver}"
                 )
         else:
             render_engine = "fallback"
+
+    raw_ver = (doc.get("sha256") or "")[:12] or str(doc.get("mtime_ns") or "")
+    raw_url = f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/raw"
+    if raw_ver:
+        raw_url = f"{raw_url}?v={raw_ver}"
 
     return ok(
         {
             "document_id": doc["id"],
             "name": doc["name"],
             "file_ext": doc["file_ext"],
-            "raw_url": f"/api/v1/notebooks/{notebook_id}/sources/{document_id}/raw",
+            "raw_url": raw_url,
             "abs_path": str(abs_doc_path) if abs_doc_path is not None else None,
             "rendered_pdf_url": rendered_pdf_url,
             "render_engine": render_engine,
@@ -1125,7 +1195,7 @@ def create_note(
         size_bytes=stat.st_size,
         mtime_ns=stat.st_mtime_ns,
         index_status="indexing",
-        selected_in_scope=1,
+        selected_in_scope=0,
     )
     index_single_document(
         db=db,
@@ -1255,6 +1325,11 @@ def rename_node(
     shutil.move(str(old_abs), str(new_abs))
     db.rename_paths(old_norm, new_norm, new_zone=new_zone)
     container.workspace.touch_notebook(notebook_id)
+    container.job_bus.publish(
+        notebook_id,
+        "index_completed",
+        {"action": "rename", "old_rel_path": old_norm, "new_rel_path": new_norm},
+    )
 
     return ok(
         {
@@ -1308,6 +1383,11 @@ def delete_node(
                     pass
 
     container.workspace.touch_notebook(notebook_id)
+    container.job_bus.publish(
+        notebook_id,
+        "index_completed",
+        {"action": "delete", "rel_path": rel_norm, "removed_document_ids": removed_ids},
+    )
 
     return ok(
         {

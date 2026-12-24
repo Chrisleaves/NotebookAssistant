@@ -567,8 +567,8 @@ class TestStudioDeckAndCardsAPI:
         assert len(q_items) == 2
         assert q_items[0]["question_type"] == "single_choice"
         assert q_items[0]["correct_answers"] == ["B"]
-        assert q_items[1]["question_type"] == "multiple_choice"
-        assert q_items[1]["correct_answers"] == ["A", "B"]
+        assert q_items[1]["question_type"] == "fill_blank"
+        assert q_items[1]["correct_answers"] == ["12000"]
 
         # Verify filtering by type=cards vs type=mindmap
         r_list_cards = await api_client.get(

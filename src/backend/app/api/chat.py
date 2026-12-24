@@ -275,6 +275,7 @@ async def chat_stream(
         title_task.add_done_callback(_cleanup_title_task)
 
     async def sse_generator():
+        completed = False
         try:
             async for event_name, data in run_grounded_chat_stream(
                 db=db,
@@ -294,14 +295,17 @@ async def chat_stream(
                 tree_navigator_override=tree_navigator_override,
                 embed_override=embed_override,
             ):
-                if event_name == "done" and title_task is not None:
-                    try:
-                        await asyncio.wait_for(asyncio.shield(title_task), timeout=2.0)
-                    except Exception:
-                        pass
+                if event_name == "done":
+                    completed = True
+                    if title_task is not None:
+                        try:
+                            await asyncio.wait_for(asyncio.shield(title_task), timeout=2.0)
+                        except Exception:
+                            pass
                 yield _sse_frame(event_name, data)
         finally:
-            pass
+            if not completed and title_task is not None and not title_task.done():
+                title_task.cancel()
 
     return StreamingResponse(
         sse_generator(),

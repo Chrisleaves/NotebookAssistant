@@ -89,6 +89,14 @@ class ProviderGateway:
             and self._shared_http_loop is loop
         ):
             return self._shared_http_client
+        old_client = self._shared_http_client
+        old_loop = self._shared_http_loop
+        if old_client is not None and not old_client.is_closed and old_loop is not None and not old_loop.is_closed():
+            try:
+                old_loop.call_soon_threadsafe(old_loop.create_task, old_client.aclose())
+            except Exception:
+                pass
+        self._pooled_client_ids.clear()
         self._shared_http_client = httpx.AsyncClient(
             timeout=60.0,
             limits=httpx.Limits(
@@ -160,12 +168,16 @@ class ProviderGateway:
 
         api_key = self.workspace.secret_store.get_provider_key(provider_id)
         if not api_key:
-            raise AppError(
-                ErrorCode.PROVIDER_NOT_CONFIGURED,
-                f"厂商 {provider['name']} 尚未配置 API Key，请先在设置弹窗中填入密钥",
-                status_code=400,
-                details={"provider_id": provider_id, "slot": slot},
-            )
+            # Custom non-builtin endpoints (e.g. local Ollama / vLLM gateways) may operate without an API key
+            if not bool(provider.get("builtin", True)):
+                api_key = "sk-no-key-required"
+            else:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"厂商 {provider['name']} 尚未配置 API Key，请先在设置弹窗中填入密钥",
+                    status_code=400,
+                    details={"provider_id": provider_id, "slot": slot},
+                )
 
         return ResolvedModelTarget(
             provider_id=provider_id,

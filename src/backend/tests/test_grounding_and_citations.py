@@ -6,12 +6,11 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 import pytest
-from pydantic_ai.models.test import TestModel
 
 from app.agent.citation_verifier import StreamingCitationRewriter, verify_citations_text
 from app.agent.grounded_agent import (
     GroundedDeps,
-    build_pydantic_grounded_agent,
+    build_chat_messages,
     run_grounded_chat_stream,
     tool_get_doc_tree,
     tool_list_scoped_sources,
@@ -169,10 +168,11 @@ class TestScopeIsolationAndGroundedAgent:
         assert "99.95%" in packed.context_text
         assert all(u.document_id == doc_allowed["id"] for u in packed.exposed_anchors.values())
 
-        # 3. Verify PydanticAI Agent constructs and runs cleanly with TestModel
-        agent = build_pydantic_grounded_agent(TestModel(call_tools=["list_scoped_sources"]))
-        run_res = await agent.run("列出当前已勾选来源", deps=deps)
-        assert isinstance(run_res.output, str) and len(run_res.output) > 0
+        # 3. Verify build_chat_messages injects ONLY scoped context cleanly
+        messages = build_chat_messages(packed=packed, history=[], query="列出当前已勾选来源")
+        assert len(messages) == 2
+        assert "forbidden.pptx" not in str(messages[-1]["content"])
+        assert "99.95%" in str(messages[-1]["content"])
 
     @pytest.mark.asyncio
     async def test_grounded_chat_stream_with_mock_llm_reasoning_citations_and_refusal(

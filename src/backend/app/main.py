@@ -118,8 +118,15 @@ class SelectiveGZipMiddleware:
                 more_body = bool(message.get("more_body", False))
 
                 if more_body:
-                    # Streaming response: only buffer up to minimum threshold before falling back cleanly
                     buffered_chunks.append(body)
+                    buffered_len = sum(len(c) for c in buffered_chunks)
+                    if buffered_len > 2 * 1024 * 1024:
+                        # Exceeds 2 MB streaming buffer cap: flush uncompressed and passthrough remainder
+                        passthrough = True
+                        await send(start_message)
+                        for chunk in buffered_chunks:
+                            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+                        buffered_chunks.clear()
                     return
 
                 full_body = b"".join([*buffered_chunks, body]) if buffered_chunks else body

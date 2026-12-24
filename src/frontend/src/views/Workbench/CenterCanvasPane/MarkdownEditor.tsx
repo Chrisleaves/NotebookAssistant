@@ -118,6 +118,7 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
   const editorViewRef = useRef<EditorView | null>(null);
   const contentRef = useRef(content);
   contentRef.current = content;
+  const loadedDocIdRef = useRef<string | null>(null);
 
   const noteQuery = useQuery({
     queryKey: ['note', notebookId, documentId],
@@ -125,14 +126,18 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
   });
 
   useEffect(() => {
-    if (noteQuery.data) {
+    if (!noteQuery.data) return;
+    // Only overwrite local editor buffer on initial document load or when user has no unsaved in-flight edits
+    const isFreshLoad = loadedDocIdRef.current !== documentId;
+    if (isFreshLoad || contentRef.current === savedContent) {
+      loadedDocIdRef.current = documentId;
       setContent(noteQuery.data.content);
       setSavedContent(noteQuery.data.content);
       setMtimeNs(noteQuery.data.mtime_ns);
       setTabDirty(documentId, false);
       setConflictDetected(false);
     }
-  }, [noteQuery.data, documentId, setTabDirty]);
+  }, [noteQuery.data, documentId, savedContent, setTabDirty]);
 
   const isDirty = content !== savedContent;
 
@@ -146,10 +151,14 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
         content: nextContent,
         expected_mtime_ns: force ? undefined : mtimeNs,
       }),
-    onSuccess: (updated) => {
+    onSuccess: (updated, vars) => {
       setSavedContent(updated.content);
       setMtimeNs(updated.mtime_ns);
-      setTabDirty(documentId, false);
+      // Preserve any characters typed while PUT /notes was in flight
+      const stillMatchesSaved = contentRef.current === vars.nextContent;
+      if (stillMatchesSaved) {
+        setTabDirty(documentId, false);
+      }
       setConflictDetected(false);
       queryClient.setQueryData(['note', notebookId, documentId], updated);
       pushToast('笔记已原子保存并刷新双链索引', 'success');

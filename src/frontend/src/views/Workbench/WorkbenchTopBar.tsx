@@ -56,9 +56,12 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
 
   const handleSwitchNotebook = (nb: NotebookSummary) => {
     if (nb.id === notebook?.id) return;
-    resetForNotebook();
-    resetChat();
-    resetStudio();
+    // Defer store resets until NotebookTransitionOverlay covers the viewport (or reset immediately in headless tests)
+    if (!useAppStore.getState().transitionHostMounted) {
+      resetForNotebook();
+      resetChat();
+      resetStudio();
+    }
     openNotebook(nb.id, {
       title: nb.title,
       description: nb.description,

@@ -1,6 +1,16 @@
 import { create } from 'zustand';
-import type { FontFamilyId, FontScaleMode, LanguageCode, ThemeMode } from '@/api/types';
+import type { FontFamilyId, FontScaleMode, LanguageCode, ThemeMode, TreeZone } from '@/api/types';
 import { applyFontFamilyToDom, DEFAULT_FONT_FAMILY, isValidFontFamily } from '@/lib/fonts';
+
+export interface PendingOpenDoc {
+  notebookId: string;
+  documentId: string;
+  title: string;
+  zone: TreeZone;
+  fileExt: string;
+  relPath: string;
+  pageNo?: number | null;
+}
 
 export type AppSettingsTabKey = 'general' | 'grounding';
 export type ModelSettingsTabKey = 'models' | 'slots' | 'usage';
@@ -69,6 +79,7 @@ interface AppState {
   modelSettingsInitialTab: ModelSettingsTabKey;
   apiKeyAlert: ApiKeyAlertState | null;
   notebookTransition: NotebookTransitionState | null;
+  pendingOpenDoc: PendingOpenDoc | null;
   recentlyReturnedNotebookId: string | null;
   transitionHostMounted: boolean;
   searchOpen: boolean;
@@ -77,6 +88,8 @@ interface AppState {
   backendVersion: string;
 
   openNotebook: (notebookId: string, meta?: OpenNotebookTransitionMeta) => void;
+  setPendingOpenDoc: (doc: PendingOpenDoc | null) => void;
+  consumePendingOpenDoc: (notebookId: string) => PendingOpenDoc | null;
   setTransitionHostMounted: (mounted: boolean) => void;
   commitNotebookTransitionMount: (notebookId: string) => void;
   completeExitToHome: (notebookId: string) => void;
@@ -156,7 +169,7 @@ const initialStoredLanguage = (): LanguageCode => {
   return 'zh-CN';
 };
 
-export const useAppStore = create<AppState>((set) => ({
+export const useAppStore = create<AppState>((set, get) => ({
   activeNotebookId: null,
   theme: initialStoredTheme(),
   fontScale: initialStoredFontScale(),
@@ -168,12 +181,22 @@ export const useAppStore = create<AppState>((set) => ({
   modelSettingsInitialTab: 'models',
   apiKeyAlert: null,
   notebookTransition: null,
+  pendingOpenDoc: null,
   recentlyReturnedNotebookId: null,
   transitionHostMounted: false,
   searchOpen: false,
   backendStatus: 'connecting',
   useMock: import.meta.env.VITE_USE_MOCK === '1',
   backendVersion: '',
+
+  setPendingOpenDoc: (doc) => set({ pendingOpenDoc: doc }),
+
+  consumePendingOpenDoc: (notebookId) => {
+    const current = get().pendingOpenDoc;
+    if (!current || current.notebookId !== notebookId) return null;
+    set({ pendingOpenDoc: null });
+    return current;
+  },
 
   openNotebook: (notebookId, meta) =>
     set((state) => {

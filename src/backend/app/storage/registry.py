@@ -6,6 +6,7 @@ import copy
 import json
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,35 @@ def _display_workspace_path(path: Path) -> str:
 
 
 _LAST_OPENED_THROTTLE_SEC = 60.0
+_MAX_OPEN_NOTEBOOK_DBS = 4
+_MAX_COVER_IMAGE_CHARS = 600_000
+
+
+def _sanitize_cover_image(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > _MAX_COVER_IMAGE_CHARS:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "封皮图片数据过大，请选择更小的图片",
+            status_code=400,
+        )
+    lowered = cleaned.lower()
+    if not (
+        cleaned.startswith("/")
+        or lowered.startswith("data:image/")
+        or lowered.startswith("https://")
+        or lowered.startswith("http://")
+    ):
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "不支持的封皮图片路径格式",
+            status_code=400,
+        )
+    return cleaned
 
 
 class WorkspaceManager:
@@ -106,7 +136,7 @@ class WorkspaceManager:
         self.workspace_root = workspace_root.resolve()
         self.secret_store = secret_store
         self._lock = threading.RLock()
-        self._db_cache: dict[Path, NotebookDB] = {}
+        self._db_cache: OrderedDict[Path, NotebookDB] = OrderedDict()
         self._settings_cache: tuple[Path, tuple[int, int], dict[str, Any]] | None = None
         self._registry_cache: tuple[Path, tuple[int, int], dict[str, Any]] | None = None
         self._last_opened_write_ts: dict[str, float] = {}
@@ -209,11 +239,19 @@ class WorkspaceManager:
 
     def get_db_for_root(self, nb_root: Path) -> NotebookDB:
         resolved = nb_root.resolve()
+        evicted: list[NotebookDB] = []
         with self._lock:
             db = self._db_cache.get(resolved)
-            if db is None:
+            if db is not None:
+                self._db_cache.move_to_end(resolved)
+            else:
                 db = NotebookDB(resolved)
                 self._db_cache[resolved] = db
+                while len(self._db_cache) > _MAX_OPEN_NOTEBOOK_DBS:
+                    _, old_db = self._db_cache.popitem(last=False)
+                    evicted.append(old_db)
+        for old_db in evicted:
+            old_db.close_all()
         if db.db_path.exists():
             db.ensure_indexes()
         return db
@@ -575,15 +613,17 @@ class WorkspaceManager:
 
     def _enrich_notebook_card(self, nb: dict[str, Any]) -> dict[str, Any]:
         nb_root = self.resolve_notebook_root(nb)
-        stats = (
-            self._get_db_for_root(nb_root).get_stats()
-            if nb_root.exists()
-            else {
-                "source_count": 0,
-                "note_count": 0,
-                "studio_count": 0,
-            }
-        )
+        if not nb_root.exists():
+            stats = {"source_count": 0, "note_count": 0, "studio_count": 0}
+        else:
+            resolved = nb_root.resolve()
+            with self._lock:
+                cached_db = self._db_cache.get(resolved)
+            stats = (
+                cached_db.get_stats()
+                if cached_db is not None
+                else NotebookDB.read_stats_readonly(resolved)
+            )
         return {
             "id": nb["id"],
             "title": nb["title"],
@@ -615,6 +655,7 @@ class WorkspaceManager:
         cleaned_title = title.strip()
         if not cleaned_title:
             raise AppError(ErrorCode.VALIDATION_ERROR, "Notebook 标题不能为空", status_code=400)
+        cover_image = _sanitize_cover_image(cover_image)
 
         registry = self._read_registry()
         existing_nbs = registry.get("notebooks", [])
@@ -755,9 +796,11 @@ class WorkspaceManager:
                     )
             target["title"] = new_title
 
-        for field in ("description", "icon", "accent_color", "cover_image", "tags", "pinned", "archived"):
+        for field in ("description", "icon", "accent_color", "tags", "pinned", "archived"):
             if field in patch and patch[field] is not None:
                 target[field] = patch[field]
+        if "cover_image" in patch:
+            target["cover_image"] = _sanitize_cover_image(patch["cover_image"])
 
         target["updated_at"] = utc_now_iso()
         self._write_registry(registry)

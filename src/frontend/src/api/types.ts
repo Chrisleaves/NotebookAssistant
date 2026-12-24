@@ -378,6 +378,7 @@ export interface ImportSourcesResponse {
 export interface ReindexSourceRequest {
   enable_vision: boolean;
   vision_pages?: number[];
+  skip_vision_confirm?: boolean;
 }
 
 export interface ReindexSourceResponse {

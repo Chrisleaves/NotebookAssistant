@@ -80,9 +80,11 @@ def index_single_document(
         stat = abs_path.stat()
         digest = sha256_file(abs_path)
 
-        # Persist parsed text/units/tree to SQLite FIRST so AI Q&A and search work immediately
-        # even while native PPTX slide pre-rendering runs right after.
-        status = "ready"
+        will_prerender_pptx = abs_path.suffix.lower() == ".pptx" and (
+            allow_pptx_prerender or pptx_render_override is not None
+        )
+        # Keep status='indexing' while PPTX pre-rendering is in progress so the tree badge stays accurate
+        initial_status = "indexing" if will_prerender_pptx else "ready"
 
         db.save_parsed_index(
             document_id=document_id,
@@ -91,7 +93,7 @@ def index_single_document(
             mtime_ns=stat.st_mtime_ns,
             page_count=parsed.page_count,
             token_count=parsed.token_count,
-            index_status=status,
+            index_status=initial_status,
             scanned_pages=parsed.scanned_pages,
             error_message=None,
             units=[u.to_db_dict() for u in parsed.units],
@@ -100,9 +102,7 @@ def index_single_document(
         )
 
         # Pre-render .pptx slides during upload/import indexing so opening preview is instantaneous
-        if abs_path.suffix.lower() == ".pptx" and (
-            allow_pptx_prerender or pptx_render_override is not None
-        ):
+        if will_prerender_pptx:
             if job_bus:
                 job_bus.publish(
                     notebook_id,
@@ -140,6 +140,9 @@ def index_single_document(
                     abs_path.name,
                     render_exc,
                 )
+            db.update_document_status(document_id, "ready", None)
+
+        status = "ready"
 
         if job_bus:
             job_bus.publish(

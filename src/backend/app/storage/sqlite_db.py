@@ -189,7 +189,8 @@ def _apply_pragmas(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA temp_store = MEMORY;")
-    conn.execute("PRAGMA cache_size = -16000;")
+    conn.execute("PRAGMA cache_size = -4000;")
+    conn.execute("PRAGMA journal_size_limit = 8388608;")
 
 
 def _close_conns_finalizer(
@@ -338,6 +339,34 @@ class NotebookDB:
     # ------------------------------------------------------------------
     # Stats & Scope helpers
     # ------------------------------------------------------------------
+    @staticmethod
+    def read_stats_readonly(notebook_root: Path) -> dict[str, int]:
+        """Read notebook counts using a short-lived minimal connection without keeping a pool open."""
+        db_path = notebook_root.resolve() / ".notebook" / "index.sqlite"
+        if not db_path.exists():
+            return {"source_count": 0, "note_count": 0, "studio_count": 0}
+        conn = sqlite3.connect(str(db_path), timeout=3.0)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 3000;")
+            conn.execute("PRAGMA cache_size = -500;")
+            rows = conn.execute(
+                "SELECT zone, COUNT(*) AS cnt FROM documents GROUP BY zone"
+            ).fetchall()
+            counts = {r["zone"]: int(r["cnt"]) for r in rows}
+            studio_art_cnt = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM studio_artifacts"
+            ).fetchone()["cnt"]
+            return {
+                "source_count": counts.get("sources", 0),
+                "note_count": counts.get("notes", 0),
+                "studio_count": max(counts.get("studio", 0), int(studio_art_cnt)),
+            }
+        except sqlite3.OperationalError:
+            return {"source_count": 0, "note_count": 0, "studio_count": 0}
+        finally:
+            conn.close()
+
     def get_stats(self) -> dict[str, int]:
         if not self.db_path.exists():
             return {"source_count": 0, "note_count": 0, "studio_count": 0}
@@ -584,6 +613,23 @@ class NotebookDB:
             ).fetchall()
         return [str(r["sha256"]) for r in rows if r["sha256"]]
 
+    def update_document_status(
+        self,
+        document_id: str,
+        index_status: str,
+        error_message: str | None = None,
+    ) -> None:
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE documents
+                SET index_status = ?, error_message = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (index_status, error_message, now, document_id),
+            )
+
     def delete_documents_by_prefix(self, rel_path: str) -> list[str]:
         """Delete exact rel_path or all child documents under folder prefix rel_path/."""
         prefix_like = f"{rel_path}/%"
@@ -598,6 +644,10 @@ class NotebookDB:
                 conn.execute(f"DELETE FROM source_units_fts WHERE document_id IN ({placeholders})", doc_ids)
                 conn.execute(f"DELETE FROM documents WHERE id IN ({placeholders})", doc_ids)
                 self._resolve_wikilinks_in_conn(conn)
+            conn.execute(
+                "DELETE FROM studio_artifacts WHERE rel_path = ? OR rel_path LIKE ?",
+                (rel_path, prefix_like),
+            )
         return doc_ids
 
     def rename_paths(self, old_rel_path: str, new_rel_path: str, *, new_zone: str) -> None:
@@ -623,6 +673,21 @@ class NotebookDB:
                     WHERE id = ?
                     """,
                     (updated_path, new_zone, new_name, new_ext, now, r["id"]),
+                )
+            art_rows = conn.execute(
+                "SELECT id, rel_path FROM studio_artifacts WHERE rel_path = ? OR rel_path LIKE ?",
+                (old_rel_path, f"{old_prefix}%"),
+            ).fetchall()
+            for ar in art_rows:
+                cur_ap = ar["rel_path"]
+                updated_ap = (
+                    new_rel_path
+                    if cur_ap == old_rel_path
+                    else new_rel_path + cur_ap[len(old_rel_path):]
+                )
+                conn.execute(
+                    "UPDATE studio_artifacts SET rel_path = ?, updated_at = ? WHERE id = ?",
+                    (updated_ap, now, ar["id"]),
                 )
             self._resolve_wikilinks_in_conn(conn)
 
@@ -1179,18 +1244,58 @@ class NotebookDB:
             result.append(item)
         return result
 
-    def list_unit_embedding_blobs_for_documents(
+    def list_units_for_documents_budgeted(
+        self,
+        document_ids: list[str],
+        token_budget: int,
+    ) -> list[dict[str, Any]]:
+        """Stream units from SQLite and stop as soon as token_budget is filled."""
+        if not document_ids or token_budget <= 0:
+            return []
+        placeholders = ",".join("?" for _ in document_ids)
+        selected: list[dict[str, Any]] = []
+        remaining = int(token_budget)
+        with self.connect() as conn:
+            cursor = conn.execute(
+                f"""
+                SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
+                       d.rel_path AS document_rel_path
+                FROM source_units u
+                JOIN documents d ON d.id = u.document_id
+                WHERE u.document_id IN ({placeholders})
+                ORDER BY u.document_id ASC, u.unit_index ASC
+                """,
+                document_ids,
+            )
+            while True:
+                batch = cursor.fetchmany(128)
+                if not batch:
+                    break
+                for r in batch:
+                    item = self._unit_row_to_dict(r)
+                    item["document_name"] = r["document_name"]
+                    item["document_file_ext"] = r["document_file_ext"]
+                    item["document_rel_path"] = r["document_rel_path"]
+                    tok = int(item.get("token_count") or 0)
+                    if remaining - tok < 0 and selected:
+                        return selected
+                    selected.append(item)
+                    remaining -= tok
+        return selected
+
+    def iter_unit_embedding_blobs_for_documents(
         self,
         *,
         document_ids: list[str],
         model_id: str,
-    ) -> list[tuple[str, str, int, int, bytes]]:
-        """Fetch only compact (unit_id, document_id, unit_index, dim, vector_blob) tuples without text hydration."""
+        batch_size: int = 256,
+    ):
+        """Stream compact (unit_id, document_id, unit_index, dim, vector_blob) tuples without materializing all blobs."""
         if not document_ids or not model_id:
-            return []
+            return
         placeholders = ",".join("?" for _ in document_ids)
         with self.connect() as conn:
-            rows = conn.execute(
+            cursor = conn.execute(
                 f"""
                 SELECT u.id AS unit_id, u.document_id, u.unit_index, e.dim, e.vector_blob
                 FROM unit_embeddings e
@@ -1199,17 +1304,33 @@ class NotebookDB:
                   AND u.document_id IN ({placeholders})
                 """,
                 [model_id, *document_ids],
-            ).fetchall()
-        return [
-            (
-                str(r["unit_id"]),
-                str(r["document_id"]),
-                int(r["unit_index"]),
-                int(r["dim"]),
-                bytes(r["vector_blob"]),
             )
-            for r in rows
-        ]
+            while True:
+                rows = cursor.fetchmany(batch_size)
+                if not rows:
+                    break
+                for r in rows:
+                    yield (
+                        str(r["unit_id"]),
+                        str(r["document_id"]),
+                        int(r["unit_index"]),
+                        int(r["dim"]),
+                        bytes(r["vector_blob"]),
+                    )
+
+    def list_unit_embedding_blobs_for_documents(
+        self,
+        *,
+        document_ids: list[str],
+        model_id: str,
+    ) -> list[tuple[str, str, int, int, bytes]]:
+        """Fetch only compact (unit_id, document_id, unit_index, dim, vector_blob) tuples without text hydration."""
+        return list(
+            self.iter_unit_embedding_blobs_for_documents(
+                document_ids=document_ids,
+                model_id=model_id,
+            )
+        )
 
     def list_unit_embeddings_for_documents(
         self,

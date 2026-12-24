@@ -167,9 +167,25 @@ impl WatcherRegistry {
         })
         .map_err(|e| format!("Failed to initialize filesystem watcher: {e}"))?;
 
-        watcher
-            .watch(&target, RecursiveMode::Recursive)
-            .map_err(|e| format!("Failed to watch directory {}: {e}", target.display()))?;
+        // For managed notebooks (sources/notes/studio present), watch only content subdirectories
+        // so SQLite WAL/SHM and render-cache writes inside .notebook/ never wake ReadDirectoryChangesW.
+        let managed_subdirs = ["sources", "notes", "studio"]
+            .iter()
+            .map(|sub| target.join(sub))
+            .filter(|p| p.is_dir())
+            .collect::<Vec<_>>();
+
+        if managed_subdirs.len() == 3 {
+            for sub in &managed_subdirs {
+                watcher
+                    .watch(sub, RecursiveMode::Recursive)
+                    .map_err(|e| format!("Failed to watch directory {}: {e}", sub.display()))?;
+            }
+        } else {
+            watcher
+                .watch(&target, RecursiveMode::Recursive)
+                .map_err(|e| format!("Failed to watch directory {}: {e}", target.display()))?;
+        }
 
         if let Ok(mut guard) = self.watchers.lock() {
             guard.insert(notebook_id, watcher);

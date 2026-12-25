@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Check,
+  Compass,
   Globe,
   Loader2,
   Monitor,
@@ -54,8 +55,14 @@ export function AppSettingsModal() {
       language: s.language,
     }))
   );
-  const { setAppSettingsOpen, setTheme, setFontScale, setFontFamily, setLanguage } =
-    useAppStore.getState();
+  const {
+    setAppSettingsOpen,
+    setTheme,
+    setFontScale,
+    setFontFamily,
+    setLanguage,
+    setOnboardingGuideOpen,
+  } = useAppStore.getState();
   const [draft, setDraft] = useState<AppSettingsDraft | null>(null);
 
   useEffect(() => {
@@ -387,6 +394,32 @@ export function AppSettingsModal() {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Replay Onboarding Guide */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-canvas/60 p-4">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-[0.92rem] font-semibold text-foreground">
+                    <Compass className="h-4 w-4 text-accent" strokeWidth={1.7} aria-hidden="true" />
+                    新手引导
+                  </div>
+                  <p className="text-[0.78rem] text-muted-foreground">
+                    重新浏览带界面演示的新手卡片引导，快速回顾常用功能
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="replay-onboarding-btn"
+                  className="shrink-0"
+                  onClick={() => {
+                    setAppSettingsOpen(false);
+                    setOnboardingGuideOpen(true);
+                  }}
+                >
+                  再看一次
+                </Button>
               </div>
             </div>
           )}

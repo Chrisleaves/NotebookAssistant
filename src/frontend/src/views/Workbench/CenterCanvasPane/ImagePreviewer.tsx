@@ -82,7 +82,7 @@ export function ImagePreviewer({ notebookId, relPath, title }: ImagePreviewerPro
       const info = await resolveNodePath(notebookId, relPath);
       const opened = await openInExplorer(info.abs_path).catch(() => false);
       if (!opened) {
-        pushToast('图片文件路径', 'info', info.abs_path);
+        pushToast('请在桌面端打开所在文件夹', 'info');
       }
     } catch (err) {
       pushToast('打开所在文件夹失败', 'error', (err as Error).message);

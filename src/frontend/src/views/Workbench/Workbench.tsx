@@ -16,7 +16,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
-import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
+import { isNotebookEmptyCanvas, useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { ProjectTree } from '@/views/Workbench/LeftTreePane/ProjectTree';
@@ -202,8 +202,13 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     }
   }, [notebookId, openDocumentTab]);
 
-  // Auto-open first PDF source ONLY ONCE upon initial entry into a notebook.
-  // Closing the last remaining tab afterwards must leave the canvas cleanly empty.
+  // Track active notebook inside workbench store so closing the last tab persists empty-canvas intent
+  useEffect(() => {
+    useWorkbenchStore.getState().setCurrentNotebookId(notebookId);
+  }, [notebookId]);
+
+  // Auto-open first PDF source ONLY ONCE upon initial entry into a notebook,
+  // unless the user previously closed all tabs in this notebook (persisted across HomeHub & restarts).
   const autoOpenedNotebookRef = useRef<string | null>(null);
   useEffect(() => {
     if (autoOpenedNotebookRef.current === notebookId) return;
@@ -218,6 +223,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     }
     if (!treeQuery.data) return;
     autoOpenedNotebookRef.current = notebookId;
+    if (isNotebookEmptyCanvas(notebookId)) return;
     if (useWorkbenchStore.getState().tabs.length > 0) return;
     const preferredPdf = availableSources.find((f) => f.file_ext === '.pdf');
     const fallback = preferredPdf || availableNotes[0] || availableSources[0];

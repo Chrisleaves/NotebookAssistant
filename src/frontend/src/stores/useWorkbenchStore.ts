@@ -90,7 +90,41 @@ function syncDerived(groups: EditorGroup[], focusedGroupId: string, weights?: nu
   };
 }
 
+const EMPTY_CANVAS_STORAGE_KEY = 'na_empty_canvas_notebooks_v1';
+
+function readEmptyCanvasMap(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(EMPTY_CANVAS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isNotebookEmptyCanvas(notebookId: string): boolean {
+  if (!notebookId) return false;
+  return Boolean(readEmptyCanvasMap()[notebookId]);
+}
+
+export function setNotebookEmptyCanvas(notebookId: string, empty: boolean): void {
+  if (!notebookId) return;
+  try {
+    const map = readEmptyCanvasMap();
+    if (empty) {
+      map[notebookId] = true;
+    } else {
+      delete map[notebookId];
+    }
+    window.localStorage.setItem(EMPTY_CANVAS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
 interface WorkbenchState {
+  currentNotebookId: string | null;
   leftWidth: number;
   rightWidth: number;
   leftCollapsed: boolean;
@@ -109,6 +143,7 @@ interface WorkbenchState {
   visionConfirmTarget: VisionConfirmStateTarget | null;
   seenVisionEventKeys: Record<string, boolean>;
 
+  setCurrentNotebookId: (notebookId: string | null) => void;
   setLeftWidth: (w: number) => void;
   setRightWidth: (w: number) => void;
   setLeftCollapsed: (collapsed: boolean) => void;
@@ -182,6 +217,7 @@ function getNormalizedGroups(state: WorkbenchState): EditorGroup[] {
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
+  currentNotebookId: null,
   leftWidth: 282,
   rightWidth: 408,
   leftCollapsed: false,
@@ -198,6 +234,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   visionConfirmTarget: null,
   seenVisionEventKeys: {},
 
+  setCurrentNotebookId: (currentNotebookId) => set({ currentNotebookId }),
   setLeftWidth: (w) => set({ leftWidth: Math.min(420, Math.max(210, Math.round(w))) }),
   setRightWidth: (w) => set({ rightWidth: Math.min(580, Math.max(320, Math.round(w))) }),
   setLeftCollapsed: (leftCollapsed) => set({ leftCollapsed }),
@@ -236,7 +273,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       };
     }),
 
-  openDocumentTab: (doc, targetGroupId) =>
+  openDocumentTab: (doc, targetGroupId) => {
+    const nbId = get().currentNotebookId;
+    if (nbId) setNotebookEmptyCanvas(nbId, false);
     set((s) => {
       const groups = getNormalizedGroups(s);
       const isIncomingDraft = doc.documentId.startsWith('draft_');
@@ -307,9 +346,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           : g
       );
       return syncDerived(nextGroups, destGroupId, s.groupWeights);
-    }),
+    });
+  },
 
-  openGraphTab: () =>
+  openGraphTab: () => {
+    const nbId = get().currentNotebookId;
+    if (nbId) setNotebookEmptyCanvas(nbId, false);
     set((s) => {
       const groups = getNormalizedGroups(s);
       for (const g of groups) {
@@ -337,7 +379,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         g.id === destId ? { ...g, tabs: [...g.tabs, next], activeTabId: next.id } : g
       );
       return syncDerived(nextGroups, destId, s.groupWeights);
-    }),
+    });
+  },
 
   replaceTabIdentity: (oldId, patch) =>
     set((s) => {
@@ -454,6 +497,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       });
 
       if (surviving.length === 0) {
+        if (s.currentNotebookId) {
+          setNotebookEmptyCanvas(s.currentNotebookId, true);
+        }
         return syncDerived(createInitialGroups(), 'group-0', [1]);
       }
       return syncDerived(surviving, s.focusedGroupId, survivingWeights);
@@ -666,7 +712,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       return syncDerived(nextGroups, newGroupId, nextWeights);
     }),
 
-  jumpToCitation: (rawCitation) =>
+  jumpToCitation: (rawCitation) => {
+    const nbId = get().currentNotebookId;
+    if (nbId) setNotebookEmptyCanvas(nbId, false);
     set((s) => {
       const groups = getNormalizedGroups(s);
       const citation = toFullCitation(rawCitation);
@@ -704,7 +752,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         ...syncDerived(nextGroups, destId, s.groupWeights),
         targetCitation: { ...citation, _nonce: Date.now() },
       };
-    }),
+    });
+  },
 
   clearTargetCitation: () => set({ targetCitation: null }),
 

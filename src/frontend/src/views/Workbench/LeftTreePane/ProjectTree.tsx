@@ -272,7 +272,8 @@ export const ProjectTree = memo(function ProjectTree({
       }
       if (res.skipped.length > 0) {
         const formatSkipped = (s: (typeof res.skipped)[number]) => {
-          const label = s.filename || s.name || s.rel_path || s.file_path || s.path || '未知文件';
+          const rawLabel = s.filename || s.name || s.rel_path || s.file_path || s.path || '未知文件';
+          const label = rawLabel.split(/[\\/]/).pop() || rawLabel;
           const reason = s.reason === 'duplicate' ? '内容重复已跳过' : s.reason;
           return `${label}: ${reason}`;
         };
@@ -321,7 +322,8 @@ export const ProjectTree = memo(function ProjectTree({
           'warning',
           res.skipped
             .map((s) => {
-              const label = s.filename || s.name || s.rel_path || s.file_path || s.path || '文件';
+              const rawLabel = s.filename || s.name || s.rel_path || s.file_path || s.path || '文件';
+              const label = rawLabel.split(/[\\/]/).pop() || rawLabel;
               return `${label}: ${s.reason === 'duplicate' ? '内容重复' : s.reason}`;
             })
             .join('；')
@@ -476,7 +478,7 @@ export const ProjectTree = memo(function ProjectTree({
         const info = await resolveNodePath(notebookId, node.rel_path);
         const opened = await openInExplorer(info.abs_path).catch(() => false);
         if (!opened) {
-          pushToast('文件所在路径', 'info', info.abs_path);
+          pushToast('请在桌面端打开所在文件夹', 'info');
         }
       } catch (err) {
         pushToast('打开所在文件夹失败', 'error', (err as Error).message);
@@ -680,7 +682,7 @@ export const ProjectTree = memo(function ProjectTree({
               setPromptModal({ kind: 'folder', parentDir: 'sources' });
             }}
             aria-label="新建目录"
-            title="在 sources/ 下新建文件夹"
+            title="新建文件夹"
           >
             <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
@@ -986,7 +988,13 @@ export const ProjectTree = memo(function ProjectTree({
           <DialogHeader>
             <DialogTitle>移入回收站</DialogTitle>
             <DialogDescription>
-              确认将 <code>{deleteTarget?.rel_path}</code> 移入系统回收站？可在回收站中恢复。
+              确认将「
+              {deleteTarget?.node_type === 'file' &&
+              deleteTarget.zone === 'notes' &&
+              deleteTarget.file_ext.toLowerCase() === '.md'
+                ? deleteTarget.name.replace(/\.md$/i, '')
+                : deleteTarget?.name}
+              」移入系统回收站？可在回收站中恢复。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

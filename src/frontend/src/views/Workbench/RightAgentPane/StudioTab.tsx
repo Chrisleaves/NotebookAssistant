@@ -554,6 +554,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     mutationFn: (artifactId: string) => promoteArtifactToNote(notebookId, artifactId),
     onSuccess: (res) => {
       invalidateAfterStudioChange();
+      const noteTitle = (res.rel_path.split('/').pop() || 'Studio笔记.md').replace(/\.md$/i, '');
       openDocumentTab({
         documentId: res.document_id,
         title: res.rel_path.split('/').pop() || 'Studio笔记.md',
@@ -561,7 +562,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         fileExt: '.md',
         relPath: res.rel_path,
       });
-      pushToast('已将 Studio 产物转为笔记', 'success', res.rel_path);
+      pushToast('已将 Studio 产物转为笔记', 'success', noteTitle);
     },
     onError: (err: Error) => pushToast('转存笔记失败', 'error', err.message),
   });

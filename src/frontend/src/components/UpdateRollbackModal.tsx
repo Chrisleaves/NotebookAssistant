@@ -81,7 +81,7 @@ export function UpdateRollbackModal() {
   const handleOpenFolder = async () => {
     const ok = await openUpdateCacheDir(updateDirPath);
     if (!ok) {
-      pushToast(t('update.openFolder'), 'info', updateDirPath || 'update/');
+      pushToast(t('update.openFolder'), 'info', '请在桌面端打开更新缓存目录');
     }
   };
 

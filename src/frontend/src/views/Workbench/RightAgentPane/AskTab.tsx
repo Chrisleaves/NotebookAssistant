@@ -876,6 +876,7 @@ export function AskTab({ notebookId }: AskTabProps) {
         const res = await saveMessageAsNote(notebookId, msg.id, {});
         await queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
         await queryClient.invalidateQueries({ queryKey: ['notebooks'] });
+        const noteTitle = (res.rel_path.split('/').pop() || '研读笔记.md').replace(/\.md$/i, '');
         openDocumentTab({
           documentId: res.document_id,
           title: res.rel_path.split('/').pop() || '研读笔记.md',
@@ -883,7 +884,7 @@ export function AskTab({ notebookId }: AskTabProps) {
           fileExt: '.md',
           relPath: res.rel_path,
         });
-        pushToast('已存为 Obsidian Markdown 笔记并附带出处脚注', 'success', res.rel_path);
+        pushToast('已存为笔记并附带出处脚注', 'success', noteTitle);
       } catch (err) {
         pushToast('存为笔记失败', 'error', (err as Error).message);
       } finally {

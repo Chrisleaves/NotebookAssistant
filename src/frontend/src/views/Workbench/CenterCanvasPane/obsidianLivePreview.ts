@@ -466,6 +466,7 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
       // Double-click image: PURE SYNTAX ONLY (no image).
       IMAGE_RE.lastIndex = 0;
       let m: RegExpExecArray | null;
+      let hasCollapsedImageOnLine = false;
       while ((m = IMAGE_RE.exec(text)) !== null) {
         const start = line.from + m.index;
         const end = start + m[0].length;
@@ -477,9 +478,19 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
           start <= revealedImageRange.to &&
           end >= revealedImageRange.from;
         if (!explicitlyRevealed) {
+          hasCollapsedImageOnLine = true;
           const widget = new NoteImageWidget(ctx.notebookId, relPath, rawSrc, alt, start, end);
           addReplace(start, end, Decoration.replace({ widget }));
         }
+      }
+      if (hasCollapsedImageOnLine && /^\s*!\[[^\]]*\]\([^)\n]+\)\s*$/.test(text)) {
+        entries.push({
+          from: line.from,
+          to: line.from,
+          side: -1,
+          kind: 'line',
+          deco: Decoration.line({ class: 'cm-lp-image-line' }),
+        });
       }
 
       // Inline links / pasted non-image attachments: [label](href)

@@ -7,11 +7,13 @@ import {
   Loader2,
   RefreshCw,
   RotateCw,
+  Sparkles,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { BrandLogo } from '@/components/BrandLogo';
 import { formatVersionTag } from '@/api/endpoints/updater';
 import { APP_DISPLAY_VERSION } from '@/lib/appVersion';
+import { useAppStore } from '@/stores/useAppStore';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -194,6 +196,22 @@ export function BrandVersionMenu() {
                         : status === 'applying'
                           ? t('update.capsuleApplying')
                           : t('update.checkBtn')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={open ? 0 : -1}
+              data-testid="open-release-notes-btn"
+              onClick={() => {
+                setOpen(false);
+                useAppStore.getState().setReleaseNotesOpen(true);
+              }}
+              className="flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-[12px] text-secondary-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                <span>更新日志</span>
               </span>
             </button>
 

@@ -589,7 +589,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
       void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
       void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
       setSelectedId(created.document_id);
-      pushToast(`已创建双链笔记「${targetLabel}.md」并刷新图谱`, 'success', created.rel_path);
+      pushToast(`已创建双链笔记「${targetLabel}」并刷新图谱`, 'success');
     },
     onError: (err: Error) => {
       pushToast('创建双链笔记失败', 'error', err.message);
@@ -1418,11 +1418,6 @@ export function GraphView({ notebookId }: GraphViewProps) {
                 <h4 className="truncate text-[0.92rem] font-semibold text-foreground" title={inspectedNode.title}>
                   {inspectedNode.label}
                 </h4>
-                {inspectedNode.rel_path && (
-                  <p className="truncate font-mono text-[12px] text-muted-foreground" title={inspectedNode.rel_path}>
-                    {inspectedNode.rel_path}
-                  </p>
-                )}
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0">
@@ -1527,7 +1522,7 @@ export function GraphView({ notebookId }: GraphViewProps) {
                   ) : (
                     <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
-                  一键创建 notes/{inspectedNode.label}.md
+                  一键创建「{inspectedNode.label}」笔记
                 </Button>
               ) : (
                 <>

@@ -77,6 +77,9 @@ interface AppState {
   appSettingsInitialTab: AppSettingsTabKey;
   modelSettingsOpen: boolean;
   modelSettingsInitialTab: ModelSettingsTabKey;
+  onboardingGuideOpen: boolean;
+  releaseNotesOpen: boolean;
+  whatsNewCardOpen: boolean;
   apiKeyAlert: ApiKeyAlertState | null;
   notebookTransition: NotebookTransitionState | null;
   pendingOpenDoc: PendingOpenDoc | null;
@@ -106,6 +109,9 @@ interface AppState {
   setAppSettingsOpen: (open: boolean) => void;
   openModelSettings: (tab?: ModelSettingsTabKey) => void;
   setModelSettingsOpen: (open: boolean) => void;
+  setOnboardingGuideOpen: (open: boolean) => void;
+  setReleaseNotesOpen: (open: boolean) => void;
+  setWhatsNewCardOpen: (open: boolean) => void;
   showApiKeyAlert: (params?: {
     code?: string;
     title?: string;
@@ -179,6 +185,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   appSettingsInitialTab: 'general',
   modelSettingsOpen: false,
   modelSettingsInitialTab: 'models',
+  onboardingGuideOpen: false,
+  releaseNotesOpen: false,
+  whatsNewCardOpen: false,
   apiKeyAlert: null,
   notebookTransition: null,
   pendingOpenDoc: null,
@@ -376,6 +385,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
 
   setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
+  setOnboardingGuideOpen: (open) => set({ onboardingGuideOpen: open }),
+  setReleaseNotesOpen: (open) => set({ releaseNotesOpen: open }),
+  setWhatsNewCardOpen: (open) => set({ whatsNewCardOpen: open }),
 
   showApiKeyAlert: (params) => {
     const code = params?.code || 'PROVIDER_NOT_CONFIGURED';

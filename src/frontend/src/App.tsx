@@ -13,8 +13,13 @@ import {
 } from '@/stores/useAppStore';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { applyFontFamilyToDom } from '@/lib/fonts';
+import {
+  shouldShowOnboardingOnLaunch,
+  shouldShowWhatsNewAfterUpdate,
+} from '@/lib/releaseNotes';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
+import { UpdateWhatsNewCard } from '@/components/UpdateWhatsNewCard';
 import { useWindowMaximized } from '@/components/WindowControls';
 import { isTauriRuntime } from '@/api/tauriBridge';
 import { cn } from '@/lib/utils';
@@ -38,6 +43,16 @@ const ModelSettingsModal = lazy(() =>
 const UpdateRollbackModal = lazy(() =>
   import('@/components/UpdateRollbackModal').then((m) => ({
     default: m.UpdateRollbackModal,
+  }))
+);
+const OnboardingGuideModal = lazy(() =>
+  import('@/components/OnboardingGuideModal').then((m) => ({
+    default: m.OnboardingGuideModal,
+  }))
+);
+const ReleaseNotesModal = lazy(() =>
+  import('@/components/ReleaseNotesModal').then((m) => ({
+    default: m.ReleaseNotesModal,
   }))
 );
 
@@ -68,6 +83,9 @@ function AppShell() {
     language,
     appSettingsOpen,
     modelSettingsOpen,
+    onboardingGuideOpen,
+    releaseNotesOpen,
+    whatsNewCardOpen,
   } = useAppStore(
     useShallow((s) => ({
       activeNotebookId: s.activeNotebookId,
@@ -78,10 +96,22 @@ function AppShell() {
       language: s.language,
       appSettingsOpen: s.appSettingsOpen,
       modelSettingsOpen: s.modelSettingsOpen,
+      onboardingGuideOpen: s.onboardingGuideOpen,
+      releaseNotesOpen: s.releaseNotesOpen,
+      whatsNewCardOpen: s.whatsNewCardOpen,
     }))
   );
-  const { setTheme, setFontScale, setFontFamily, setLanguage, setSearchOpen, setBackendMeta } =
-    useAppStore.getState();
+  const {
+    setTheme,
+    setFontScale,
+    setFontFamily,
+    setLanguage,
+    setSearchOpen,
+    setBackendMeta,
+    setOnboardingGuideOpen,
+    setReleaseNotesOpen,
+    setWhatsNewCardOpen,
+  } = useAppStore.getState();
   const updateModalOpen = useUpdateStore(
     (s) => s.rollbackModalOpen || Boolean(s.pendingDirtyRestartVersion)
   );
@@ -93,6 +123,18 @@ function AppShell() {
     }, 1200);
     return () => window.clearTimeout(timer);
   }, []);
+
+  // First-time Onboarding Guide OR Post-Update What's New bottom-right card
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (shouldShowOnboardingOnLaunch()) {
+        setOnboardingGuideOpen(true);
+      } else if (shouldShowWhatsNewAfterUpdate()) {
+        setWhatsNewCardOpen(true);
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [setOnboardingGuideOpen, setWhatsNewCardOpen]);
 
   // Apply initial theme and listen to OS theme changes when set to 'system'
   useEffect(() => {
@@ -285,6 +327,27 @@ function AppShell() {
           <UpdateRollbackModal />
         </Suspense>
       )}
+      {onboardingGuideOpen && (
+        <Suspense fallback={null}>
+          <OnboardingGuideModal
+            open={onboardingGuideOpen}
+            onOpenChange={setOnboardingGuideOpen}
+          />
+        </Suspense>
+      )}
+      {releaseNotesOpen && (
+        <Suspense fallback={null}>
+          <ReleaseNotesModal
+            open={releaseNotesOpen}
+            onOpenChange={setReleaseNotesOpen}
+          />
+        </Suspense>
+      )}
+      <UpdateWhatsNewCard
+        open={whatsNewCardOpen}
+        onDismiss={() => setWhatsNewCardOpen(false)}
+        onOpenDetails={() => setReleaseNotesOpen(true)}
+      />
       <Toaster />
     </div>
   );

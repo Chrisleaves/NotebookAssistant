@@ -1,0 +1,230 @@
+import { APP_DISPLAY_VERSION } from '@/lib/appVersion';
+import type { ReleaseUpdateInfo } from '@/api/endpoints/updater';
+
+export const LAST_SEEN_VERSION_KEY = 'na_last_seen_version';
+export const ONBOARDING_COMPLETED_KEY = 'na_onboarding_completed';
+
+export interface ReleaseNoteSection {
+  category: '新增' | '优化' | '修复';
+  items: string[];
+}
+
+export interface ReleaseNoteEntry {
+  version: string;
+  date: string;
+  headline: string;
+  briefHighlights: string[];
+  sections: ReleaseNoteSection[];
+}
+
+/**
+ * Curated user-facing release history (plain language, zero paths, zero technical jargon).
+ */
+export const APP_RELEASE_NOTES: ReleaseNoteEntry[] = [
+  {
+    version: 'v0.3.3',
+    date: '2026-12-25',
+    headline: '图文新手引导、更新日志提醒与更纯净的笔记体验',
+    briefHighlights: [
+      '全新图文新手引导，直观了解笔记、AI 设置与 Studio 学习工具',
+      '版本更新后右下角常驻提醒卡片，支持随时查看完整更新日志',
+      '修复粘贴图片多出空行、空标签页返回大厅重置及界面路径残留',
+    ],
+    sections: [
+      {
+        category: '新增',
+        items: [
+          '首次打开应用弹出图文新手引导，搭配真实界面预览，支持左右动态切换、跳过及在应用设置中随时重看',
+          '应用更新后首次进入右下角展示常驻更新卡片，点击「了解详细」即可浏览完整更新日志',
+        ],
+      },
+      {
+        category: '优化',
+        items: [
+          '全面清理界面提示与弹窗中的文件路径文字，呈现更简洁清爽的文件与笔记名称',
+          '记忆每本笔记本关闭全部标签页后的空画布状态，回到大厅再进入不再强制重开旧标签',
+        ],
+      },
+      {
+        category: '修复',
+        items: [
+          '修复在笔记中粘贴图片后图片上方多出空白行的问题，图文排版更紧凑自然',
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.3.1',
+    date: '2026-12-25',
+    headline: '笔记目录一键批量删除与图片双击编辑优化',
+    briefHighlights: [
+      '左侧笔记目录新增垃圾桶批量删除模式，多选资料与笔记一键清理',
+      '笔记图片默认纯图呈现，双击切换纯文本编辑、点击空白即刻恢复纯图',
+    ],
+    sections: [
+      {
+        category: '新增',
+        items: [
+          '左侧笔记目录顶栏新增垃圾桶按钮，可一次勾选多份资料、笔记与图片批量移入回收站',
+        ],
+      },
+      {
+        category: '优化',
+        items: [
+          '粘贴图片紧贴当前光标插入，不再前后强插空行',
+          '双击图片仅显示引用文字方便微调，点击任意空白处或切走焦点立即切回纯图预览',
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.3.0',
+    date: '2026-12-25',
+    headline: '纯炭黑深色模式、独立图片预览器与任意多窗口分屏',
+    briefHighlights: [
+      '全新纯炭黑深色护眼主题，夜间阅读更柔和舒适',
+      '支持直接点击左侧图片附件打开独立看图器（缩放、平移、旋转）',
+      '支持任意多窗口紧凑分屏与更顺手的标签页拖拽排序',
+    ],
+    sections: [
+      {
+        category: '新增',
+        items: [
+          '内置独立图片预览器，支持滚轮缩放、拖拽平移、90° 旋转与一键自适应窗口',
+          '图片文件配备专属 3D 图像图标，左侧目录一眼区分图片与笔记',
+        ],
+      },
+      {
+        category: '优化',
+        items: [
+          '深色模式升级为纯正中性炭黑配色，笔记标题恢复自然墨黑/纯白文字',
+          '优化多窗口分屏缝隙与标签拖拽体验，关闭最后一个标签页后展示清晰的选文引导',
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.2.0',
+    date: '2026-12-25',
+    headline: '现代浮岛布局、所见即所得笔记与聚焦学习三大 Studio',
+    briefHighlights: [
+      '全新圆角浮岛工作台布局，阅读与写作层次更清晰',
+      '笔记阅读与编辑合二为一，支持直接粘贴截图并一键导出图文 PDF',
+      'Studio 聚焦概念知识卡、AI 问答自测与层级思维导图三大复习工具',
+    ],
+    sections: [
+      {
+        category: '新增',
+        items: [
+          '阅读与编辑合一的实时预览笔记体验，支持粘贴图片自动归档与右键导出图文 PDF',
+          '笔记支持自定义右键快捷菜单，文档标签页支持多窗口分屏对照',
+        ],
+      },
+      {
+        category: '优化',
+        items: [
+          '全面升级为现代岛屿式圆角布局，视觉更轻盈透气',
+          'Studio 聚焦学习与复习场景，精简保留概念知识卡、问答自测与层级思维导图',
+        ],
+      },
+    ],
+  },
+];
+
+function normalizeVer(v: string): string {
+  return v.trim().replace(/^v/i, '');
+}
+
+/**
+ * Merges live GitHub Release notes (if fetched for a newer/matching release)
+ * on top of built-in curated release history without duplicates.
+ */
+export function buildMergedReleaseNotes(
+  remoteRelease?: ReleaseUpdateInfo | null
+): ReleaseNoteEntry[] {
+  const base = [...APP_RELEASE_NOTES];
+  if (!remoteRelease || !remoteRelease.notes.trim()) {
+    return base;
+  }
+  const remoteNorm = normalizeVer(remoteRelease.version || remoteRelease.tagName);
+  const existingIdx = base.findIndex((entry) => normalizeVer(entry.version) === remoteNorm);
+  const parsedLines = remoteRelease.notes
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter((line) => line.length > 0 && !/^sha256\s*:/i.test(line));
+
+  if (parsedLines.length === 0) return base;
+
+  const remoteEntry: ReleaseNoteEntry = {
+    version: remoteRelease.tagName.startsWith('v')
+      ? remoteRelease.tagName
+      : `v${remoteRelease.version}`,
+    date: remoteRelease.publishedAt ? remoteRelease.publishedAt.slice(0, 10) : '最新版本',
+    headline: remoteRelease.name || `版本 ${remoteRelease.tagName} 更新说明`,
+    briefHighlights: parsedLines.slice(0, 3),
+    sections: [
+      {
+        category: '新增',
+        items: parsedLines,
+      },
+    ],
+  };
+
+  if (existingIdx >= 0) {
+    // Keep curated structured entry if current version already has rich local notes
+    return base;
+  }
+  return [remoteEntry, ...base];
+}
+
+export function getCurrentReleaseEntry(
+  remoteRelease?: ReleaseUpdateInfo | null
+): ReleaseNoteEntry {
+  const list = buildMergedReleaseNotes(remoteRelease);
+  const curNorm = normalizeVer(APP_DISPLAY_VERSION);
+  return list.find((e) => normalizeVer(e.version) === curNorm) || list[0];
+}
+
+export function shouldShowOnboardingOnLaunch(): boolean {
+  try {
+    return window.localStorage.getItem(ONBOARDING_COMPLETED_KEY) !== 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function markOnboardingCompleted(): void {
+  try {
+    window.localStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
+    if (!window.localStorage.getItem(LAST_SEEN_VERSION_KEY)) {
+      window.localStorage.setItem(LAST_SEEN_VERSION_KEY, APP_DISPLAY_VERSION);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+/**
+ * Returns true ONLY when the user has previously used an older version
+ * (so fresh first-time installs show Onboarding Guide instead of What's New).
+ */
+export function shouldShowWhatsNewAfterUpdate(
+  currentVersion: string = APP_DISPLAY_VERSION
+): boolean {
+  try {
+    const onboardingDone = window.localStorage.getItem(ONBOARDING_COMPLETED_KEY) === 'true';
+    const lastSeen = window.localStorage.getItem(LAST_SEEN_VERSION_KEY);
+    if (!onboardingDone || !lastSeen) return false;
+    return normalizeVer(lastSeen) !== normalizeVer(currentVersion);
+  } catch {
+    return false;
+  }
+}
+
+export function markVersionSeen(currentVersion: string = APP_DISPLAY_VERSION): void {
+  try {
+    window.localStorage.setItem(LAST_SEEN_VERSION_KEY, currentVersion);
+  } catch {
+    // Ignore storage failures
+  }
+}

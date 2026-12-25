@@ -228,9 +228,14 @@ const CM_LIVE_PREVIEW_THEME = EditorView.theme({
     textDecoration: 'line-through',
     color: 'hsl(var(--text-muted))',
   },
+  '.cm-lp-image-line': {
+    lineHeight: '1.25',
+  },
   '.cm-lp-image-card': {
-    display: 'block',
-    margin: '4px 0',
+    display: 'inline-block',
+    verticalAlign: 'top',
+    maxWidth: '100%',
+    margin: '2px 0',
     cursor: 'pointer',
   },
   '.cm-lp-image': {
@@ -482,7 +487,7 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
         const info = await resolveNodePath(notebookId, relPath);
         const opened = await openWithDefaultApp(info.abs_path).catch(() => false);
         if (!opened) {
-          pushToast(`附件位置：${info.rel_path}`, 'info', info.abs_path);
+          pushToast('请在桌面端打开附件', 'info', filename);
         }
       } catch (err) {
         pushToast('打开附件失败', 'error', (err as Error).message);

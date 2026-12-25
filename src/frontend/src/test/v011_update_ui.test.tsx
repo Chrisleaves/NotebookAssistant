@@ -187,7 +187,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     expect(card.className).not.toContain('backdrop-blur');
     expect(card).not.toHaveTextContent('本地服务');
     expect(card).not.toHaveTextContent('Windows');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.4.0');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.4.1');
 
     // Manual check -> up-to-date -> pops top-right toast "当前已是最新版本"
     fireEvent.click(screen.getByTestId('manual-check-update-btn'));

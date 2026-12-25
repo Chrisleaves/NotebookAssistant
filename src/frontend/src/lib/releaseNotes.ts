@@ -22,6 +22,24 @@ export interface ReleaseNoteEntry {
  */
 export const APP_RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: 'v0.4.1',
+    date: '2026-12-25',
+    headline: '独立安装包打包前基线版本定稿',
+    briefHighlights: [
+      '完成源码态全栈功能与后端 10 项安全稳定性基线封版',
+      '同步新手引导大画幅实景图与 GitHub 文档展示',
+      '准备进入独立 Windows 安装包与应用内静默更新打包阶段',
+    ],
+    sections: [
+      {
+        category: '优化',
+        items: [
+          '锁定打包前全栈版本基线，确保前后端与桌面壳版本号完全一致',
+        ],
+      },
+    ],
+  },
+  {
     version: 'v0.4.0',
     date: '2026-12-25',
     headline: '新手引导精简、笔记 PDF 导出极速瘦身与后端安全稳定性加固',

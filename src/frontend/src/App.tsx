@@ -11,6 +11,7 @@ import {
   applyThemeToDom,
   useAppStore,
 } from '@/stores/useAppStore';
+import { useUpdateStore } from '@/stores/useUpdateStore';
 import { applyFontFamilyToDom } from '@/lib/fonts';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
@@ -32,6 +33,11 @@ const AppSettingsModal = lazy(() =>
 const ModelSettingsModal = lazy(() =>
   import('@/components/ModelSettingsModal/ModelSettingsModal').then((m) => ({
     default: m.ModelSettingsModal,
+  }))
+);
+const UpdateRollbackModal = lazy(() =>
+  import('@/components/UpdateRollbackModal').then((m) => ({
+    default: m.UpdateRollbackModal,
   }))
 );
 
@@ -76,6 +82,17 @@ function AppShell() {
   );
   const { setTheme, setFontScale, setFontFamily, setLanguage, setSearchOpen, setBackendMeta } =
     useAppStore.getState();
+  const updateModalOpen = useUpdateStore(
+    (s) => s.rollbackModalOpen || Boolean(s.pendingDirtyRestartVersion)
+  );
+
+  // Silent one-shot GitHub Release check within 5s of app startup (runs once per launch, never polls)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void useUpdateStore.getState().runStartupCheckOnce();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Apply initial theme and listen to OS theme changes when set to 'system'
   useEffect(() => {
@@ -259,6 +276,11 @@ function AppShell() {
       {modelSettingsOpen && (
         <Suspense fallback={null}>
           <ModelSettingsModal />
+        </Suspense>
+      )}
+      {updateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateRollbackModal />
         </Suspense>
       )}
       <Toaster />

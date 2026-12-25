@@ -4,6 +4,7 @@ import { useI18n } from '@/i18n';
 import { AiCatSettingsIcon } from '@/components/AiCatSettingsIcon';
 import { BrandVersionMenu } from '@/components/BrandVersionMenu';
 import { InlineGlobalSearch } from '@/components/GlobalSearchPalette';
+import { UpdateCapsule } from '@/components/UpdateCapsule';
 import { WindowControls, handleTitlebarMouseDown } from '@/components/WindowControls';
 import { Button } from '@/components/ui/button';
 
@@ -71,8 +72,10 @@ export function HomeHeader(_props: HomeHeaderProps) {
         />
       </div>
 
-      {/* Right: AI设置(图标+文字) | Desktop Rounded Window Controls */}
+      {/* Right: Update Capsule (when available/downloading/ready) | AI设置(图标+文字) | Desktop Rounded Window Controls */}
       <div className="flex shrink-0 items-center gap-1.5 justify-self-end" data-tauri-drag-region>
+        <UpdateCapsule />
+
         <Button
           variant="ghost"
           size="sm"

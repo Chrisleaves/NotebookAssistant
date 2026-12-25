@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { AiCatSettingsIcon } from '@/components/AiCatSettingsIcon';
 import { InlineGlobalSearch } from '@/components/GlobalSearchPalette';
+import { UpdateCapsule } from '@/components/UpdateCapsule';
 import { WindowControls, handleTitlebarMouseDown } from '@/components/WindowControls';
 import type { NotebookSummary } from '@/api/types';
 import { useShallow } from 'zustand/react/shallow';
@@ -199,8 +200,10 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
         />
       </div>
 
-      {/* Right: AI设置(图标+文字) | Right-Pane Toggle | Desktop Window Controls */}
+      {/* Right: Update Capsule (when available/downloading/ready) | AI设置(图标+文字) | Right-Pane Toggle | Desktop Window Controls */}
       <div className="flex items-center gap-1 shrink-0" data-tauri-drag-region>
+        <UpdateCapsule />
+
         <Button
           variant="ghost"
           size="sm"

@@ -6,8 +6,10 @@ import {
   Compass,
   Globe,
   Loader2,
+  Minimize2,
   Monitor,
   Moon,
+  Power,
   Settings,
   Sun,
   Type,
@@ -46,13 +48,14 @@ interface AppSettingsDraft {
 export function AppSettingsModal() {
   const queryClient = useQueryClient();
   const { t, language: activeLanguage } = useI18n();
-  const { appSettingsOpen, theme, fontScale, fontFamily, language } = useAppStore(
+  const { appSettingsOpen, theme, fontScale, fontFamily, language, closeBehavior } = useAppStore(
     useShallow((s) => ({
       appSettingsOpen: s.appSettingsOpen,
       theme: s.theme,
       fontScale: s.fontScale,
       fontFamily: s.fontFamily,
       language: s.language,
+      closeBehavior: s.closeBehavior,
     }))
   );
   const {
@@ -61,6 +64,7 @@ export function AppSettingsModal() {
     setFontScale,
     setFontFamily,
     setLanguage,
+    setCloseBehavior,
     setOnboardingGuideOpen,
   } = useAppStore.getState();
   const [draft, setDraft] = useState<AppSettingsDraft | null>(null);
@@ -390,6 +394,50 @@ export function AppSettingsModal() {
                           Aa · {opt.label}
                         </span>
                         <span className="text-[0.76rem] opacity-80">{opt.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Close Button Behavior */}
+              <div className="rounded-xl border border-border bg-canvas/60 p-4 space-y-3">
+                <div className="flex items-center gap-1.5 text-[0.92rem] font-semibold text-foreground">
+                  <Power className="h-4 w-4 text-accent" strokeWidth={1.7} aria-hidden="true" />
+                  {t('settings.closeBehaviorLabel')}
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-2.5"
+                  role="radiogroup"
+                  aria-label={t('settings.closeBehaviorLabel')}
+                  data-testid="app-close-behavior-group"
+                >
+                  {(
+                    [
+                      { id: 'ask', label: t('settings.closeAsk'), icon: Compass },
+                      { id: 'tray', label: t('settings.closeTray'), icon: Minimize2 },
+                      { id: 'quit', label: t('settings.closeQuit'), icon: Power },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = closeBehavior === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        data-testid={`close-behavior-${opt.id}`}
+                        onClick={() => setCloseBehavior(opt.id)}
+                        className={cn(
+                          'flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-[13px] font-medium transition-all cursor-pointer',
+                          active
+                            ? 'border-accent bg-accent-soft text-accent shadow-subtle'
+                            : 'border-border bg-elevated text-secondary-foreground hover:bg-muted'
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                        <span className="truncate">{opt.label}</span>
                       </button>
                     );
                   })}

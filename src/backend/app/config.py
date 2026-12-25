@@ -13,12 +13,28 @@ PROJECT_ROOT = (
 )
 
 
+def _is_dir_writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".write_probe_{os.getpid()}"
+        probe.write_bytes(b"ok")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def _default_workspace_dir() -> Path:
     if IS_FROZEN:
+        exe_dir = Path(sys.executable).resolve().parent
+        app_dir = exe_dir.parent if exe_dir.name.lower() in {"runtime", "engine"} else exe_dir
+        preferred = app_dir / "data"
+        if _is_dir_writable(preferred):
+            return preferred
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         if base:
-            return Path(base) / "NotebookAssistant" / "workspace"
-        return Path.home() / "NotebookAssistant" / "workspace"
+            return Path(base) / "NotebookAssistant" / "data"
+        return Path.home() / "NotebookAssistant" / "data"
     return PROJECT_ROOT / "local_workspace"
 
 

@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::os::windows::process::CommandExt;
 
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::sidecar::SidecarState;
@@ -15,7 +15,7 @@ use crate::watcher::WatcherRegistry;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Resolve an absolute or workspace-relative path to a normalized OS path and verify it exists.
-fn resolve_existing_path(raw_path: &str) -> Result<String, String> {
+fn resolve_existing_path(raw_path: &str, workspace_dir: Option<&Path>) -> Result<String, String> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return Err("目标路径不能为空".to_string());
@@ -27,10 +27,18 @@ fn resolve_existing_path(raw_path: &str) -> Result<String, String> {
     if raw.is_absolute() && raw.exists() {
         resolved = Some(raw.to_path_buf());
     } else if !raw.is_absolute() {
-        if let Ok(ws_env) = std::env::var("NOTEBOOK_WORKSPACE_ROOT") {
-            let candidate = PathBuf::from(ws_env.trim()).join(raw);
+        if let Some(ws_dir) = workspace_dir {
+            let candidate = ws_dir.join(raw);
             if candidate.exists() {
                 resolved = Some(candidate);
+            }
+        }
+        if resolved.is_none() {
+            if let Ok(ws_env) = std::env::var("NOTEBOOK_WORKSPACE_ROOT") {
+                let candidate = PathBuf::from(ws_env.trim()).join(raw);
+                if candidate.exists() {
+                    resolved = Some(candidate);
+                }
             }
         }
         if resolved.is_none() {
@@ -153,14 +161,21 @@ pub async fn pick_directory(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
+pub fn open_in_explorer(
+    sidecar: State<'_, SidecarState>,
+    abs_path: String,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let target = resolve_existing_path(&abs_path)?;
-        Command::new("explorer")
-            .arg("/select,")
-            .arg(&target)
-            .stdin(Stdio::null())
+        let target = resolve_existing_path(&abs_path, Some(sidecar.workspace_dir.as_path()))?;
+        let target_path = Path::new(&target);
+        let mut cmd = Command::new("explorer");
+        if target_path.is_dir() {
+            cmd.arg(&target);
+        } else {
+            cmd.arg("/select,").arg(&target);
+        }
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -169,16 +184,19 @@ pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = abs_path;
+        let _ = (sidecar, abs_path);
         Err("open_in_explorer is implemented for Windows targets".to_string())
     }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn open_with_default_app(abs_path: String) -> Result<(), String> {
+pub fn open_with_default_app(
+    sidecar: State<'_, SidecarState>,
+    abs_path: String,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let target = resolve_existing_path(&abs_path)?;
+        let target = resolve_existing_path(&abs_path, Some(sidecar.workspace_dir.as_path()))?;
         Command::new("cmd")
             .args(["/C", "start", "", &target])
             .stdin(Stdio::null())
@@ -191,19 +209,45 @@ pub fn open_with_default_app(abs_path: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = abs_path;
+        let _ = (sidecar, abs_path);
         Err("open_with_default_app is implemented for Windows targets".to_string())
     }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide()
+            .map_err(|e| format!("隐藏窗口到系统托盘失败: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn exit_app(
+    app: AppHandle,
+    sidecar: State<'_, SidecarState>,
+    registry: State<'_, WatcherRegistry>,
+) {
+    registry.unwatch_all();
+    sidecar.shutdown();
+    app.exit(0);
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn watch_notebook_dir(
     app: AppHandle,
     registry: State<'_, WatcherRegistry>,
+    sidecar: State<'_, SidecarState>,
     notebook_id: String,
     root_path: String,
 ) -> Result<u64, String> {
-    registry.watch(app, notebook_id, root_path)
+    registry.watch(
+        app,
+        notebook_id,
+        root_path,
+        Some(sidecar.workspace_dir.as_path()),
+    )
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -222,12 +266,18 @@ mod tests {
 
     #[test]
     fn resolve_existing_path_handles_absolute_relative_and_missing() {
-        let missing = resolve_existing_path("definitely_missing_phase2_probe.pptx");
+        let missing = resolve_existing_path("definitely_missing_phase2_probe.pptx", None);
         assert!(missing.is_err());
 
-        let cargo_toml = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let resolved_abs = resolve_existing_path(&cargo_toml.to_string_lossy()).expect("abs path");
+        let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let cargo_toml = manifest_dir.join("Cargo.toml");
+        let resolved_abs =
+            resolve_existing_path(&cargo_toml.to_string_lossy(), None).expect("abs path");
         assert!(resolved_abs.ends_with("Cargo.toml"));
         assert!(!resolved_abs.starts_with(r"\\?\"));
+
+        let resolved_rel =
+            resolve_existing_path("Cargo.toml", Some(manifest_dir.as_path())).expect("rel path");
+        assert!(resolved_rel.ends_with("Cargo.toml"));
     }
 }

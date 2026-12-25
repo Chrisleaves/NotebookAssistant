@@ -14,14 +14,15 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $BackendDir = Join-Path $RepoRoot "src\backend"
 $FrontendDir = Join-Path $RepoRoot "src\frontend"
 $TauriDir = Join-Path $FrontendDir "src-tauri"
-$EngineStageDir = Join-Path $TauriDir "resources\engine"
+$LegacyEngineStageDir = Join-Path $TauriDir "resources\engine"
+$RuntimeStageDir = Join-Path $TauriDir "resources\runtime"
 $OutDir = Join-Path $RepoRoot "release_artifacts"
 
 if (-not $PythonExe) {
-    if ($env:CONDA_PREFIX -and (Test-Path (Join-Path $env:CONDA_PREFIX "python.exe"))) {
-        $PythonExe = Join-Path $env:CONDA_PREFIX "python.exe"
-    } elseif (Test-Path "E:\Anaconda\envs\NAenv\python.exe") {
+    if (Test-Path "E:\Anaconda\envs\NAenv\python.exe") {
         $PythonExe = "E:\Anaconda\envs\NAenv\python.exe"
+    } elseif ($env:CONDA_PREFIX -and (Test-Path (Join-Path $env:CONDA_PREFIX "python.exe"))) {
+        $PythonExe = Join-Path $env:CONDA_PREFIX "python.exe"
     } else {
         $PythonExe = (Get-Command python -ErrorAction Stop).Source
     }
@@ -45,17 +46,23 @@ if (-not (Test-Path (Join-Path $PyInstallerDist "na-backend.exe"))) {
     throw "Missing PyInstaller output at $PyInstallerDist\na-backend.exe"
 }
 
-Write-Host "[3/4] Staging engine into $EngineStageDir ..." -ForegroundColor Cyan
-if (Test-Path $EngineStageDir) {
-    Remove-Item -Recurse -Force $EngineStageDir
+Write-Host "[3/4] Staging runtime into $RuntimeStageDir ..." -ForegroundColor Cyan
+if (Test-Path $LegacyEngineStageDir) {
+    Remove-Item -Recurse -Force $LegacyEngineStageDir
 }
-New-Item -ItemType Directory -Force -Path $EngineStageDir | Out-Null
-Copy-Item -Path (Join-Path $PyInstallerDist "*") -Destination $EngineStageDir -Recurse -Force
+if (Test-Path $RuntimeStageDir) {
+    Get-ChildItem -Path $RuntimeStageDir -Force | Where-Object { $_.Name -ne ".gitkeep" } | Remove-Item -Recurse -Force
+} else {
+    New-Item -ItemType Directory -Force -Path $RuntimeStageDir | Out-Null
+}
+Copy-Item -Path (Join-Path $PyInstallerDist "*") -Destination $RuntimeStageDir -Recurse -Force
 
 # Trim unused PyMuPDF dev headers/libs & ONNX layout models (~55 MB bloat)
 $TrimDirs = @(
-    (Join-Path $EngineStageDir "_internal\pymupdf\layout"),
-    (Join-Path $EngineStageDir "_internal\pymupdf\mupdf-devel")
+    (Join-Path $RuntimeStageDir "lib\pymupdf\layout"),
+    (Join-Path $RuntimeStageDir "lib\pymupdf\mupdf-devel"),
+    (Join-Path $RuntimeStageDir "_internal\pymupdf\layout"),
+    (Join-Path $RuntimeStageDir "_internal\pymupdf\mupdf-devel")
 )
 foreach ($d in $TrimDirs) {
     if (Test-Path $d) {

@@ -73,6 +73,15 @@ const ZH_CN = {
   'nav.windowRestore': '还原窗口',
   'nav.windowClose': '关闭',
 
+  // Close Confirmation Modal & Tray
+  'closeModal.title': '关闭应用',
+  'closeModal.desc': '请选择关闭方式',
+  'closeModal.minimizeToTray': '缩小到系统托盘',
+  'closeModal.minimizeToTrayDesc': '保留后台运行',
+  'closeModal.quitApp': '完全关闭程序',
+  'closeModal.quitAppDesc': '彻底退出程序',
+  'closeModal.rememberChoice': '默认我的选择',
+
   // Update Checker, Silent Capsule & Rollback
   'update.capsuleUpdate': '更新',
   'update.capsuleDownloading': '更新 {percent}%',
@@ -222,6 +231,10 @@ const ZH_CN = {
   'settings.groundingLimitDesc': '当勾选来源总 Token 低于此阈值时直接注入全文实现零漏读；超出后自动切换目录翻页混合检索。',
   'settings.strictVerifyTitle': '默认开启严苛核查',
   'settings.strictVerifyDesc': '开启后，回答将附带二次出处核验，进一步降低大模型幻觉。',
+  'settings.closeBehaviorLabel': '关闭按钮行为',
+  'settings.closeAsk': '每次询问',
+  'settings.closeTray': '缩小到托盘',
+  'settings.closeQuit': '完全关闭',
 
   // AI Settings Modal
   'aiSettings.title': 'AI设置',
@@ -493,6 +506,14 @@ const ZH_TW: Record<TranslationKey, string> = {
   'nav.windowRestore': '還原視窗',
   'nav.windowClose': '關閉',
 
+  'closeModal.title': '關閉應用',
+  'closeModal.desc': '請選擇關閉方式',
+  'closeModal.minimizeToTray': '縮小到系統匣',
+  'closeModal.minimizeToTrayDesc': '保留背景執行',
+  'closeModal.quitApp': '完全關閉程式',
+  'closeModal.quitAppDesc': '徹底結束程式',
+  'closeModal.rememberChoice': '預設我的選擇',
+
   'update.capsuleUpdate': '更新',
   'update.capsuleDownloading': '更新 {percent}%',
   'update.capsuleRestart': '更新並重啟',
@@ -634,6 +655,10 @@ const ZH_TW: Record<TranslationKey, string> = {
   'settings.groundingLimitDesc': '當勾選來源總 Token 低於此門檻時直接注入全文；超出後自動切換目錄翻頁混合檢索。',
   'settings.strictVerifyTitle': '預設開啟嚴格核查',
   'settings.strictVerifyDesc': '開啟後，回答將附帶二次出處核驗，進一步降低模型幻覺。',
+  'settings.closeBehaviorLabel': '關閉按鈕行為',
+  'settings.closeAsk': '每次詢問',
+  'settings.closeTray': '縮小到系統匣',
+  'settings.closeQuit': '完全關閉',
 
   'aiSettings.title': 'AI 設定',
   'aiSettings.desc': '按需建立多廠商 AI 模型設定，所有 API Key 均由本機系統認證管理員加密託管。',
@@ -1037,6 +1062,17 @@ const EN: Record<TranslationKey, string> = {
   'settings.groundingLimitDesc': 'Injects full sources directly below this budget; switches to hybrid retrieval above.',
   'settings.strictVerifyTitle': 'Enable Strict Citation Verification',
   'settings.strictVerifyDesc': 'Runs an extra verification pass on grounded citations to reduce hallucinations.',
+  'settings.closeBehaviorLabel': 'Close Button Behavior',
+  'settings.closeAsk': 'Ask Every Time',
+  'settings.closeTray': 'Minimize to Tray',
+  'settings.closeQuit': 'Quit Completely',
+  'closeModal.title': 'Close App',
+  'closeModal.desc': 'Choose close action',
+  'closeModal.minimizeToTray': 'Minimize to System Tray',
+  'closeModal.minimizeToTrayDesc': 'Keep in tray',
+  'closeModal.quitApp': 'Quit Completely',
+  'closeModal.quitAppDesc': 'Exit completely',
+  'closeModal.rememberChoice': 'Remember my choice',
 
   'aiSettings.title': 'AI Settings',
   'aiSettings.desc': 'Configure cloud AI providers. All API keys are encrypted in Windows Credential Manager.',
@@ -1440,6 +1476,17 @@ const JA: Record<TranslationKey, string> = {
   'settings.groundingLimitDesc': '上限未満なら全文を直接参照し、超過時はハイブリッド検索へ自動切替します。',
   'settings.strictVerifyTitle': '厳格な引用検証をデフォルト有効化',
   'settings.strictVerifyDesc': '回答ごとに根拠の再検証を実行し、ハルシネーションを抑制します。',
+  'settings.closeBehaviorLabel': '閉じるボタンの動作',
+  'settings.closeAsk': '毎回確認する',
+  'settings.closeTray': 'トレイに最小化',
+  'settings.closeQuit': '完全に終了',
+  'closeModal.title': 'アプリを閉じる',
+  'closeModal.desc': '終了方法を選択',
+  'closeModal.minimizeToTray': 'トレイに最小化',
+  'closeModal.minimizeToTrayDesc': 'トレイに常駐',
+  'closeModal.quitApp': '完全に終了',
+  'closeModal.quitAppDesc': 'アプリを終了',
+  'closeModal.rememberChoice': 'この選択を記憶',
 
   'aiSettings.title': 'AI設定',
   'aiSettings.desc': '各社 AI モデルを設定します。API キーは OS の資格情報マネージャーで暗号化保存されます。',

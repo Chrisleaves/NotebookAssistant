@@ -6,8 +6,9 @@
 //!   cryptographic token, spawns `engine/na-backend.exe` with `CREATE_NO_WINDOW`, attaches it
 //!   to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), and verifies `/api/v1/health`.
 
+use std::fs::{self, File};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -56,6 +57,7 @@ pub struct SidecarState {
     pub base_url: String,
     pub token: String,
     pub dev_mode: bool,
+    pub workspace_dir: PathBuf,
     ready: AtomicBool,
     managed: Mutex<Option<ManagedSidecar>>,
 }
@@ -72,10 +74,12 @@ impl SidecarState {
             let base_url = explicit_url.unwrap_or_else(|| "http://127.0.0.1:18765".to_string());
             let token = std::env::var("NOTEBOOK_API_TOKEN")
                 .unwrap_or_else(|_| "dev-local-token".to_string());
+            let workspace_dir = default_dev_workspace_dir();
             return Self {
                 base_url,
                 token,
                 dev_mode: true,
+                workspace_dir,
                 ready: AtomicBool::new(true),
                 managed: Mutex::new(None),
             };
@@ -105,6 +109,7 @@ impl SidecarState {
             base_url,
             token,
             dev_mode: false,
+            workspace_dir,
             ready: AtomicBool::new(false),
             managed: Mutex::new(managed),
         }
@@ -176,6 +181,41 @@ fn generate_random_token() -> String {
     hex
 }
 
+fn is_dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".write_probe_{}", std::process::id()));
+    match File::create(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn default_dev_workspace_dir() -> PathBuf {
+    if let Ok(env_ws) = std::env::var("NOTEBOOK_WORKSPACE_ROOT") {
+        let trimmed = env_ws.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors() {
+            let candidate = ancestor.join("local_workspace");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("./local_workspace")
+}
+
+/// Prefer `<install_dir>/data` so all notebooks, notes and indexes stay self-contained
+/// inside the user-selected app folder; fall back to `%LOCALAPPDATA%\NotebookAssistant\data`
+/// only when installed in a read-only location such as Program Files.
 fn default_production_workspace_dir() -> PathBuf {
     if let Ok(env_ws) = std::env::var("NOTEBOOK_WORKSPACE_ROOT") {
         let trimmed = env_ws.trim();
@@ -183,29 +223,38 @@ fn default_production_workspace_dir() -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-        if !local_app.trim().is_empty() {
-            return PathBuf::from(local_app).join("NotebookAssistant").join("workspace");
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let preferred = exe_dir.join("data");
+            if is_dir_writable(&preferred) {
+                return preferred;
+            }
         }
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("workspace")))
-        .unwrap_or_else(|| PathBuf::from("./local_workspace"))
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        if !local_app.trim().is_empty() {
+            return PathBuf::from(local_app).join("NotebookAssistant").join("data");
+        }
+    }
+    PathBuf::from("./local_workspace")
 }
 
 fn locate_bundled_engine(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("resources").join("engine").join("na-backend.exe"));
-        candidates.push(res_dir.join("engine").join("na-backend.exe"));
-        candidates.push(res_dir.join("na-backend.exe"));
-    }
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
-            candidates.push(exe_dir.join("resources").join("engine").join("na-backend.exe"));
+            candidates.push(exe_dir.join("runtime").join("na-backend.exe"));
+            candidates.push(exe_dir.join("resources").join("runtime").join("na-backend.exe"));
             candidates.push(exe_dir.join("engine").join("na-backend.exe"));
+            candidates.push(exe_dir.join("resources").join("engine").join("na-backend.exe"));
         }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join("runtime").join("na-backend.exe"));
+        candidates.push(res_dir.join("resources").join("runtime").join("na-backend.exe"));
+        candidates.push(res_dir.join("engine").join("na-backend.exe"));
+        candidates.push(res_dir.join("resources").join("engine").join("na-backend.exe"));
+        candidates.push(res_dir.join("na-backend.exe"));
     }
     candidates.into_iter().find(|p| p.is_file())
 }

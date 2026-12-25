@@ -1,13 +1,13 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { Copy, Minus, Square, X } from 'lucide-react';
 import {
-  closeWindow,
   isTauriRuntime,
   minimizeWindow,
   startWindowDragging,
   subscribeWindowMaximized,
   toggleMaximizeWindow,
 } from '@/api/tauriBridge';
+import { useAppStore } from '@/stores/useAppStore';
 import { cn } from '@/lib/utils';
 
 const INTERACTIVE_SELECTOR =
@@ -68,7 +68,11 @@ interface WindowControlsProps {
  * integrated into the single-bar desktop titlebar. Automatically hidden in browser mode.
  */
 export function WindowControls({ forceVisible = false, className }: WindowControlsProps) {
-  const visible = forceVisible || isTauriRuntime();
+  const devPreviewChrome =
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('desktopChrome') === '1';
+  const visible = forceVisible || isTauriRuntime() || devPreviewChrome;
   const maximized = useWindowMaximized();
 
   if (!visible) return null;
@@ -112,7 +116,7 @@ export function WindowControls({ forceVisible = false, className }: WindowContro
         aria-label="关闭窗口"
         title="关闭"
         data-testid="window-close-btn"
-        onClick={() => void closeWindow()}
+        onClick={() => void useAppStore.getState().requestAppClose()}
         className="flex h-8 w-8 items-center justify-center rounded-lg text-secondary-foreground transition-colors hover:bg-destructive hover:text-white cursor-pointer"
       >
         <X className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />

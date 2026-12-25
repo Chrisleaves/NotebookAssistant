@@ -325,6 +325,48 @@ export async function closeWindow(): Promise<void> {
   }
 }
 
+export async function hideToTray(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    await invokeTauri<void>('hide_to_tray');
+    return true;
+  } catch {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      await getCurrentWindow().hide();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export async function exitApp(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invokeTauri<void>('exit_app');
+  } catch {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      await getCurrentWindow().close();
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+  }
+}
+
+export async function listenCloseRequested(handler: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    return await listen('na-close-requested', () => {
+      handler();
+    });
+  } catch {
+    return () => {};
+  }
+}
+
 export async function isWindowMaximized(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {

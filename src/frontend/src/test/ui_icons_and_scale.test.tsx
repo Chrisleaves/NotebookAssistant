@@ -19,6 +19,7 @@ import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
 import { CreateNotebookModal } from '@/views/HomeHub/CreateNotebookModal';
 import { NOTEBOOK_COVERS } from '@/views/HomeHub/notebookIcons';
+import { APP_DISPLAY_VERSION } from '@/lib/appVersion';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { RightAgentPane } from '@/views/Workbench/RightAgentPane/RightAgentPane';
@@ -584,7 +585,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(popover).toHaveAttribute('data-state', 'closed');
     fireEvent.click(trigger);
     expect(popover).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v1.0.0');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent(APP_DISPLAY_VERSION);
     expect(popover).not.toHaveTextContent('本地优先 · 知识工程工作台');
     expect(popover).not.toHaveTextContent('本地服务');
     expect(popover).not.toHaveTextContent('Windows');

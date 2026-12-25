@@ -1,17 +1,13 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./src/frontend/public/logo-na-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="./src/frontend/public/logo-na-light.svg" />
-  <img alt="NotebookAssistant NA Logo" src="./src/frontend/public/logo-na-light.svg" width="88" height="88" />
-</picture>
+<img alt="NotebookAssistant NA Logo" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/logo-na.png" width="88" height="88" />
 
 # NotebookAssistant
 
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是融合 Obsidian 一体化实时预览、多格式文档库与关系图谱的本地笔记工作台；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与三大 Studio 学习引擎。
 
-[![Version](https://img.shields.io/badge/version-v1.0.0-47728A.svg)](#后续计划)
+[![Version](https://img.shields.io/badge/version-v1.0.1-47728A.svg)](#后续计划)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#安装与使用指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)
@@ -29,12 +25,12 @@
 - **现代岛屿式布局与 VSCode 风格炭黑深色模式**：采用 48px 单层一体化无边框顶栏（集成版本更新展开卡片、应用设置、深浅主题一键切换与独立「AI设置」入口）及圆角浮岛视觉层次；深色模式采用纯正中性炭黑（`#161616` / `#1E1E1E`），彻底告别冷蓝偏色，长时间夜间研读柔和护眼。
 
 <p align="center">
-  <img alt="浅色模式笔记本大厅" src="./docs/screenshots/home-light.png" width="100%" />
+  <img alt="浅色模式笔记本大厅" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/home-light.png" width="100%" />
   <sub>浅色模式笔记本大厅：居中欢迎横幅、48px 一体化无边框顶栏与风景封皮笔记本卡片</sub>
 </p>
 
 <p align="center">
-  <img alt="VSCode 炭黑深色模式大厅" src="./docs/screenshots/home-dark.png" width="100%" />
+  <img alt="VSCode 炭黑深色模式大厅" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/home-dark.png" width="100%" />
   <sub>VSCode 风格纯炭黑深色模式：中性炭黑浮岛卡片搭配柔光风景封皮，夜间专注不刺眼</sub>
 </p>
 
@@ -50,7 +46,7 @@
 - **严控来源的 AI 溯源问答（Ask）**：在左侧笔记目录勾选参考来源范围，AI 严格依据勾选资料作答并附 `[1]`、`[2]` 页码角标（点击直达原文页码高亮定位）；支持平滑弹簧动效实时切换模型、可折叠思考过程、流式生成时自由上滚回看，以及早 / 午 / 晚分时段暖心问候与首句自动命名会话。
 
 <p align="center">
-  <img alt="三栏岛屿式工作台与分屏溯源研读" src="./docs/screenshots/workbench-ask.png" width="100%" />
+  <img alt="三栏岛屿式工作台与分屏溯源研读" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/workbench-ask.png" width="100%" />
   <sub>三栏岛屿式工作台：左侧精简笔记目录、中间 VSCode 紧凑分屏（PDF 源码阅读 + Obsidian 式 Live Preview 笔记）、右侧带页码角标的 Ask 溯源问答</sub>
 </p>
 
@@ -67,17 +63,17 @@
 > 所有 Studio 产物在右侧列表、中间标签页与画布顶栏统一采用专属双色图标标识，并支持一键转存为个人 Markdown 笔记，持续沉淀到你的知识库中。
 
 <p align="center">
-  <img alt="Studio 概念知识卡居中翻卡学习" src="./docs/screenshots/studio-flashcards.png" width="100%" />
+  <img alt="Studio 概念知识卡居中翻卡学习" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/studio-flashcards.png" width="100%" />
   <sub>Studio 概念知识卡：单卡居中呈现与立体 3D 翻转学习，底部进度条与左右箭头快速切卡，背面直达原文出处</sub>
 </p>
 
 <p align="center">
-  <img alt="Studio AI 问答自测与溯源解析" src="./docs/screenshots/studio-quiz.png" width="100%" />
+  <img alt="Studio AI 问答自测与溯源解析" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/studio-quiz.png" width="100%" />
   <sub>Studio AI 问答自测：中栏单题居中作答、即时批改判分并附放大易读的原文溯源解析与页码跳转</sub>
 </p>
 
 <p align="center">
-  <img alt="Studio 层级思维导图交互画布" src="./docs/screenshots/studio-mindmap.png" width="100%" />
+  <img alt="Studio 层级思维导图交互画布" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/studio-mindmap.png" width="100%" />
   <sub>Studio 层级思维导图：根节点居中起手、展开分支自适应视野，支持滚轮缩放、拖拽平移与节点原文溯源</sub>
 </p>
 
@@ -99,12 +95,12 @@
 - **首次打开实景图文新手引导**：新用户首次打开自动展示 6 步实景图文卡片引导（涵盖笔记本大厅、资料分屏笔记、AI 大模型配置、勾选溯源问答与 Studio 知识卡/问答解析/思维导图），支持方向动效左右切换、跳过及在「应用设置」中随时再看一次。
 
 <p align="center">
-  <img alt="多厂商 AI 设置向导" src="./docs/screenshots/model-settings.png" width="100%" />
+  <img alt="多厂商 AI 设置向导" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/model-settings.png" width="100%" />
   <sub>多厂商 AI 设置向导：清晰分组展示国内外 13 家主流大模型官方图标，支持按需拉取模型与多槽位分配</sub>
 </p>
 
 <p align="center">
-  <img alt="首次启动实景图文新手引导" src="./docs/screenshots/onboarding-guide.png" width="100%" />
+  <img alt="首次启动实景图文新手引导" src="https://raw.githubusercontent.com/Chrisleaves/NotebookAssistant/assets/screenshots/onboarding-guide.png" width="100%" />
   <sub>实景图文新手引导：以真实局部界面演示搭配简明说明，左右平滑切换、一键跳过，并支持在应用设置中随时再看一次</sub>
 </p>
 
@@ -128,8 +124,8 @@
 
 1. 前往本仓库右侧 **[Releases](https://github.com/Chrisleaves/NotebookAssistant/releases)** 页面下载最新版 `NotebookAssistant_x.x.x_x64-setup.exe`；
 2. 双击运行中文安装向导，可**自由选择安装目录**，安装完成页支持勾选**「创建桌面快捷方式」**；
-3. 安装目录内自带独立 **`uninstall.exe`** 卸载程序（同时支持在 Windows 设置 → 应用中卸载），且卸载或更新时默认保护你的本地笔记与凭据密钥；
-4. 后续有新版本发布时，应用内会自动静默检查并在顶栏浮现更新胶囊，支持后台静默下载、SHA-256 校验、一键更新重启及最近 5 个历史版本随时回退。
+3. **全应用目录内闭环**：所有笔记本、文档、双链笔记与更新包均默认保存在安装目录内的 `data/` 与 `update/` 下（运行库整洁收归 `runtime/lib/`），不散落写入 C 盘用户目录；目录内自带独立 **`uninstall.exe`** 卸载程序；
+4. **系统托盘与双通道免限流更新**：点击关闭按钮支持选择「缩小到系统托盘」或「完全关闭程序」并记住默认选择；应用内检查更新采用原生 ETag + 免限流网页通道，支持后台静默下载、SHA-256 校验、一键更新重启及最近 5 个历史版本随时回退。
 
 > 提示：高保真 PPT 幻灯片预览将自动按 **Microsoft PowerPoint → WPS Office → LibreOffice** 优先级调用本机已安装的办公软件，无需额外配置；若本机均未安装，预览区会给出安装引导并保留一键重新渲染，且不影响右侧 AI 溯源问答。
 
@@ -178,7 +174,7 @@ npm run dev
 ## 后续计划
 
 - [x] **核心功能、现代岛屿工作台与安全稳定加固（`v0.0.1` ~ `v0.4.0`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染、严控来源的 AI 溯源问答、三大聚焦学习 Studio 引擎（概念知识卡 / AI 问答自测 / 层级思维导图）、离线双链与引力关系图谱、13 家主流大模型适配、10 款字体 × 4 种语言切换与应用内更新/回退 UI；并在 **`v0.2.0` ~ `v0.4.0`** 完成仿 Antigravity 现代岛屿式全局布局、VSCode 风格纯炭黑深色模式、Obsidian 式阅读/编辑合一 Live Preview（紧贴光标纯图粘贴无假空行 + 双击纯语法 / 点空白纯图互斥切换 + 中性黑墨标题）、内置独立图片预览器与 3D 图像文件图标、左侧「笔记目录」垃圾桶一键批量删除、WebView2 兼容自由拖拽标签页与任意多窗口紧凑分屏、空画布状态持久化、全局界面零路径文本、更新后右下角常驻摘要卡 + 本次更新日志弹窗、6 步实景图文新手引导及全链路后端安全稳定加固（PDF 导出字体子集化 511 倍瘦身、非笔记写保护、密钥域名防护、工作区回滚、SSE 异常兜底与 Windows 多编码兼容）。
-- [x] **独立 Windows 安装包与自动更新正式版（`v1.0.0`）**：封装免 Python / 免 Rust 环境的独立 Python 引擎与 Tauri 2.0 NSIS 中文安装程序，支持自定义安装目录、可选桌面快捷方式、独立 `uninstall.exe` 卸载程序、Windows Job Object 进程托管、应用内后台静默下载/SHA-256 校验/静默覆盖重启/5 版本一键回退，以及 GitHub Actions 标签自动构建发布工作流。
+- [x] **独立 Windows 安装包与自动更新正式版（`v1.0.0` ~ `v1.0.1`）**：封装免 Python / 免 Rust 环境的独立 Python 引擎与 Tauri 2.0 NSIS 中文安装程序，支持自定义安装目录、全目录闭环存储（`data/`、`update/`、`runtime/lib/`）、可选桌面快捷方式、独立 `uninstall.exe` 卸载程序、系统托盘常驻与关闭选择记忆弹窗、Windows Job Object 进程托管、免限流双通道应用内更新/SHA-256 校验/静默覆盖重启/5 版本一键回退，以及 GitHub Actions 标签自动构建发布工作流。
 
 ---
 

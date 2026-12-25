@@ -76,10 +76,17 @@ pub(crate) fn merge_coalesced_paths(
 }
 
 /// Resolve absolute or workspace-relative notebook root paths (e.g. `notebooks/nb_xxx`).
-fn resolve_watch_target(root_path: &str) -> Option<PathBuf> {
+fn resolve_watch_target(root_path: &str, workspace_dir: Option<&Path>) -> Option<PathBuf> {
     let raw = Path::new(root_path);
     if raw.is_absolute() {
         return raw.exists().then(|| raw.to_path_buf());
+    }
+
+    if let Some(ws_dir) = workspace_dir {
+        let candidate = ws_dir.join(raw);
+        if candidate.exists() {
+            return Some(candidate);
+        }
     }
 
     if let Ok(ws_env) = std::env::var("NOTEBOOK_WORKSPACE_ROOT") {
@@ -124,8 +131,14 @@ impl WatcherRegistry {
         watch_id
     }
 
-    pub fn watch(&self, app: AppHandle, notebook_id: String, root_path: String) -> Result<u64, String> {
-        let Some(target) = resolve_watch_target(&root_path) else {
+    pub fn watch(
+        &self,
+        app: AppHandle,
+        notebook_id: String,
+        root_path: String,
+        workspace_dir: Option<&Path>,
+    ) -> Result<u64, String> {
+        let Some(target) = resolve_watch_target(&root_path, workspace_dir) else {
             return Ok(0);
         };
 

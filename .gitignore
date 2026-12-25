@@ -21,6 +21,8 @@ src/frontend/src-tauri/gen/schemas/
 src/frontend/src-tauri/binaries/*.exe
 src/frontend/src-tauri/resources/libreoffice/
 src/frontend/src-tauri/resources/engine/
+src/frontend/src-tauri/resources/runtime/*
+!src/frontend/src-tauri/resources/runtime/.gitkeep
 release_artifacts/
 *.tsbuildinfo
 

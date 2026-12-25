@@ -22,7 +22,7 @@ import {
   isPresetNotebookCover,
   resolveNotebookCover,
 } from '@/views/HomeHub/notebookIcons';
-import { openInExplorer } from '@/api/tauriBridge';
+import { isTauriRuntime, openInExplorer } from '@/api/tauriBridge';
 import { pushToast } from '@/components/ui/toast';
 import {
   ContextMenu,
@@ -118,13 +118,17 @@ export function NotebookCard({
       </Item>
       <Item
         onSelect={async () => {
-          const opened = await openInExplorer(notebook.root_path).catch(() => false);
-          if (!opened) {
-            pushToast(
-              '浏览器预览模式无法直接唤起资源管理器',
-              'info',
-              notebook.root_path
-            );
+          if (!isTauriRuntime()) {
+            pushToast('请在桌面客户端中打开所在文件夹', 'info');
+            return;
+          }
+          try {
+            const opened = await openInExplorer(notebook.root_path);
+            if (!opened) {
+              pushToast('未能打开笔记本所在文件夹', 'warning');
+            }
+          } catch {
+            pushToast('未能打开笔记本所在文件夹', 'warning');
           }
         }}
       >

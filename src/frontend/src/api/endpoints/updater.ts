@@ -276,6 +276,18 @@ export async function checkLatestGitHubRelease(options: {
     return { hasUpdate: false, release: null };
   }
 
+  // Prefer native Rust updater check in desktop Tauri runtime:
+  // uses ETag (304 = 0 API quota) and seamless rate-limit-free web redirect fallback on HTTP 403/429.
+  if (isTauriRuntime()) {
+    const nativeRes = await invokeTauriOptional<CheckUpdateResult>('check_latest_release', {
+      current_version: currentVersion,
+      timeout_ms: timeoutMs,
+    });
+    if (nativeRes.supported) {
+      return nativeRes.data;
+    }
+  }
+
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
   if (signal) {

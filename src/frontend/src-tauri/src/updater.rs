@@ -1,6 +1,8 @@
-//! Native In-App Update Downloader, SHA-256 Verifier, 5-Version Cache & NSIS Silent Restart.
+//! Native In-App Update Checker (with rate-limit-free fallback), Downloader,
+//! SHA-256 Verifier, 5-Version Cache & NSIS Silent Restart.
 //!
 //! Commands exposed to frontend (`src/api/endpoints/updater.ts`):
+//! - `check_latest_release`
 //! - `download_update_installer`
 //! - `list_cached_updates`
 //! - `apply_update_and_restart`
@@ -10,6 +12,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -28,6 +31,55 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const MAX_CACHED_UPDATES: usize = 5;
 const MANIFEST_FILENAME: &str = "manifest.json";
+const GITHUB_REPO_OWNER: &str = "Chrisleaves";
+const GITHUB_REPO_NAME: &str = "NotebookAssistant";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseUpdateInfo {
+    pub version: String,
+    pub tag_name: String,
+    pub name: String,
+    pub notes: String,
+    pub published_at: String,
+    pub html_url: String,
+    pub asset_name: Option<String>,
+    pub asset_url: Option<String>,
+    pub asset_size_bytes: u64,
+    pub sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckUpdateResult {
+    pub has_update: bool,
+    pub release: Option<ReleaseUpdateInfo>,
+}
+
+#[derive(Default)]
+struct ReleaseApiCache {
+    etag: Option<String>,
+    release: Option<ReleaseUpdateInfo>,
+}
+
+static RELEASE_API_CACHE: OnceLock<Mutex<ReleaseApiCache>> = OnceLock::new();
+
+#[derive(Debug, Deserialize)]
+struct GitHubApiAsset {
+    name: Option<String>,
+    browser_download_url: Option<String>,
+    size: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubApiRelease {
+    tag_name: Option<String>,
+    name: Option<String>,
+    body: Option<String>,
+    published_at: Option<String>,
+    html_url: Option<String>,
+    assets: Option<Vec<GitHubApiAsset>>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CachedUpdateEntry {
@@ -60,6 +112,335 @@ pub struct CachedUpdatesListResult {
 
 fn normalize_version(raw: &str) -> String {
     raw.trim().trim_start_matches(['v', 'V']).to_string()
+}
+
+fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
+    fn parse(v: &str) -> ([u64; 3], String) {
+        let clean = normalize_version(v);
+        let mut split = clean.splitn(2, '-');
+        let core = split.next().unwrap_or("");
+        let pre = split.next().unwrap_or("").to_string();
+        let mut parts = [0u64; 3];
+        for (idx, seg) in core.split('.').take(3).enumerate() {
+            parts[idx] = seg.parse::<u64>().unwrap_or(0);
+        }
+        (parts, pre)
+    }
+
+    let (pa, pre_a) = parse(a);
+    let (pb, pre_b) = parse(b);
+    for i in 0..3 {
+        if pa[i] != pb[i] {
+            return pa[i].cmp(&pb[i]);
+        }
+    }
+    match (pre_a.is_empty(), pre_b.is_empty()) {
+        (true, false) => std::cmp::Ordering::Greater,
+        (false, true) => std::cmp::Ordering::Less,
+        _ => pre_a.cmp(&pre_b),
+    }
+}
+
+fn extract_tag_from_release_url(url: &str) -> Option<String> {
+    let marker = "/releases/tag/";
+    let idx = url.find(marker)?;
+    let rest = &url[idx + marker.len()..];
+    let tag = rest
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+fn parse_sha256_from_text(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let lower = text.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("sha256") {
+        let start = search_from + rel + 6;
+        let window_end = (start + 96).min(bytes.len());
+        let window = &text[start..window_end];
+        let mut run = String::new();
+        for ch in window.chars() {
+            if ch.is_ascii_hexdigit() {
+                run.push(ch.to_ascii_lowercase());
+                if run.len() == 64 {
+                    return Some(run);
+                }
+            } else {
+                run.clear();
+            }
+        }
+        search_from = start;
+    }
+    None
+}
+
+fn build_release_result(
+    release: ReleaseUpdateInfo,
+    current_version: &str,
+) -> CheckUpdateResult {
+    let has_update =
+        compare_semver(&release.version, current_version) == std::cmp::Ordering::Greater;
+    CheckUpdateResult {
+        has_update,
+        release: if has_update { Some(release) } else { None },
+    }
+}
+
+/// Rate-limit-free fallback: inspect GitHub web redirect `/releases/latest` -> `/releases/tag/vX.Y.Z`.
+async fn check_release_via_web_redirect(
+    timeout: Duration,
+    current_version: &str,
+) -> Result<CheckUpdateResult, String> {
+    let user_agent = format!("NotebookAssistant/{}", env!("CARGO_PKG_VERSION"));
+    let latest_web_url = format!(
+        "https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
+    );
+
+    let no_redirect_client = reqwest::Client::builder()
+        .user_agent(&user_agent)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("初始化网络客户端失败: {e}"))?;
+
+    let resp = no_redirect_client
+        .get(&latest_web_url)
+        .header("Accept", "text/html,application/xhtml+xml")
+        .send()
+        .await
+        .map_err(|e| format!("连接 GitHub 失败: {e}"))?;
+
+    let status = resp.status().as_u16();
+    if status == 404 {
+        return Ok(CheckUpdateResult {
+            has_update: false,
+            release: None,
+        });
+    }
+
+    let tag_name = if (300..400).contains(&status) {
+        let loc = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        match extract_tag_from_release_url(loc) {
+            Some(tag) => tag,
+            None => {
+                // Redirected to /releases (no release published yet)
+                return Ok(CheckUpdateResult {
+                    has_update: false,
+                    release: None,
+                });
+            }
+        }
+    } else if status == 200 {
+        let final_url = resp.url().as_str().to_string();
+        match extract_tag_from_release_url(&final_url) {
+            Some(tag) => tag,
+            None => {
+                return Ok(CheckUpdateResult {
+                    has_update: false,
+                    release: None,
+                });
+            }
+        }
+    } else {
+        return Err(format!("GitHub Release 检查失败 (HTTP {status})"));
+    };
+
+    let latest_version = normalize_version(&tag_name);
+    if compare_semver(&latest_version, current_version) != std::cmp::Ordering::Greater {
+        return Ok(CheckUpdateResult {
+            has_update: false,
+            release: None,
+        });
+    }
+
+    let html_url = format!(
+        "https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/tag/{tag_name}"
+    );
+    let asset_name = format!("NotebookAssistant_{latest_version}_x64-setup.exe");
+    let asset_url = format!(
+        "https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/download/{tag_name}/{asset_name}"
+    );
+
+    // Best-effort fetch of release page HTML to extract SHA-256 checksum if listed
+    let mut sha256: Option<String> = None;
+    if let Ok(follow_client) = reqwest::Client::builder()
+        .user_agent(&user_agent)
+        .timeout(Duration::from_secs(4))
+        .build()
+    {
+        if let Ok(page_resp) = follow_client.get(&html_url).send().await {
+            if page_resp.status().is_success() {
+                if let Ok(html) = page_resp.text().await {
+                    sha256 = parse_sha256_from_text(&html);
+                }
+            }
+        }
+    }
+
+    let release = ReleaseUpdateInfo {
+        version: latest_version,
+        tag_name: tag_name.clone(),
+        name: format!("NotebookAssistant {tag_name}"),
+        notes: String::new(),
+        published_at: Utc::now().to_rfc3339(),
+        html_url,
+        asset_name: Some(asset_name),
+        asset_url: Some(asset_url),
+        asset_size_bytes: 0,
+        sha256,
+    };
+
+    Ok(build_release_result(release, current_version))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_latest_release(
+    current_version: String,
+    timeout_ms: Option<u64>,
+) -> Result<CheckUpdateResult, String> {
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(6000).clamp(1500, 15000));
+    let api_url = format!(
+        "https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
+    );
+    let user_agent = format!("NotebookAssistant/{}", env!("CARGO_PKG_VERSION"));
+
+    let cached_etag = RELEASE_API_CACHE
+        .get_or_init(|| Mutex::new(ReleaseApiCache::default()))
+        .lock()
+        .ok()
+        .and_then(|c| c.etag.clone());
+
+    let client = reqwest::Client::builder()
+        .user_agent(&user_agent)
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("初始化网络客户端失败: {e}"))?;
+
+    let mut req = client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28");
+    if let Some(ref etag) = cached_etag {
+        req = req.header("If-None-Match", etag);
+    }
+
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            if status == 304 {
+                if let Some(cached_rel) = RELEASE_API_CACHE
+                    .get_or_init(|| Mutex::new(ReleaseApiCache::default()))
+                    .lock()
+                    .ok()
+                    .and_then(|c| c.release.clone())
+                {
+                    return Ok(build_release_result(cached_rel, &current_version));
+                }
+            }
+            if status == 404 {
+                return Ok(CheckUpdateResult {
+                    has_update: false,
+                    release: None,
+                });
+            }
+            if status == 200 {
+                let next_etag = resp
+                    .headers()
+                    .get(reqwest::header::ETAG)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+                let body_text = resp
+                    .text()
+                    .await
+                    .map_err(|e| format!("读取 GitHub Release 响应失败: {e}"))?;
+                let payload: GitHubApiRelease = serde_json::from_str(&body_text)
+                    .map_err(|e| format!("解析 GitHub Release 数据失败: {e}"))?;
+
+                let raw_tag = payload.tag_name.unwrap_or_default().trim().to_string();
+                if raw_tag.is_empty() {
+                    return Ok(CheckUpdateResult {
+                        has_update: false,
+                        release: None,
+                    });
+                }
+
+                let assets = payload.assets.unwrap_or_default();
+                let installer_asset = assets
+                    .iter()
+                    .find(|a| {
+                        a.name
+                            .as_deref()
+                            .unwrap_or("")
+                            .to_ascii_lowercase()
+                            .ends_with("-setup.exe")
+                    })
+                    .or_else(|| {
+                        assets.iter().find(|a| {
+                            a.name
+                                .as_deref()
+                                .unwrap_or("")
+                                .to_ascii_lowercase()
+                                .ends_with(".exe")
+                        })
+                    });
+
+                let notes = payload.body.unwrap_or_default().trim().to_string();
+                let release = ReleaseUpdateInfo {
+                    version: normalize_version(&raw_tag),
+                    tag_name: raw_tag.clone(),
+                    name: payload
+                        .name
+                        .unwrap_or_else(|| raw_tag.clone())
+                        .trim()
+                        .to_string(),
+                    sha256: parse_sha256_from_text(&notes),
+                    notes,
+                    published_at: payload
+                        .published_at
+                        .unwrap_or_else(|| Utc::now().to_rfc3339()),
+                    html_url: payload.html_url.unwrap_or_else(|| {
+                        format!(
+                            "https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases"
+                        )
+                    }),
+                    asset_name: installer_asset.and_then(|a| a.name.clone()),
+                    asset_url: installer_asset.and_then(|a| a.browser_download_url.clone()),
+                    asset_size_bytes: installer_asset.and_then(|a| a.size).unwrap_or(0),
+                };
+
+                if let Ok(mut guard) = RELEASE_API_CACHE
+                    .get_or_init(|| Mutex::new(ReleaseApiCache::default()))
+                    .lock()
+                {
+                    guard.etag = next_etag;
+                    guard.release = Some(release.clone());
+                }
+
+                return Ok(build_release_result(release, &current_version));
+            }
+
+            // Rate-limited (403 / 429) or transient API error -> seamlessly use web redirect channel
+            if status == 403 || status == 429 || status >= 500 {
+                return check_release_via_web_redirect(timeout, &current_version).await;
+            }
+            Err(format!("GitHub Release 检查失败 (HTTP {status})"))
+        }
+        Err(_) => {
+            // Network/API hiccup -> also attempt web redirect before reporting timeout
+            check_release_via_web_redirect(timeout, &current_version).await
+        }
+    }
 }
 
 fn sanitize_installer_filename(raw: &str, version: &str) -> String {
@@ -452,7 +833,38 @@ pub fn open_update_dir() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{prune_entries, sanitize_installer_filename, CachedUpdateEntry};
+    use super::{
+        compare_semver, extract_tag_from_release_url, parse_sha256_from_text, prune_entries,
+        sanitize_installer_filename, CachedUpdateEntry,
+    };
+    use std::cmp::Ordering;
+
+    #[test]
+    fn compares_semver_and_parses_redirect_tag_and_sha256() {
+        assert_eq!(compare_semver("v1.0.1", "1.0.0"), Ordering::Greater);
+        assert_eq!(compare_semver("1.0.0", "v1.0.0"), Ordering::Equal);
+        assert_eq!(compare_semver("1.0.0", "1.0.0-beta.1"), Ordering::Greater);
+        assert_eq!(compare_semver("0.9.9", "1.0.0"), Ordering::Less);
+
+        assert_eq!(
+            extract_tag_from_release_url(
+                "https://github.com/Chrisleaves/NotebookAssistant/releases/tag/v1.0.1"
+            ),
+            Some("v1.0.1".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_url(
+                "https://github.com/Chrisleaves/NotebookAssistant/releases"
+            ),
+            None
+        );
+
+        let sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert_eq!(
+            parse_sha256_from_text(&format!("`SHA256: {sha}`")),
+            Some(sha.to_string())
+        );
+    }
 
     #[test]
     fn sanitizes_installer_filename_and_prunes_to_five_protecting_running_version() {

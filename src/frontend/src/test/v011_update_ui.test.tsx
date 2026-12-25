@@ -13,6 +13,7 @@ import {
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useToastStore } from '@/components/ui/toast';
+import { APP_DISPLAY_VERSION } from '@/lib/appVersion';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { UpdateRollbackModal } from '@/components/UpdateRollbackModal';
@@ -187,7 +188,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     expect(card.className).not.toContain('backdrop-blur');
     expect(card).not.toHaveTextContent('本地服务');
     expect(card).not.toHaveTextContent('Windows');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v1.0.0');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent(APP_DISPLAY_VERSION);
 
     // Manual check -> up-to-date -> pops top-right toast "当前已是最新版本"
     fireEvent.click(screen.getByTestId('manual-check-update-btn'));

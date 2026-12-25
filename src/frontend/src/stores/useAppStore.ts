@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 import type { FontFamilyId, FontScaleMode, LanguageCode, ThemeMode, TreeZone } from '@/api/types';
+import { exitApp, hideToTray } from '@/api/tauriBridge';
 import { applyFontFamilyToDom, DEFAULT_FONT_FAMILY, isValidFontFamily } from '@/lib/fonts';
+
+export type CloseBehavior = 'ask' | 'tray' | 'quit';
+export const CLOSE_BEHAVIOR_STORAGE_KEY = 'na_close_behavior';
 
 export interface PendingOpenDoc {
   notebookId: string;
@@ -80,6 +84,8 @@ interface AppState {
   onboardingGuideOpen: boolean;
   releaseNotesOpen: boolean;
   whatsNewCardOpen: boolean;
+  closeBehavior: CloseBehavior;
+  closeConfirmOpen: boolean;
   apiKeyAlert: ApiKeyAlertState | null;
   notebookTransition: NotebookTransitionState | null;
   pendingOpenDoc: PendingOpenDoc | null;
@@ -112,6 +118,9 @@ interface AppState {
   setOnboardingGuideOpen: (open: boolean) => void;
   setReleaseNotesOpen: (open: boolean) => void;
   setWhatsNewCardOpen: (open: boolean) => void;
+  setCloseBehavior: (behavior: CloseBehavior) => void;
+  setCloseConfirmOpen: (open: boolean) => void;
+  requestAppClose: () => Promise<void>;
   showApiKeyAlert: (params?: {
     code?: string;
     title?: string;
@@ -175,6 +184,13 @@ const initialStoredLanguage = (): LanguageCode => {
   return 'zh-CN';
 };
 
+const initialStoredCloseBehavior = (): CloseBehavior => {
+  if (typeof window === 'undefined') return 'ask';
+  const saved = window.localStorage.getItem(CLOSE_BEHAVIOR_STORAGE_KEY);
+  if (saved === 'ask' || saved === 'tray' || saved === 'quit') return saved;
+  return 'ask';
+};
+
 export const useAppStore = create<AppState>((set, get) => ({
   activeNotebookId: null,
   theme: initialStoredTheme(),
@@ -188,6 +204,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   onboardingGuideOpen: false,
   releaseNotesOpen: false,
   whatsNewCardOpen: false,
+  closeBehavior: initialStoredCloseBehavior(),
+  closeConfirmOpen: false,
   apiKeyAlert: null,
   notebookTransition: null,
   pendingOpenDoc: null,
@@ -388,6 +406,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   setOnboardingGuideOpen: (open) => set({ onboardingGuideOpen: open }),
   setReleaseNotesOpen: (open) => set({ releaseNotesOpen: open }),
   setWhatsNewCardOpen: (open) => set({ whatsNewCardOpen: open }),
+  setCloseBehavior: (behavior) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(CLOSE_BEHAVIOR_STORAGE_KEY, behavior);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    set({ closeBehavior: behavior });
+  },
+  setCloseConfirmOpen: (open) => set({ closeConfirmOpen: open }),
+  requestAppClose: async () => {
+    const behavior = get().closeBehavior;
+    if (behavior === 'tray') {
+      await hideToTray();
+      return;
+    }
+    if (behavior === 'quit') {
+      await exitApp();
+      return;
+    }
+    set({ closeConfirmOpen: true });
+  },
 
   showApiKeyAlert: (params) => {
     const code = params?.code || 'PROVIDER_NOT_CONFIGURED';

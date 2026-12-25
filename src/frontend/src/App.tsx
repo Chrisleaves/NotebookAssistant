@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { listNotebooks } from '@/api/endpoints/notebooks';
 import { fetchHealth, fetchSettings } from '@/api/endpoints/settings';
-import { getBackendConfig } from '@/api/tauriBridge';
+import { getBackendConfig, isTauriRuntime, listenCloseRequested } from '@/api/tauriBridge';
 import { signalAppReady } from '@/splash';
 import {
   applyFontScaleToDom,
@@ -19,9 +19,9 @@ import {
 } from '@/lib/releaseNotes';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
+import { CloseConfirmModal } from '@/components/CloseConfirmModal';
 import { UpdateWhatsNewCard } from '@/components/UpdateWhatsNewCard';
 import { useWindowMaximized } from '@/components/WindowControls';
-import { isTauriRuntime } from '@/api/tauriBridge';
 import { cn } from '@/lib/utils';
 import {
   NotebookTransitionOverlay,
@@ -115,6 +115,28 @@ function AppShell() {
   const updateModalOpen = useUpdateStore(
     (s) => s.rollbackModalOpen || Boolean(s.pendingDirtyRestartVersion)
   );
+
+  // Intercept OS close requests (Alt+F4 / taskbar close) with user's close preference
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenCloseRequested(() => {
+      if (active) {
+        void useAppStore.getState().requestAppClose();
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   // Silent one-shot GitHub Release check within 5s of app startup (runs once per launch, never polls)
   useEffect(() => {
@@ -312,6 +334,7 @@ function AppShell() {
       )}
       <NotebookTransitionOverlay preloadWorkbench={loadWorkbench} />
       <ApiKeyMissingDialog />
+      <CloseConfirmModal />
       {appSettingsOpen && (
         <Suspense fallback={null}>
           <AppSettingsModal />

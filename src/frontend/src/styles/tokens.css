@@ -87,8 +87,8 @@
   --shadow-popover: 0 12px 32px -8px rgba(29, 40, 48, 0.14), 0 2px 8px -2px rgba(71, 114, 138, 0.08);
   --shadow-modal: 0 24px 56px -16px rgba(29, 40, 48, 0.22), 0 4px 12px -2px rgba(71, 114, 138, 0.1);
 
-  /* CodeMirror Syntax Tokens (Light) */
-  --cm-heading: #34596f;
+  /* CodeMirror Syntax Tokens (Light — neutral dark ink headings, never forced theme blue) */
+  --cm-heading: #1d2830;
   --cm-strong: #1d2830;
   --cm-emphasis: #3f505c;
   --cm-link: #47728a;
@@ -126,73 +126,73 @@ html[data-font-scale='large'] {
 }
 
 .dark {
-  /* --- Layer 2: Semantic Tokens — Dark Mode (Deep Misty Night-Sea × Pearl White, WCAG AA >= 4.5:1) --- */
+  /* --- Layer 2: Semantic Tokens — Dark Mode (VSCode Dark Modern Neutral Charcoal, WCAG AA >= 4.5:1) --- */
   color-scheme: dark;
-  --surface-shell: 204 30% 6.8%;          /* #0C1216 deep island shell backdrop */
-  --surface-canvas: 204 26% 9%;           /* #11181D */
-  --surface-sidebar: 204 25% 11.5%;       /* #162027 */
-  --surface-elevated: 204 24% 14.5%;      /* #1C2831 */
-  --surface-muted: 204 20% 20%;           /* #293640 */
-  --surface-glass: rgba(20, 30, 38, 0.88);
+  --surface-shell: 0 0% 8.6%;             /* #161616 pure charcoal outer backdrop */
+  --surface-canvas: 0 0% 11.8%;           /* #1E1E1E VSCode editor neutral dark */
+  --surface-sidebar: 0 0% 10.6%;          /* #1B1B1B VSCode sidebar neutral dark */
+  --surface-elevated: 0 0% 12.2%;         /* #1F1F1F elevated floating island */
+  --surface-muted: 0 0% 17.5%;            /* #2D2D2D subtle hover surface */
+  --surface-glass: rgba(24, 24, 24, 0.92);
 
-  --text-primary: 200 18% 93%;            /* #EAF0F2 moonlit pearl (>13.5:1) */
-  --text-secondary: 203 16% 72%;          /* #ACBCC6 (>7.1:1) */
-  --text-muted: 203 13% 58%;              /* #8699A5 (>4.9:1) */
+  --text-primary: 0 0% 91%;               /* #E8E8E8 crisp readable white (>13:1) */
+  --text-secondary: 0 0% 69%;             /* #B0B0B0 (>7.2:1) */
+  --text-muted: 0 0% 52%;                 /* #858585 (>4.6:1) */
 
-  --border-subtle: 204 20% 22%;           /* #2D3C46 */
-  --border-strong: 204 18% 30%;           /* #3F515E */
+  --border-subtle: 0 0% 21%;              /* #363636 neutral hairline divider */
+  --border-strong: 0 0% 29%;              /* #4A4A4A */
 
-  --accent-primary: 200 44% 65%;          /* #7EB2CC moonlit misty cerulean */
-  --accent-primary-hover: 200 50% 73%;    /* #98C5DB */
-  --accent-soft: 203 36% 19%;             /* #1F3642 */
-  --accent-foreground: 204 34% 10%;       /* #111C22 */
-  --focus-ring: 200 48% 68%;
+  --accent-primary: 205 68% 60%;          /* #52A5E0 clean VSCode accent blue */
+  --accent-primary-hover: 205 76% 68%;    /* #71B8EA */
+  --accent-soft: 0 0% 18.5%;              /* #2F2F2F neutral active surface tint */
+  --accent-foreground: 0 0% 9%;           /* #171717 */
+  --focus-ring: 205 72% 62%;
 
-  /* Ambient Gradient Stops (Dark) */
-  --gradient-sky: rgba(126, 178, 204, 0.14);
-  --gradient-cream: rgba(244, 238, 226, 0.045);
+  /* Ambient Gradient Stops (Dark — neutral soft luminance, zero blue cast) */
+  --gradient-sky: rgba(255, 255, 255, 0.045);
+  --gradient-cream: rgba(255, 255, 255, 0.025);
 
   /* Grounding & Status Semantics (Dark) */
-  --grounding-zeroloss: 164 42% 58%;
-  --grounding-zeroloss-bg: 166 30% 15%;
-  --grounding-zeroloss-border: 164 28% 28%;
+  --grounding-zeroloss: 158 46% 54%;
+  --grounding-zeroloss-bg: 160 22% 15%;
+  --grounding-zeroloss-border: 158 26% 27%;
 
-  --grounding-hybrid: 200 44% 66%;
-  --grounding-hybrid-bg: 203 36% 19%;
-  --grounding-hybrid-border: 203 34% 31%;
+  --grounding-hybrid: 205 68% 60%;
+  --grounding-hybrid-bg: 205 24% 17%;
+  --grounding-hybrid-border: 205 30% 30%;
 
   --status-warning: 38 78% 62%;
-  --status-warning-bg: 34 34% 16%;
-  --status-warning-border: 36 38% 29%;
+  --status-warning-bg: 36 28% 15%;
+  --status-warning-border: 36 34% 28%;
 
   --status-destructive: 356 72% 66%;
-  --status-destructive-bg: 356 36% 18%;
+  --status-destructive-bg: 356 30% 17%;
 
   --cinnabar: 356 72% 66%;
-  --cinnabar-bg: 356 36% 18%;
-  --cinnabar-border: 356 40% 34%;
+  --cinnabar-bg: 356 30% 17%;
+  --cinnabar-border: 356 36% 32%;
 
   /* Citation Page Highlight Layer (Dark) */
-  --citation-fill: rgba(126, 178, 204, 0.16);
-  --citation-border: #7eb2cc;
+  --citation-fill: rgba(82, 165, 224, 0.16);
+  --citation-border: #52a5e0;
   --citation-seal: #e66a73;
-  --citation-badge-bg: rgba(126, 178, 204, 0.18);
-  --citation-badge-text: #bddbe9;
-  --citation-badge-border: rgba(126, 178, 204, 0.36);
+  --citation-badge-bg: rgba(82, 165, 224, 0.18);
+  --citation-badge-text: #c2e1f7;
+  --citation-badge-border: rgba(82, 165, 224, 0.36);
 
-  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.34), 0 4px 12px -4px rgba(0, 0, 0, 0.34);
-  --shadow-card: 0 2px 8px -2px rgba(0, 0, 0, 0.42), 0 14px 32px -12px rgba(0, 0, 0, 0.56);
-  --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.62);
-  --shadow-modal: 0 28px 60px -16px rgba(0, 0, 0, 0.78);
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.42), 0 4px 12px -4px rgba(0, 0, 0, 0.42);
+  --shadow-card: 0 2px 8px -2px rgba(0, 0, 0, 0.5), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.72);
+  --shadow-modal: 0 28px 60px -16px rgba(0, 0, 0, 0.84);
 
-  /* CodeMirror Syntax Tokens (Dark - High Contrast >= 5.5:1) */
-  --cm-heading: #9bc8df;
-  --cm-strong: #eef2f4;
-  --cm-emphasis: #cbd7df;
-  --cm-link: #87b9d2;
+  /* CodeMirror Syntax Tokens (Dark — neutral white headings, never forced blue) */
+  --cm-heading: #ececec;
+  --cm-strong: #f2f2f2;
+  --cm-emphasis: #d4d4d4;
+  --cm-link: #71b8ea;
   --cm-code: #74c7b0;
-  --cm-quote: #a2b4c0;
-  --cm-meta: #8699a5;
+  --cm-quote: #a8a8a8;
+  --cm-meta: #7d7d7d;
 
-  --scrim-bg: rgba(10, 16, 21, 0.68);
+  --scrim-bg: rgba(0, 0, 0, 0.66);
 }

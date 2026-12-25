@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Columns2, Network, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -12,17 +13,135 @@ import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/Stud
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-const TAB_DRAG_MIME = 'application/x-na-workbench-tab';
+// ============================================================================
+// Pointer-Event Tab Drag Coordinator (works 100% inside Tauri 2.0 WebView2 where
+// OS file-drop handler intercepts native HTML5 draggable/dragstart events!)
+// ============================================================================
 
-// Shared in-memory drag payload so dragOver works reliably across WebView2 & jsdom
-let activeDragPayload: { tabId: string; fromGroupId: string } | null = null;
-
-export function getActiveTabDragPayload() {
-  return activeDragPayload;
+export interface ActivePointerTabDrag {
+  tabId: string;
+  fromGroupId: string;
+  title: string;
+  clientX: number;
+  clientY: number;
+  targetGroupId: string | null;
+  targetTabId: string | null;
+  side: 'before' | 'after' | 'tail' | 'split-right' | null;
 }
 
-export function clearActiveTabDragPayload() {
-  activeDragPayload = null;
+type DragListener = (drag: ActivePointerTabDrag | null) => void;
+const dragListeners = new Set<DragListener>();
+let currentPointerDrag: ActivePointerTabDrag | null = null;
+
+function notifyPointerDrag(next: ActivePointerTabDrag | null) {
+  currentPointerDrag = next;
+  for (const fn of dragListeners) fn(next);
+}
+
+function subscribePointerDrag(fn: DragListener): () => void {
+  dragListeners.add(fn);
+  return () => {
+    dragListeners.delete(fn);
+  };
+}
+
+function hitTestTabDrop(
+  clientX: number,
+  clientY: number,
+  fromTabId: string,
+  fromGroupId: string
+): Pick<ActivePointerTabDrag, 'targetGroupId' | 'targetTabId' | 'side'> {
+  if (typeof document === 'undefined') {
+    return { targetGroupId: null, targetTabId: null, side: null };
+  }
+
+  // 1. Check all rendered tab elements across ALL editor groups
+  const tabEls = Array.from(document.querySelectorAll<HTMLElement>('[data-workbench-tab-id]'));
+  for (const el of tabEls) {
+    const rect = el.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top - 10 &&
+      clientY <= rect.bottom + 14
+    ) {
+      const targetTabId = el.dataset.workbenchTabId || null;
+      const targetGroupId = el.dataset.workbenchGroupId || null;
+      if (!targetTabId || !targetGroupId) continue;
+      if (targetTabId === fromTabId && targetGroupId === fromGroupId) {
+        return { targetGroupId: null, targetTabId: null, side: null };
+      }
+
+      const store = useWorkbenchStore.getState();
+      const grp = store.editorGroups.find((g) => g.id === targetGroupId);
+      const fromIdx =
+        targetGroupId === fromGroupId && grp
+          ? grp.tabs.findIndex((t) => t.id === fromTabId)
+          : -1;
+      const toIdx = grp ? grp.tabs.findIndex((t) => t.id === targetTabId) : -1;
+
+      let side: 'before' | 'after';
+      if (fromIdx >= 0 && fromIdx === toIdx - 1) {
+        side = 'after';
+      } else if (fromIdx >= 0 && fromIdx === toIdx + 1) {
+        side = 'before';
+      } else {
+        side = clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
+      }
+      return { targetGroupId, targetTabId, side };
+    }
+  }
+
+  // 2. Check empty tail space of any TabBar
+  const barEls = Array.from(document.querySelectorAll<HTMLElement>('[data-tabbar-group-id]'));
+  for (const bar of barEls) {
+    const rect = bar.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top - 8 &&
+      clientY <= rect.bottom + 12
+    ) {
+      const targetGroupId = bar.dataset.tabbarGroupId || null;
+      if (targetGroupId) {
+        return { targetGroupId, targetTabId: null, side: 'tail' };
+      }
+    }
+  }
+
+  // 3. Check editor pane body: dragging onto right 26% of a pane with >=2 tabs splits right;
+  // dragging onto another split pane's body moves tab into that pane
+  const paneEls = Array.from(document.querySelectorAll<HTMLElement>('[data-editor-group-pane]'));
+  for (const pane of paneEls) {
+    const rect = pane.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      const targetGroupId = pane.dataset.editorGroupPane || null;
+      if (!targetGroupId) continue;
+      if (targetGroupId !== fromGroupId) {
+        return { targetGroupId, targetTabId: null, side: 'tail' };
+      }
+      const grp = useWorkbenchStore.getState().editorGroups.find((g) => g.id === fromGroupId);
+      if (grp && grp.tabs.length >= 2 && clientX >= rect.right - Math.min(180, rect.width * 0.26)) {
+        return { targetGroupId: fromGroupId, targetTabId: null, side: 'split-right' };
+      }
+    }
+  }
+
+  return { targetGroupId: null, targetTabId: null, side: null };
+}
+
+export function usePointerTabDragState(): ActivePointerTabDrag | null {
+  const [drag, setDrag] = useState<ActivePointerTabDrag | null>(currentPointerDrag);
+  useEffect(() => subscribePointerDrag(setDrag), []);
+  return drag;
 }
 
 function TabIcon({ tab }: { tab: WorkbenchTab }) {
@@ -69,17 +188,16 @@ function TabIcon({ tab }: { tab: WorkbenchTab }) {
 
 interface TabBarProps {
   groupId?: string;
-  showSplitAction?: boolean;
+  isPrimaryGroup?: boolean;
 }
 
-export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarProps) {
+export function TabBar({ groupId = 'group-0', isPrimaryGroup = false }: TabBarProps) {
   const { t } = useI18n();
-  const { group, totalTabsCount, isSplit, isFocused } = useWorkbenchStore(
+  const { group, isSplit, isFocused } = useWorkbenchStore(
     useShallow((s) => {
       const grp = s.editorGroups.find((g) => g.id === groupId) ?? s.editorGroups[0];
       return {
         group: grp,
-        totalTabsCount: s.tabs.length,
         isSplit: s.editorGroups.length > 1,
         isFocused: s.focusedGroupId === (grp?.id ?? groupId),
       };
@@ -88,28 +206,25 @@ export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarPr
   const {
     setActiveTab,
     closeTab,
-    toggleSplitView,
+    splitGroup,
     reorderTabInGroup,
     moveTabToGroup,
     setFocusedGroup,
   } = useWorkbenchStore.getState();
 
+  const dragState = usePointerTabDragState();
   const tabListRef = useRef<HTMLDivElement | null>(null);
-  const dropIndicatorRef = useRef<{ tabId: string; side: 'before' | 'after' } | null>(null);
-  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
-  const [dropIndicator, setDropIndicator] = useState<{
-    tabId: string;
-    side: 'before' | 'after';
-  } | null>(null);
-  const [tailDropActive, setTailDropActive] = useState(false);
-
-  const updateDropIndicator = (next: { tabId: string; side: 'before' | 'after' } | null) => {
-    dropIndicatorRef.current = next;
-    setDropIndicator(next);
-  };
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
 
   const tabs = group?.tabs ?? [];
   const activeTabId = group?.activeTabId ?? null;
+
+  useEffect(() => {
+    return () => {
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const list = tabListRef.current;
@@ -122,28 +237,128 @@ export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarPr
 
   if (tabs.length === 0) return null;
 
-  const parseDragPayload = (e: React.DragEvent): { tabId: string; fromGroupId: string } | null => {
-    if (activeDragPayload) return activeDragPayload;
-    try {
-      const raw = e.dataTransfer.getData(TAB_DRAG_MIME);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { tabId?: string; fromGroupId?: string };
-        if (parsed.tabId && parsed.fromGroupId) {
-          return { tabId: parsed.tabId, fromGroupId: parsed.fromGroupId };
+  const startTabMouseGesture = (
+    downEvent: React.MouseEvent<HTMLDivElement>,
+    tab: WorkbenchTab,
+    displayTitle: string
+  ) => {
+    if (downEvent.button !== 0) return;
+    if ((downEvent.target as HTMLElement | null)?.closest?.('button')) return;
+
+    pointerCleanupRef.current?.();
+    const startX = downEvent.clientX;
+    const startY = downEvent.clientY;
+    let isDragging = false;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!isDragging) {
+        if (Math.hypot(dx, dy) < 5) return;
+        isDragging = true;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+      }
+
+      const hit = hitTestTabDrop(moveEvent.clientX, moveEvent.clientY, tab.id, groupId);
+      notifyPointerDrag({
+        tabId: tab.id,
+        fromGroupId: groupId,
+        title: displayTitle,
+        clientX: moveEvent.clientX,
+        clientY: moveEvent.clientY,
+        ...hit,
+      });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onCancel);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      if (pointerCleanupRef.current === cleanup) {
+        pointerCleanupRef.current = null;
+      }
+    };
+
+    const onCancel = () => {
+      cleanup();
+      if (isDragging) notifyPointerDrag(null);
+    };
+
+    const onMouseUp = (upEvent: MouseEvent) => {
+      cleanup();
+      if (!isDragging) {
+        setActiveTab(tab.id, groupId);
+        return;
+      }
+
+      const finalHit = hitTestTabDrop(upEvent.clientX, upEvent.clientY, tab.id, groupId);
+      const effectiveHit =
+        finalHit.targetGroupId || finalHit.side
+          ? finalHit
+          : currentPointerDrag
+            ? {
+                targetGroupId: currentPointerDrag.targetGroupId,
+                targetTabId: currentPointerDrag.targetTabId,
+                side: currentPointerDrag.side,
+              }
+            : finalHit;
+
+      notifyPointerDrag(null);
+
+      if (!effectiveHit.targetGroupId || !effectiveHit.side) return;
+      if (effectiveHit.side === 'split-right') {
+        splitGroup(groupId, tab.id);
+        return;
+      }
+      if (effectiveHit.side === 'tail') {
+        if (effectiveHit.targetGroupId === groupId) {
+          const curGroup = useWorkbenchStore
+            .getState()
+            .editorGroups.find((g) => g.id === groupId);
+          const last = curGroup?.tabs[curGroup.tabs.length - 1];
+          if (last && last.id !== tab.id) {
+            reorderTabInGroup(groupId, tab.id, last.id, true);
+          }
+        } else {
+          moveTabToGroup(tab.id, groupId, effectiveHit.targetGroupId);
+        }
+        return;
+      }
+      if (effectiveHit.targetTabId) {
+        const insertAfter = effectiveHit.side === 'after';
+        if (effectiveHit.targetGroupId === groupId) {
+          reorderTabInGroup(groupId, tab.id, effectiveHit.targetTabId, insertAfter);
+        } else {
+          moveTabToGroup(
+            tab.id,
+            groupId,
+            effectiveHit.targetGroupId,
+            effectiveHit.targetTabId,
+            insertAfter
+          );
         }
       }
-    } catch {
-      // Ignore malformed transfer data
-    }
-    return null;
+    };
+
+    pointerCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onCancel);
   };
+
+  const isTailHot =
+    dragState !== null && dragState.targetGroupId === groupId && dragState.side === 'tail';
 
   return (
     <div
       data-testid={`tabbar-${groupId}`}
+      data-tabbar-group-id={groupId}
       onMouseDown={() => setFocusedGroup(groupId)}
       className={cn(
-        'flex h-[var(--tabbar-height)] shrink-0 items-center justify-between border-b border-border bg-sidebar/70 select-none transition-colors',
+        'flex h-[var(--tabbar-height)] shrink-0 items-center justify-between border-b border-border bg-sidebar/75 select-none transition-colors',
         isSplit && isFocused && 'bg-sidebar'
       )}
     >
@@ -151,133 +366,35 @@ export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarPr
         ref={tabListRef}
         role="tablist"
         aria-label={t('tab.openTabsLabel')}
-        onDragOver={(e) => {
-          const payload = parseDragPayload(e);
-          if (!payload) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
-          if (e.target === tabListRef.current) {
-            updateDropIndicator(null);
-            setTailDropActive(true);
-          }
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            updateDropIndicator(null);
-            setTailDropActive(false);
-          }
-        }}
-        onDrop={(e) => {
-          const payload = parseDragPayload(e);
-          updateDropIndicator(null);
-          setTailDropActive(false);
-          setDraggingTabId(null);
-          clearActiveTabDragPayload();
-          if (!payload) return;
-          e.preventDefault();
-          if (payload.fromGroupId === groupId) {
-            const last = tabs[tabs.length - 1];
-            if (last && last.id !== payload.tabId) {
-              reorderTabInGroup(groupId, payload.tabId, last.id, true);
-            }
-          } else {
-            moveTabToGroup(payload.tabId, payload.fromGroupId, groupId);
-          }
-        }}
         className={cn(
           'flex h-full flex-1 items-center overflow-x-auto',
-          tailDropActive && 'bg-accent-soft/25'
+          isTailHot && 'bg-accent-soft/30'
         )}
       >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
-          const isDragging = draggingTabId === tab.id;
+          const isBeingDragged =
+            dragState?.tabId === tab.id && dragState?.fromGroupId === groupId;
           const displayTitle = formatTabDisplayTitle(tab.title, tab.zone, tab.fileExt);
           const showBeforeBar =
-            dropIndicator?.tabId === tab.id && dropIndicator.side === 'before';
+            dragState?.targetGroupId === groupId &&
+            dragState?.targetTabId === tab.id &&
+            dragState?.side === 'before';
           const showAfterBar =
-            dropIndicator?.tabId === tab.id && dropIndicator.side === 'after';
+            dragState?.targetGroupId === groupId &&
+            dragState?.targetTabId === tab.id &&
+            dragState?.side === 'after';
 
           return (
             <div
               key={tab.id}
               role="tab"
-              draggable
+              draggable={false}
               data-testid={`workbench-tab-${tab.id}`}
+              data-workbench-tab-id={tab.id}
+              data-workbench-group-id={groupId}
               aria-selected={isActive}
-              onDragStart={(e) => {
-                activeDragPayload = { tabId: tab.id, fromGroupId: groupId };
-                setDraggingTabId(tab.id);
-                e.dataTransfer.effectAllowed = 'move';
-                try {
-                  e.dataTransfer.setData(
-                    TAB_DRAG_MIME,
-                    JSON.stringify({ tabId: tab.id, fromGroupId: groupId })
-                  );
-                  e.dataTransfer.setData('text/plain', displayTitle);
-                } catch {
-                  // jsdom fallback
-                }
-              }}
-              onDragEnd={() => {
-                setDraggingTabId(null);
-                updateDropIndicator(null);
-                setTailDropActive(false);
-                clearActiveTabDragPayload();
-              }}
-              onDragOver={(e) => {
-                const payload = parseDragPayload(e);
-                if (!payload || (payload.tabId === tab.id && payload.fromGroupId === groupId)) {
-                  return;
-                }
-                e.preventDefault();
-                e.stopPropagation();
-                e.dataTransfer.dropEffect = 'move';
-                const rect = e.currentTarget.getBoundingClientRect();
-                const fromIdx =
-                  payload.fromGroupId === groupId
-                    ? tabs.findIndex((item) => item.id === payload.tabId)
-                    : -1;
-                const targetIdx = tabs.findIndex((item) => item.id === tab.id);
-                let side: 'before' | 'after';
-                if (fromIdx >= 0 && fromIdx === targetIdx - 1) {
-                  // Dragging immediately adjacent left tab onto its right neighbor always moves past it
-                  side = 'after';
-                } else if (fromIdx >= 0 && fromIdx === targetIdx + 1) {
-                  // Dragging immediately adjacent right tab onto its left neighbor always moves before it
-                  side = 'before';
-                } else {
-                  side =
-                    Number.isFinite(e.clientX) && e.clientX >= rect.left + rect.width / 2
-                      ? 'after'
-                      : 'before';
-                }
-                setTailDropActive(false);
-                updateDropIndicator({ tabId: tab.id, side });
-              }}
-              onDrop={(e) => {
-                const payload = parseDragPayload(e);
-                const rect = e.currentTarget.getBoundingClientRect();
-                const computedSide: 'before' | 'after' =
-                  dropIndicatorRef.current?.tabId === tab.id
-                    ? dropIndicatorRef.current.side
-                    : e.clientX >= rect.left + rect.width / 2
-                      ? 'after'
-                      : 'before';
-                updateDropIndicator(null);
-                setTailDropActive(false);
-                setDraggingTabId(null);
-                clearActiveTabDragPayload();
-                if (!payload) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const insertAfter = computedSide === 'after';
-                if (payload.fromGroupId === groupId) {
-                  reorderTabInGroup(groupId, payload.tabId, tab.id, insertAfter);
-                } else {
-                  moveTabToGroup(payload.tabId, payload.fromGroupId, groupId, tab.id, insertAfter);
-                }
-              }}
+              onMouseDown={(e) => startTabMouseGesture(e, tab, displayTitle)}
               onClick={() => setActiveTab(tab.id, groupId)}
               onAuxClick={(e) => {
                 if (e.button === 1) closeTab(tab.id, groupId);
@@ -287,7 +404,7 @@ export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarPr
                 isActive
                   ? 'bg-elevated text-foreground font-medium'
                   : 'text-secondary-foreground hover:bg-muted/75 hover:text-foreground',
-                isDragging && 'opacity-45'
+                isBeingDragged && 'opacity-40'
               )}
             >
               {isActive && (
@@ -326,6 +443,7 @@ export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarPr
               <button
                 type="button"
                 aria-label={`${t('common.close')} ${displayTitle}`}
+                onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   closeTab(tab.id, groupId);
@@ -339,25 +457,39 @@ export function TabBar({ groupId = 'group-0', showSplitAction = true }: TabBarPr
         })}
       </div>
 
-      {showSplitAction && totalTabsCount >= 2 && (
-        <div className="flex shrink-0 items-center border-l border-border/75 px-2">
+      {/* Every window with >= 2 tabs can split further into a new window; closing a split happens only by closing its tabs */}
+      {tabs.length >= 2 && (
+        <div className="flex shrink-0 items-center border-l border-border/75 px-1.5">
           <button
             type="button"
-            data-testid="toggle-split-view-btn"
-            onClick={() => toggleSplitView()}
-            aria-label={isSplit ? t('tab.closeSplit') : t('tab.openSplit')}
-            title={isSplit ? t('tab.closeSplit') : t('tab.openSplit')}
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer',
-              isSplit
-                ? 'bg-accent-soft text-accent'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            )}
+            data-testid={isPrimaryGroup ? 'toggle-split-view-btn' : `split-group-btn-${groupId}`}
+            onClick={() => splitGroup(groupId)}
+            aria-label={t('tab.openSplit')}
+            title={t('tab.openSplit')}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
           >
             <Columns2 className="h-4 w-4" strokeWidth={1.65} aria-hidden="true" />
           </button>
         </div>
       )}
+
+      {/* Floating drag ghost pill (rendered once by the source group during active pointer drag) */}
+      {dragState &&
+        dragState.fromGroupId === groupId &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-testid="tab-drag-ghost"
+            style={{
+              left: dragState.clientX + 12,
+              top: dragState.clientY + 12,
+            }}
+            className="pointer-events-none fixed z-[80] inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-accent/60 bg-elevated px-3 py-1.5 text-[12.5px] font-medium text-foreground shadow-popover"
+          >
+            <span className="truncate">{dragState.title}</span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -8,6 +8,9 @@ export type FileBadgeKind =
   | 'pptx'
   | 'md'
   | 'xlsx'
+  | 'png'
+  | 'jpg'
+  | 'img'
   | 'json'
   | 'report'
   | 'deck'
@@ -106,6 +109,51 @@ const PALETTES: Record<FileBadgeKind, BadgePalette> = {
     textColor: '#FFFFFF',
     fontSize: 10.6,
     letterSpacing: '-0.2px',
+  },
+  png: {
+    label: 'PNG',
+    discTop: '#67E8F9',
+    discMid: '#0EA5E9',
+    discBottom: '#0369A1',
+    rimColor: '#0C4A6E',
+    lineColor: 'rgba(12, 74, 110, 0.34)',
+    badgeTop: '#0284C7',
+    badgeBottom: '#075985',
+    badgeLip: '#0C4A6E',
+    badgeBorder: 'rgba(186, 230, 253, 0.5)',
+    textColor: '#FFFFFF',
+    fontSize: 11.4,
+    letterSpacing: '0.2px',
+  },
+  jpg: {
+    label: 'JPG',
+    discTop: '#A7F3D0',
+    discMid: '#10B981',
+    discBottom: '#047857',
+    rimColor: '#064E3B',
+    lineColor: 'rgba(6, 78, 59, 0.34)',
+    badgeTop: '#059669',
+    badgeBottom: '#065F46',
+    badgeLip: '#064E3B',
+    badgeBorder: 'rgba(167, 243, 208, 0.48)',
+    textColor: '#FFFFFF',
+    fontSize: 11.4,
+    letterSpacing: '0.2px',
+  },
+  img: {
+    label: 'IMG',
+    discTop: '#99F6E4',
+    discMid: '#14B8A6',
+    discBottom: '#0F766E',
+    rimColor: '#134E4A',
+    lineColor: 'rgba(19, 78, 74, 0.34)',
+    badgeTop: '#0D9488',
+    badgeBottom: '#115E59',
+    badgeLip: '#134E4A',
+    badgeBorder: 'rgba(153, 246, 228, 0.48)',
+    textColor: '#FFFFFF',
+    fontSize: 11.4,
+    letterSpacing: '0.2px',
   },
   report: {
     label: 'RPT',
@@ -213,6 +261,11 @@ export function resolveFileBadgeKind(params: {
   if (rawExt === '.docx' || rawExt === '.doc') return 'docx';
   if (rawExt === '.pptx' || rawExt === '.ppt') return 'pptx';
   if (rawExt === '.xlsx' || rawExt === '.xls' || rawExt === '.csv') return 'xlsx';
+  if (rawExt === '.png') return 'png';
+  if (rawExt === '.jpg' || rawExt === '.jpeg') return 'jpg';
+  if (rawExt === '.webp' || rawExt === '.gif' || rawExt === '.bmp' || rawExt === '.svg') {
+    return 'img';
+  }
   if (rawExt === '.md' || rawExt === '.markdown' || params.zone === 'notes') return 'md';
   if (rawExt === '.json') return 'json';
   return 'file';
@@ -303,18 +356,33 @@ export const FileTypeBadgeIcon = memo(function FileTypeBadgeIcon({
         strokeWidth="1.2"
       />
 
-      {/* Engraved recessed document lines */}
-      <g>
-        <rect x="21.5" y="17.5" width="21" height="3.4" rx="1.7" fill={p.lineColor} />
-        <rect x="21.5" y="24.2" width="25" height="3.4" rx="1.7" fill={p.lineColor} />
-        <rect x="21.5" y="30.9" width="25" height="3.4" rx="1.7" fill={p.lineColor} />
-        <rect x="21.5" y="37.6" width="22.5" height="3.4" rx="1.7" fill={p.lineColor} />
-        <rect x="21.5" y="44.2" width="16.5" height="3.2" rx="1.6" fill={p.lineColor} />
-        {/* Fine bottom highlight lip for engraved depth */}
-        <rect x="22" y="20.7" width="20" height="0.8" rx="0.4" fill="#FFFFFF" fillOpacity="0.18" />
-        <rect x="22" y="27.4" width="24" height="0.8" rx="0.4" fill="#FFFFFF" fillOpacity="0.18" />
-        <rect x="22" y="34.1" width="24" height="0.8" rx="0.4" fill="#FFFFFF" fillOpacity="0.18" />
-      </g>
+      {/* Engraved recessed motif: landscape mountain/sun for images, document lines for docs */}
+      {resolved === 'png' || resolved === 'jpg' || resolved === 'img' ? (
+        <g>
+          <circle cx="42.5" cy="20.5" r="4.2" fill="#FFFFFF" fillOpacity="0.82" />
+          <path
+            d="M19 37.5L28.5 24.5L36.2 33.4L41.5 27.6L49.5 37.5H19Z"
+            fill={p.lineColor}
+          />
+          <path
+            d="M20.5 37.5L28.5 26.2L36 34.4L41.5 29L48 37.5H20.5Z"
+            fill="#FFFFFF"
+            fillOpacity="0.28"
+          />
+        </g>
+      ) : (
+        <g>
+          <rect x="21.5" y="17.5" width="21" height="3.4" rx="1.7" fill={p.lineColor} />
+          <rect x="21.5" y="24.2" width="25" height="3.4" rx="1.7" fill={p.lineColor} />
+          <rect x="21.5" y="30.9" width="25" height="3.4" rx="1.7" fill={p.lineColor} />
+          <rect x="21.5" y="37.6" width="22.5" height="3.4" rx="1.7" fill={p.lineColor} />
+          <rect x="21.5" y="44.2" width="16.5" height="3.2" rx="1.6" fill={p.lineColor} />
+          {/* Fine bottom highlight lip for engraved depth */}
+          <rect x="22" y="20.7" width="20" height="0.8" rx="0.4" fill="#FFFFFF" fillOpacity="0.18" />
+          <rect x="22" y="27.4" width="24" height="0.8" rx="0.4" fill="#FFFFFF" fillOpacity="0.18" />
+          <rect x="22" y="34.1" width="24" height="0.8" rx="0.4" fill="#FFFFFF" fillOpacity="0.18" />
+        </g>
+      )}
 
       {/* Raised bottom-left 3D badge shadow & bottom extrusion */}
       <rect x="4.5" y="34.2" width="35.5" height="22.2" rx="6.2" fill="rgba(15, 23, 42, 0.28)" />

@@ -66,24 +66,40 @@ describe('v0.2.0 Obsidian Live Preview, VSCode Split Tabs, Draggable Tabs, Study
       </QueryClientProvider>
     );
 
-    // Drag tab doc_b after note_c within group-0
+    // Drag tab doc_b onto note_c via Pointer Events (Tauri WebView2 compatible!)
     const tabB = screen.getByTestId('workbench-tab-doc_b');
     const tabC = screen.getByTestId('workbench-tab-note_c');
-    fireEvent.dragStart(tabB, {
-      dataTransfer: { setData: () => {}, effectAllowed: 'move' },
+    vi.spyOn(tabB, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      right: 200,
+      top: 0,
+      bottom: 40,
+      width: 100,
+      height: 40,
+      x: 100,
+      y: 0,
+      toJSON: () => {},
     });
-    fireEvent.dragOver(tabC, {
-      clientX: 999,
-      dataTransfer: { dropEffect: 'move', getData: () => '' },
+    vi.spyOn(tabC, 'getBoundingClientRect').mockReturnValue({
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 40,
+      width: 100,
+      height: 40,
+      x: 200,
+      y: 0,
+      toJSON: () => {},
     });
-    fireEvent.drop(tabC, {
-      dataTransfer: { getData: () => '' },
-    });
+
+    fireEvent.mouseDown(tabB, { button: 0, clientX: 150, clientY: 20 });
+    fireEvent.mouseMove(window, { clientX: 260, clientY: 20 });
+    fireEvent.mouseUp(window, { clientX: 260, clientY: 20 });
 
     const idsAfterReorder = useWorkbenchStore.getState().editorGroups[0].tabs.map((t) => t.id);
     expect(idsAfterReorder).toEqual(['doc_a', 'note_c', 'doc_b']);
 
-    // Click VSCode split toggle -> creates two independent editor groups with separate TabBars
+    // Click VSCode split button -> creates independent editor groups with separate TabBars
     fireEvent.click(screen.getByTestId('toggle-split-view-btn'));
     expect(useWorkbenchStore.getState().editorGroups).toHaveLength(2);
     expect(screen.getByTestId('tabbar-group-0')).toBeInTheDocument();

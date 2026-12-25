@@ -1,4 +1,4 @@
-import { RangeSetBuilder, type EditorSelection } from '@codemirror/state';
+import { RangeSetBuilder, StateEffect, StateField, type EditorSelection } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -15,6 +15,46 @@ export interface LivePreviewContext {
   onOpenWikilink: (targetRaw: string) => void;
   onOpenAttachment: (relPath: string, filename: string) => void;
 }
+
+/**
+ * Only double-clicking an inline image dispatches this effect to reveal its raw
+ * `![alt](src)` syntax line for editing. Moving the cursor off that line resets it to null.
+ */
+export const setRevealedImageLine = StateEffect.define<number | null>();
+
+export const revealedImageLineField = StateField.define<number | null>({
+  create() {
+    return null;
+  },
+  update(value, tr) {
+    let next = value;
+    if (next !== null && tr.docChanged) {
+      // Map previous line number across document edits safely
+      const oldLineCount = tr.startState.doc.lines;
+      if (next <= oldLineCount) {
+        const oldFrom = tr.startState.doc.line(next).from;
+        const mapped = tr.changes.mapPos(oldFrom);
+        next = tr.newDoc.lineAt(Math.min(mapped, tr.newDoc.length)).number;
+      } else {
+        next = null;
+      }
+    }
+    for (const eff of tr.effects) {
+      if (eff.is(setRevealedImageLine)) {
+        next = eff.value;
+      }
+    }
+    // Auto-collapse syntax back to pure image once selection leaves that line
+    if (next !== null && tr.selection) {
+      const head = tr.selection.main.head;
+      const activeLineNo = tr.newDoc.lineAt(Math.min(head, tr.newDoc.length)).number;
+      if (activeLineNo !== next) {
+        next = null;
+      }
+    }
+    return next;
+  },
+});
 
 function isRangeTouched(selection: EditorSelection, from: number, to: number): boolean {
   for (const range of selection.ranges) {
@@ -120,19 +160,22 @@ class NoteImageWidget extends WidgetType {
     const wrap = document.createElement('span');
     wrap.className = 'cm-lp-image-card';
     wrap.dataset.testid = 'cm-live-image';
+    wrap.title = '双击图片编辑引用语法';
 
     const img = document.createElement('img');
     img.alt = this.altText || this.relPath;
     img.className = 'cm-lp-image';
     img.loading = 'lazy';
+    img.draggable = false;
 
     const status = document.createElement('span');
     status.className = 'cm-lp-image-placeholder';
     status.textContent = `加载图片：${this.altText || this.relPath}...`;
     wrap.appendChild(status);
 
-    const directUrl =
-      /^(https?:|data:|blob:)/i.test(this.rawSrc.trim()) ? this.rawSrc.trim() : null;
+    const directUrl = /^(https?:|data:|blob:)/i.test(this.rawSrc.trim())
+      ? this.rawSrc.trim()
+      : null;
 
     const mountImg = (srcUrl: string | null) => {
       if (!srcUrl) {
@@ -155,12 +198,30 @@ class NoteImageWidget extends WidgetType {
       void fetchNoteAssetObjectUrl(this.notebookId, this.relPath).then(mountImg);
     }
 
-    // Clicking the rendered image places cursor on its line to reveal/edit Markdown syntax
+    // Prevent single-click on the image from jumping into syntax-edit mode
+    wrap.onmousedown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
     wrap.onclick = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const targetPos = Math.min(this.linePos, view.state.doc.length);
-      view.dispatch({ selection: { anchor: targetPos } });
+    };
+
+    // Double-clicking the image explicitly reveals its Markdown `![alt](src)` syntax for editing
+    wrap.ondblclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const pos = view.posAtDOM(wrap);
+      const safePos = Math.min(
+        Number.isFinite(pos) ? pos : this.linePos,
+        view.state.doc.length
+      );
+      const line = view.state.doc.lineAt(safePos);
+      view.dispatch({
+        effects: setRevealedImageLine.of(line.number),
+        selection: { anchor: line.from },
+      });
       view.focus();
     };
 
@@ -237,6 +298,7 @@ const linkMark = Decoration.mark({ class: 'cm-lp-link' });
 
 function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext): DecorationSet {
   const { doc, selection } = view.state;
+  const revealedImageLine = view.state.field(revealedImageLineField, false) ?? null;
   const entries: DecoEntry[] = [];
   const replacedSpans: Array<{ from: number; to: number }> = [];
 
@@ -375,6 +437,7 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
       }
 
       // Inline images: ![alt](src)
+      // Render PURE IMAGE by default; ONLY double-clicking the image reveals its Markdown syntax!
       IMAGE_RE.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = IMAGE_RE.exec(text)) !== null) {
@@ -383,12 +446,11 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
         const alt = m[1] || '';
         const rawSrc = m[2].trim();
         const relPath = resolveRelativeAssetPath(noteDir, rawSrc);
-        const touched = isRangeTouched(selection, start, end);
+        const explicitlyRevealed = revealedImageLine === line.number;
         const widget = new NoteImageWidget(ctx.notebookId, relPath, rawSrc, alt, start);
-        if (!touched) {
+        if (!explicitlyRevealed) {
           addReplace(start, end, Decoration.replace({ widget }));
         } else {
-          // Keep raw syntax editable while still displaying the live image right after
           entries.push({
             from: end,
             to: end,
@@ -420,7 +482,13 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
             })
           );
         } else {
-          entries.push({ from: start + 1, to: start + 1 + label.length, side: 0, kind: 'mark', deco: linkMark });
+          entries.push({
+            from: start + 1,
+            to: start + 1 + label.length,
+            side: 0,
+            kind: 'mark',
+            deco: linkMark,
+          });
           if (!touched) {
             addReplace(start, start + 1);
             addReplace(start + 1 + label.length, end);
@@ -460,7 +528,13 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
         const start = line.from + m.index;
         const end = start + m[0].length;
         if (overlapsReplaced(start, end)) continue;
-        entries.push({ from: start + 1, to: end - 1, side: 0, kind: 'mark', deco: inlineCodeMark });
+        entries.push({
+          from: start + 1,
+          to: end - 1,
+          side: 0,
+          kind: 'mark',
+          deco: inlineCodeMark,
+        });
         if (!isRangeTouched(selection, start, end)) {
           addReplace(start, start + 1);
           addReplace(end - 1, end);
@@ -510,10 +584,10 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
     }
   }
 
-  // Strictly sort entries for RangeSetBuilder (line decorations first at line.from, then ascending)
   entries.sort((a, b) => {
     if (a.from !== b.from) return a.from - b.from;
-    const rank = (k: DecoEntry['kind']) => (k === 'line' ? 0 : k === 'replace' ? 1 : k === 'mark' ? 2 : 3);
+    const rank = (k: DecoEntry['kind']) =>
+      k === 'line' ? 0 : k === 'replace' ? 1 : k === 'mark' ? 2 : 3;
     if (rank(a.kind) !== rank(b.kind)) return rank(a.kind) - rank(b.kind);
     return a.to - b.to;
   });
@@ -530,44 +604,50 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
 }
 
 export function createObsidianLivePreviewExtension(ctx: LivePreviewContext) {
-  return ViewPlugin.fromClass(
-    class {
-      decorations: DecorationSet;
+  return [
+    revealedImageLineField,
+    ViewPlugin.fromClass(
+      class {
+        decorations: DecorationSet;
 
-      constructor(view: EditorView) {
-        this.decorations = buildLivePreviewDecorations(view, ctx);
-      }
-
-      update(update: ViewUpdate) {
-        if (update.docChanged || update.selectionSet || update.viewportChanged) {
-          this.decorations = buildLivePreviewDecorations(update.view, ctx);
+        constructor(view: EditorView) {
+          this.decorations = buildLivePreviewDecorations(view, ctx);
         }
-      }
-    },
-    {
-      decorations: (v) => v.decorations,
-      eventHandlers: {
-        mousedown: (event, view) => {
-          const target = event.target as HTMLElement | null;
-          if (!target?.closest?.('.cm-lp-wikilink')) return false;
-          if (!(event.ctrlKey || event.metaKey)) return false;
-          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-          if (pos === null) return false;
-          const line = view.state.doc.lineAt(pos);
-          WIKILINK_RE.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = WIKILINK_RE.exec(line.text)) !== null) {
-            const s = line.from + m.index;
-            const e = s + m[0].length;
-            if (pos >= s && pos <= e) {
-              event.preventDefault();
-              ctx.onOpenWikilink(m[1].trim());
-              return true;
-            }
+
+        update(update: ViewUpdate) {
+          const revealedChanged =
+            update.startState.field(revealedImageLineField, false) !==
+            update.state.field(revealedImageLineField, false);
+          if (update.docChanged || update.selectionSet || update.viewportChanged || revealedChanged) {
+            this.decorations = buildLivePreviewDecorations(update.view, ctx);
           }
-          return false;
-        },
+        }
       },
-    }
-  );
+      {
+        decorations: (v) => v.decorations,
+        eventHandlers: {
+          mousedown: (event, view) => {
+            const target = event.target as HTMLElement | null;
+            if (!target?.closest?.('.cm-lp-wikilink')) return false;
+            if (!(event.ctrlKey || event.metaKey)) return false;
+            const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (pos === null) return false;
+            const line = view.state.doc.lineAt(pos);
+            WIKILINK_RE.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            while ((m = WIKILINK_RE.exec(line.text)) !== null) {
+              const s = line.from + m.index;
+              const e = s + m[0].length;
+              if (pos >= s && pos <= e) {
+                event.preventDefault();
+                ctx.onOpenWikilink(m[1].trim());
+                return true;
+              }
+            }
+            return false;
+          },
+        },
+      }
+    ),
+  ];
 }

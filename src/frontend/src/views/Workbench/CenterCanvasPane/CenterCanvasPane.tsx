@@ -1,14 +1,10 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useRef } from 'react';
 import { BookOpen, FileCode2, FileText, Network, Sparkles } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import type { TreeFileNode } from '@/api/types';
 import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore';
 import { InkMountainBackdrop } from '@/components/InkMotifs';
-import {
-  clearActiveTabDragPayload,
-  getActiveTabDragPayload,
-  TabBar,
-} from '@/views/Workbench/CenterCanvasPane/TabBar';
+import { TabBar, usePointerTabDragState } from '@/views/Workbench/CenterCanvasPane/TabBar';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { cn } from '@/lib/utils';
 
@@ -28,6 +24,11 @@ const PdfCitationViewer = lazy(() =>
 const OfficePreviewer = lazy(() =>
   import('@/views/Workbench/CenterCanvasPane/OfficePreviewer').then((m) => ({
     default: m.OfficePreviewer,
+  }))
+);
+const ImagePreviewer = lazy(() =>
+  import('@/views/Workbench/CenterCanvasPane/ImagePreviewer').then((m) => ({
+    default: m.ImagePreviewer,
   }))
 );
 const ReportCanvas = lazy(() =>
@@ -50,6 +51,8 @@ const MindmapView = lazy(() =>
     default: m.MindmapView,
   }))
 );
+
+const IMAGE_FILE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg']);
 
 function ViewerFallback() {
   return (
@@ -127,7 +130,18 @@ function renderTabBody(
     }
   }
 
-  if (tab.fileExt === '.pdf') {
+  const ext = (tab.fileExt || '').toLowerCase();
+  if (IMAGE_FILE_EXTS.has(ext)) {
+    return (
+      <ImagePreviewer
+        key={tab.relPath || tab.documentId}
+        notebookId={notebookId}
+        relPath={tab.relPath}
+        title={tab.title}
+      />
+    );
+  }
+  if (ext === '.pdf') {
     return (
       <PdfCitationViewer
         key={tab.documentId}
@@ -136,7 +150,7 @@ function renderTabBody(
       />
     );
   }
-  if (tab.fileExt === '.md' || (tab.zone === 'notes' && tab.fileExt !== '.pdf')) {
+  if (ext === '.md' || tab.zone === 'notes') {
     return (
       <MarkdownEditor
         key={tab.documentId}
@@ -146,7 +160,7 @@ function renderTabBody(
       />
     );
   }
-  if (tab.fileExt === '.docx' || tab.fileExt === '.pptx') {
+  if (ext === '.docx' || ext === '.pptx') {
     return (
       <OfficePreviewer
         key={tab.documentId}
@@ -175,19 +189,18 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
   onQuickOpenFirstNote,
   onQuickOpenFirstSource,
 }: CenterCanvasPaneProps) {
-  const { editorGroups, focusedGroupId, splitRatio } = useWorkbenchStore(
+  const { editorGroups, groupWeights, focusedGroupId } = useWorkbenchStore(
     useShallow((s) => ({
       editorGroups: s.editorGroups,
+      groupWeights: s.groupWeights,
       focusedGroupId: s.focusedGroupId,
-      splitRatio: s.splitRatio,
     }))
   );
-  const { openGraphTab, setFocusedGroup, setSplitRatio, splitTabToRight, moveTabToGroup } =
-    useWorkbenchStore.getState();
+  const { openGraphTab, setFocusedGroup, resizeGroupPair } = useWorkbenchStore.getState();
+  const dragState = usePointerTabDragState();
 
   const mainRef = useRef<HTMLElement | null>(null);
   const splitDragCleanupRef = useRef<(() => void) | null>(null);
-  const [rightEdgeDropHot, setRightEdgeDropHot] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -196,21 +209,29 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
     };
   }, []);
 
-  const startSplitResize = useCallback(
-    (startEvent: React.MouseEvent) => {
+  const startPairResize = useCallback(
+    (leftIndex: number, startEvent: React.MouseEvent) => {
       startEvent.preventDefault();
       splitDragCleanupRef.current?.();
       const container = mainRef.current;
       if (!container) return;
-      const rect = container.getBoundingClientRect();
-      if (rect.width <= 0) return;
+      const totalWidth = container.getBoundingClientRect().width;
+      if (totalWidth <= 0) return;
+
+      const startX = startEvent.clientX;
+      const startWeights = [...useWorkbenchStore.getState().groupWeights];
+      const startLeftW = startWeights[leftIndex] ?? 0.5;
+      const startRightW = startWeights[leftIndex + 1] ?? 0.5;
+      const pairSum = startLeftW + startRightW;
 
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
 
       const onMove = (e: MouseEvent) => {
-        const nextRatio = (e.clientX - rect.left) / rect.width;
-        setSplitRatio(nextRatio);
+        const deltaRatio = (e.clientX - startX) / totalWidth;
+        const nextLeft = startLeftW + deltaRatio;
+        const nextRight = pairSum - nextLeft;
+        resizeGroupPair(leftIndex, nextLeft, nextRight);
       };
       const cleanup = () => {
         document.body.style.cursor = '';
@@ -226,42 +247,31 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', cleanup);
     },
-    [setSplitRatio]
+    [resizeGroupPair]
   );
 
-  const primaryGroup = editorGroups[0];
-  const secondaryGroup = editorGroups.length > 1 ? editorGroups[1] : null;
-  const primaryTab =
-    primaryGroup?.tabs.find((t) => t.id === primaryGroup.activeTabId) ||
-    primaryGroup?.tabs[0] ||
-    null;
-  const secondaryTab =
-    secondaryGroup?.tabs.find((t) => t.id === secondaryGroup.activeTabId) ||
-    secondaryGroup?.tabs[0] ||
-    null;
-  const isSplit = Boolean(secondaryGroup && secondaryTab);
+  const nonEmptyGroups = editorGroups.filter((g) => g.tabs.length > 0);
+  const isSplit = nonEmptyGroups.length > 1;
 
-  if (!primaryTab) {
+  if (nonEmptyGroups.length === 0) {
     return (
       <main
         ref={mainRef}
+        data-testid="center-empty-state"
         aria-label="文档预览与双链编辑画布"
         className="na-island flex h-full min-w-0 flex-1 flex-col overflow-hidden"
       >
-        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden p-8 text-center ink-paper-backdrop">
-          <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-44 w-full opacity-60" />
+        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden p-8 text-center">
+          <InkMountainBackdrop className="absolute inset-x-0 bottom-0 h-40 w-full opacity-45" />
           <div className="relative z-10 flex flex-col items-center">
-            <div className="mb-4 flex items-center gap-2.5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-elevated text-accent shadow-card">
-                <BookOpen className="h-5 w-5" strokeWidth={1.55} aria-hidden="true" />
-              </div>
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-sidebar text-accent shadow-subtle">
+              <BookOpen className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
             </div>
-            <h2 className="text-[18px] font-semibold tracking-wide text-foreground">
-              工作台画布已就绪
+            <h2 className="text-[17.5px] font-semibold tracking-tight text-foreground">
+              请选择左侧的来源文档或双链笔记
             </h2>
-            <p className="mt-2 max-w-md text-[14px] leading-relaxed text-secondary-foreground">
-              从左栏点击任意 PDF / Word / PPT 来源即可预览原文档，或打开 Notes 撰写双链笔记；点击右栏 AI 回答中的页码出处{' '}
-              <code className="font-mono text-accent">[1]</code> 将平滑翻阅至对应页面。
+            <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-secondary-foreground">
+              点击左栏目录中的 PDF、Word、PPT、图片或 Markdown 笔记即可在此打开阅读与编辑，也可以从下方快速开始。
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               {onQuickOpenFirstSource && (
@@ -271,7 +281,7 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
                   className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-[13.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer"
                 >
                   <FileText className="h-4 w-4 text-accent" aria-hidden="true" />
-                  预览原始来源
+                  打开来源文档
                 </button>
               )}
               {onQuickOpenFirstNote && (
@@ -281,7 +291,7 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
                   className="inline-flex items-center gap-2 rounded-lg border border-border bg-elevated px-3.5 py-2 text-[13.5px] font-medium text-foreground shadow-subtle hover:bg-muted transition-colors cursor-pointer"
                 >
                   <FileCode2 className="h-4 w-4 text-accent" aria-hidden="true" />
-                  打开 Markdown 笔记
+                  打开双链笔记
                 </button>
               )}
               <button
@@ -305,110 +315,68 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
       aria-label="文档预览与双链编辑画布"
       className="relative flex h-full min-w-0 flex-1 overflow-hidden"
     >
-      {/* Primary (Left / Full) Independent Editor Group Island — keeps stable DOM depth across split toggles */}
-      <section
-        data-testid="center-primary-pane"
-        onMouseDown={() => setFocusedGroup('group-0')}
-        style={isSplit ? { width: `calc(${splitRatio * 100}% - 5px)` } : undefined}
-        onDragOver={(e) => {
-          const drag = getActiveTabDragPayload();
-          if (!drag) return;
-          // Allow dragging a tab onto the right edge of single-pane canvas to open right split directly
-          if (!isSplit && primaryGroup.tabs.length >= 2) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            if (e.clientX > rect.right - Math.min(180, rect.width * 0.28)) {
-              e.preventDefault();
-              setRightEdgeDropHot(true);
-            } else {
-              setRightEdgeDropHot(false);
-            }
-          }
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            setRightEdgeDropHot(false);
-          }
-        }}
-        onDrop={(e) => {
-          const drag = getActiveTabDragPayload();
-          if (rightEdgeDropHot && drag && !isSplit) {
-            e.preventDefault();
-            setRightEdgeDropHot(false);
-            clearActiveTabDragPayload();
-            splitTabToRight(drag.tabId, drag.fromGroupId);
-          } else {
-            setRightEdgeDropHot(false);
-          }
-        }}
-        className={cn(
-          'na-island relative flex h-full min-w-0 flex-col overflow-hidden transition-[border-color,box-shadow] duration-150',
-          isSplit ? 'shrink-0' : 'flex-1',
-          isSplit && focusedGroupId === 'group-0' && 'ring-1 ring-accent/35 border-accent/45'
-        )}
-      >
-        <TabBar groupId="group-0" showSplitAction />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <Suspense fallback={<ViewerFallback />}>
-            {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
-          </Suspense>
-        </div>
+      {nonEmptyGroups.map((group, idx) => {
+        const activeTab =
+          group.tabs.find((t) => t.id === group.activeTabId) || group.tabs[0];
+        if (!activeTab) return null;
+        const weight = groupWeights[idx] ?? 1 / nonEmptyGroups.length;
+        const isGroupFocused = focusedGroupId === group.id;
+        const showSplitRightGhost =
+          dragState?.targetGroupId === group.id && dragState?.side === 'split-right';
+        const paneTestId =
+          idx === 0
+            ? 'center-primary-pane'
+            : idx === 1
+              ? 'center-secondary-pane'
+              : `center-pane-${idx}`;
 
-        {rightEdgeDropHot && !isSplit && (
-          <div className="pointer-events-none absolute inset-y-2 right-2 z-30 flex w-[42%] items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent-soft/45 text-[13.5px] font-semibold text-accent backdrop-blur-[2px]">
-            松手在右侧分屏打开
-          </div>
-        )}
-      </section>
-
-      {/* VSCode-style Independent Secondary Split Island + Draggable Gap Handle */}
-      {isSplit && secondaryTab && (
-        <>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整中栏左右分屏宽度"
-            tabIndex={0}
-            onMouseDown={startSplitResize}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') setSplitRatio(splitRatio - 0.05);
-              if (e.key === 'ArrowRight') setSplitRatio(splitRatio + 0.05);
-            }}
-            className="na-island-resizer group flex w-[10px] shrink-0 cursor-col-resize items-center justify-center"
-          >
-            <span className="h-12 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
-          </div>
-
-          <section
-            data-testid="center-secondary-pane"
-            onMouseDown={() => setFocusedGroup('group-1')}
-            onDragOver={(e) => {
-              const drag = getActiveTabDragPayload();
-              if (drag && drag.fromGroupId !== 'group-1') {
-                e.preventDefault();
-              }
-            }}
-            onDrop={(e) => {
-              const drag = getActiveTabDragPayload();
-              if (drag && drag.fromGroupId !== 'group-1') {
-                e.preventDefault();
-                clearActiveTabDragPayload();
-                moveTabToGroup(drag.tabId, drag.fromGroupId, 'group-1');
-              }
-            }}
-            className={cn(
-              'na-island flex h-full min-w-0 flex-1 flex-col overflow-hidden transition-[border-color,box-shadow] duration-150',
-              focusedGroupId === 'group-1' && 'ring-1 ring-accent/35 border-accent/45'
+        return (
+          <Fragment key={group.id}>
+            {idx > 0 && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整分屏宽度"
+                tabIndex={0}
+                onMouseDown={(e) => startPairResize(idx - 1, e)}
+                onKeyDown={(e) => {
+                  const leftW = groupWeights[idx - 1] ?? 0.5;
+                  const rightW = groupWeights[idx] ?? 0.5;
+                  if (e.key === 'ArrowLeft') resizeGroupPair(idx - 1, leftW - 0.05, rightW + 0.05);
+                  if (e.key === 'ArrowRight') resizeGroupPair(idx - 1, leftW + 0.05, rightW - 0.05);
+                }}
+                className="na-island-resizer group flex w-[5px] shrink-0 cursor-col-resize items-center justify-center"
+              >
+                <span className="h-12 w-[2.5px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
+              </div>
             )}
-          >
-            <TabBar groupId="group-1" showSplitAction={false} />
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <Suspense fallback={<ViewerFallback />}>
-                {renderTabBody(notebookId, secondaryTab, availableNotes, availableSources)}
-              </Suspense>
-            </div>
-          </section>
-        </>
-      )}
+
+            <section
+              data-testid={paneTestId}
+              data-editor-group-pane={group.id}
+              onMouseDown={() => setFocusedGroup(group.id)}
+              style={{ flexGrow: weight, flexBasis: 0 }}
+              className={cn(
+                'na-island relative flex h-full min-w-[180px] flex-col overflow-hidden transition-[border-color,box-shadow] duration-150',
+                isSplit && isGroupFocused && 'ring-1 ring-accent/35 border-accent/45'
+              )}
+            >
+              <TabBar groupId={group.id} isPrimaryGroup={idx === 0} />
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <Suspense fallback={<ViewerFallback />}>
+                  {renderTabBody(notebookId, activeTab, availableNotes, availableSources)}
+                </Suspense>
+              </div>
+
+              {showSplitRightGhost && (
+                <div className="pointer-events-none absolute inset-y-2 right-2 z-30 flex w-[38%] items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent-soft/50 text-[13px] font-semibold text-accent backdrop-blur-[2px]">
+                  松手在右侧新分屏打开
+                </div>
+              )}
+            </section>
+          </Fragment>
+        );
+      })}
     </main>
   );
 });

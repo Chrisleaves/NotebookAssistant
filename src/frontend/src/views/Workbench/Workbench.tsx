@@ -47,13 +47,12 @@ function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
 
 export function Workbench({ notebookId }: WorkbenchProps) {
   const queryClient = useQueryClient();
-  const { leftWidth, rightWidth, leftCollapsed, rightCollapsed, tabs } = useWorkbenchStore(
+  const { leftWidth, rightWidth, leftCollapsed, rightCollapsed } = useWorkbenchStore(
     useShallow((s) => ({
       leftWidth: s.leftWidth,
       rightWidth: s.rightWidth,
       leftCollapsed: s.leftCollapsed,
       rightCollapsed: s.rightCollapsed,
-      tabs: s.tabs,
     }))
   );
   const {
@@ -124,7 +123,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   const { effectiveLeftWidth, effectiveRightWidth } = useMemo(() => {
     const rawLeft = leftCollapsed ? 0 : leftWidth;
     const rawRight = rightCollapsed ? 0 : rightWidth;
-    const handles = (leftCollapsed ? 0 : 10) + (rightCollapsed ? 0 : 10) + 20;
+    const handles = (leftCollapsed ? 0 : 6) + (rightCollapsed ? 0 : 6) + 16;
     const minCenter = Math.min(460, Math.max(340, Math.round(bodyWidth * 0.44)));
     const budget = Math.max(0, bodyWidth - handles - minCenter);
     if (rawLeft + rawRight <= budget || rawLeft + rawRight === 0) {
@@ -203,17 +202,23 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     }
   }, [notebookId, openDocumentTab]);
 
-  // Auto-open first PDF source on fresh notebook entry for immediate orientation
+  // Auto-open first PDF source ONLY ONCE upon initial entry into a notebook.
+  // Closing the last remaining tab afterwards must leave the canvas cleanly empty.
+  const autoOpenedNotebookRef = useRef<string | null>(null);
   useEffect(() => {
+    if (autoOpenedNotebookRef.current === notebookId) return;
     const appState = useAppStore.getState();
     const transition = appState.notebookTransition;
     if (transition && transition.direction === 'enter' && transition.notebookId !== notebookId) {
       return;
     }
     if (appState.pendingOpenDoc && appState.pendingOpenDoc.notebookId === notebookId) {
+      autoOpenedNotebookRef.current = notebookId;
       return;
     }
-    if (!treeQuery.data || useWorkbenchStore.getState().tabs.length > 0) return;
+    if (!treeQuery.data) return;
+    autoOpenedNotebookRef.current = notebookId;
+    if (useWorkbenchStore.getState().tabs.length > 0) return;
     const preferredPdf = availableSources.find((f) => f.file_ext === '.pdf');
     const fallback = preferredPdf || availableNotes[0] || availableSources[0];
     if (fallback) {
@@ -225,7 +230,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
         relPath: fallback.rel_path,
       });
     }
-  }, [notebookId, treeQuery.data, tabs.length, availableSources, availableNotes, openDocumentTab]);
+  }, [notebookId, treeQuery.data, availableSources, availableNotes, openDocumentTab]);
 
   // Tauri 2.0 OS Native File Drag-and-Drop Listener (solves WebView2 HTML5 onDrop interception)
   const handleNativeDropPaths = useCallback(
@@ -664,7 +669,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
 
       <div
         ref={bodyRef}
-        className="relative flex min-h-0 flex-1 overflow-hidden px-2.5 pb-2.5 pt-1"
+        className="relative flex min-h-0 flex-1 overflow-hidden px-2 pb-2 pt-1"
       >
         {/* Left Island: Notebook Directory */}
         {!leftCollapsed && (
@@ -693,9 +698,9 @@ export function Workbench({ notebookId }: WorkbenchProps) {
                 if (e.key === 'ArrowLeft') setLeftWidth(leftWidth - 16);
                 if (e.key === 'ArrowRight') setLeftWidth(leftWidth + 16);
               }}
-              className="na-island-resizer group flex w-[10px] shrink-0 cursor-col-resize items-center justify-center"
+              className="na-island-resizer group flex w-[6px] shrink-0 cursor-col-resize items-center justify-center"
             >
-              <span className="h-12 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
+              <span className="h-12 w-[2.5px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
             </div>
           </>
         )}
@@ -748,9 +753,9 @@ export function Workbench({ notebookId }: WorkbenchProps) {
                 if (e.key === 'ArrowLeft') setRightWidth(rightWidth + 16);
                 if (e.key === 'ArrowRight') setRightWidth(rightWidth - 16);
               }}
-              className="na-island-resizer group flex w-[10px] shrink-0 cursor-col-resize items-center justify-center"
+              className="na-island-resizer group flex w-[6px] shrink-0 cursor-col-resize items-center justify-center"
             >
-              <span className="h-12 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
+              <span className="h-12 w-[2.5px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
             </div>
             <div style={{ width: effectiveRightWidth }} className="h-full shrink-0 overflow-hidden">
               <RightAgentPane notebookId={notebookId} />

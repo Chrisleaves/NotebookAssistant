@@ -46,11 +46,31 @@ export function formatTabDisplayTitle(
   return rawTitle;
 }
 
+let groupSeq = 1;
+function allocateGroupId(existing: EditorGroup[]): string {
+  const used = new Set(existing.map((g) => g.id));
+  while (used.has(`group-${groupSeq}`)) {
+    groupSeq += 1;
+  }
+  const id = `group-${groupSeq}`;
+  groupSeq += 1;
+  return id;
+}
+
 function createInitialGroups(): EditorGroup[] {
   return [{ id: 'group-0', tabs: [], activeTabId: null }];
 }
 
-function syncDerived(groups: EditorGroup[], focusedGroupId: string) {
+function normalizeWeights(count: number, current?: number[]): number[] {
+  if (count <= 1) return [1];
+  if (current && current.length === count) {
+    const sum = current.reduce((a, b) => a + b, 0);
+    if (sum > 0) return current.map((w) => w / sum);
+  }
+  return Array.from({ length: count }, () => 1 / count);
+}
+
+function syncDerived(groups: EditorGroup[], focusedGroupId: string, weights?: number[]) {
   const safeGroups = groups.length > 0 ? groups : createInitialGroups();
   const validFocused = safeGroups.some((g) => g.id === focusedGroupId)
     ? focusedGroupId
@@ -58,8 +78,11 @@ function syncDerived(groups: EditorGroup[], focusedGroupId: string) {
   const flatTabs = safeGroups.flatMap((g) => g.tabs);
   const primaryActive = safeGroups[0]?.activeTabId ?? null;
   const secondaryActive = safeGroups.length > 1 ? (safeGroups[1]?.activeTabId ?? null) : null;
+  const nextWeights = normalizeWeights(safeGroups.length, weights);
   return {
     editorGroups: safeGroups,
+    groupWeights: nextWeights,
+    splitRatio: nextWeights[0] ?? 0.5,
     focusedGroupId: validFocused,
     tabs: flatTabs,
     activeTabId: primaryActive,
@@ -73,8 +96,9 @@ interface WorkbenchState {
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   rightTab: 'ask' | 'studio';
-  /** VSCode-style independent editor groups (1 in single mode, 2 in split mode) */
+  /** VSCode-style independent editor groups (1, 2, 3, ... arbitrary N splits) */
   editorGroups: EditorGroup[];
+  groupWeights: number[];
   focusedGroupId: string;
   splitRatio: number;
   /** Mirrored flat views for backwards compatibility */
@@ -94,6 +118,7 @@ interface WorkbenchState {
   setRightTab: (tab: 'ask' | 'studio') => void;
   setFocusedGroup: (groupId: string) => void;
   setSplitRatio: (ratio: number) => void;
+  resizeGroupPair: (leftIndex: number, leftWeight: number, rightWeight: number) => void;
   openDocumentTab: (tab: Omit<WorkbenchTab, 'id'>, targetGroupId?: string) => void;
   openGraphTab: () => void;
   replaceTabIdentity: (oldId: string, patch: Partial<WorkbenchTab>) => void;
@@ -114,7 +139,10 @@ interface WorkbenchState {
     targetTabId?: string,
     insertAfter?: boolean
   ) => void;
+  /** Split a tab out of `groupId` into a new independent window immediately to its right (never closes splits) */
+  splitGroup: (groupId: string, tabId?: string) => void;
   splitTabToRight: (tabId: string, fromGroupId: string) => void;
+  /** Legacy helper preserved for backwards-compatible callers/tests */
   toggleSplitView: (tabId?: string) => void;
   jumpToCitation: (citation: CitationObject | StudioCitation) => void;
   clearTargetCitation: () => void;
@@ -141,11 +169,7 @@ export function toFullCitation(citation: CitationObject | StudioCitation): Citat
 }
 
 function getNormalizedGroups(state: WorkbenchState): EditorGroup[] {
-  // Support tests that call useWorkbenchStore.setState({ tabs: [...] }) directly
-  if (
-    state.tabs.length > 0 &&
-    state.editorGroups.every((g) => g.tabs.length === 0)
-  ) {
+  if (state.tabs.length > 0 && state.editorGroups.every((g) => g.tabs.length === 0)) {
     return [
       {
         id: 'group-0',
@@ -158,12 +182,13 @@ function getNormalizedGroups(state: WorkbenchState): EditorGroup[] {
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
-  leftWidth: 276,
+  leftWidth: 282,
   rightWidth: 408,
   leftCollapsed: false,
   rightCollapsed: false,
   rightTab: 'ask',
   editorGroups: createInitialGroups(),
+  groupWeights: [1],
   focusedGroupId: 'group-0',
   splitRatio: 0.5,
   tabs: [],
@@ -187,7 +212,29 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       return { focusedGroupId };
     }),
   setSplitRatio: (ratio) =>
-    set({ splitRatio: Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(4)))) }),
+    set((s) => {
+      const clamped = Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(4))));
+      if (s.editorGroups.length === 2) {
+        return { splitRatio: clamped, groupWeights: [clamped, 1 - clamped] };
+      }
+      return { splitRatio: clamped };
+    }),
+  resizeGroupPair: (leftIndex, leftWeight, _rightWeight) =>
+    set((s) => {
+      const weights = normalizeWeights(s.editorGroups.length, s.groupWeights);
+      if (leftIndex < 0 || leftIndex >= weights.length - 1) return s;
+      const pairSum = weights[leftIndex] + weights[leftIndex + 1];
+      const minW = Math.min(0.16, pairSum * 0.3);
+      const clampedLeft = Math.max(minW, Math.min(pairSum - minW, leftWeight));
+      const clampedRight = Math.max(minW, pairSum - clampedLeft);
+      const next = [...weights];
+      next[leftIndex] = clampedLeft;
+      next[leftIndex + 1] = clampedRight;
+      return {
+        groupWeights: normalizeWeights(next.length, next),
+        splitRatio: next[0] ?? 0.5,
+      };
+    }),
 
   openDocumentTab: (doc, targetGroupId) =>
     set((s) => {
@@ -195,7 +242,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const isIncomingDraft = doc.documentId.startsWith('draft_');
       const displayTitle = formatTabDisplayTitle(doc.title, doc.zone, doc.fileExt);
 
-      // Find if already open in ANY group
       let foundGroupIdx = -1;
       let existingTab: WorkbenchTab | undefined;
       for (let i = 0; i < groups.length; i++) {
@@ -244,7 +290,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
               }
             : g
         );
-        return syncDerived(nextGroups, nextGroups[foundGroupIdx].id);
+        return syncDerived(nextGroups, nextGroups[foundGroupIdx].id, s.groupWeights);
       }
 
       const nextTab: WorkbenchTab = { ...doc, title: displayTitle, id: doc.documentId };
@@ -260,7 +306,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           ? { ...g, tabs: [...g.tabs, nextTab], activeTabId: nextTab.id }
           : g
       );
-      return syncDerived(nextGroups, destGroupId);
+      return syncDerived(nextGroups, destGroupId, s.groupWeights);
     }),
 
   openGraphTab: () =>
@@ -272,7 +318,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           const nextGroups = groups.map((grp) =>
             grp.id === g.id ? { ...grp, activeTabId: hit.id } : grp
           );
-          return syncDerived(nextGroups, g.id);
+          return syncDerived(nextGroups, g.id, s.groupWeights);
         }
       }
       const next: WorkbenchTab = {
@@ -290,7 +336,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const nextGroups = groups.map((g) =>
         g.id === destId ? { ...g, tabs: [...g.tabs, next], activeTabId: next.id } : g
       );
-      return syncDerived(nextGroups, destId);
+      return syncDerived(nextGroups, destId, s.groupWeights);
     }),
 
   replaceTabIdentity: (oldId, patch) =>
@@ -366,7 +412,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           return t;
         }),
       }));
-      return syncDerived(nextGroups, s.focusedGroupId);
+      return syncDerived(nextGroups, s.focusedGroupId, s.groupWeights);
     }),
 
   closeTab: (tabId, groupId) => {
@@ -383,6 +429,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
     set((s) => {
       const curGroups = getNormalizedGroups(s);
+      const curWeights = normalizeWeights(curGroups.length, s.groupWeights);
       const updated = curGroups.map((g) => {
         if (groupId && g.id !== groupId) return g;
         const idx = g.tabs.findIndex((t) => t.id === tabId);
@@ -396,19 +443,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         return { ...g, tabs: nextTabs, activeTabId: nextActive };
       });
 
-      // Collapse empty pane automatically when in split mode
-      const nonEmpty = updated.filter((g) => g.tabs.length > 0);
-      const finalGroups =
-        nonEmpty.length === 0
-          ? createInitialGroups()
-          : nonEmpty.length === 1
-            ? [{ ...nonEmpty[0], id: 'group-0' }]
-            : nonEmpty;
+      // Only remove a split group once ALL tabs inside it are closed
+      const surviving: EditorGroup[] = [];
+      const survivingWeights: number[] = [];
+      updated.forEach((g, idx) => {
+        if (g.tabs.length > 0) {
+          surviving.push(g);
+          survivingWeights.push(curWeights[idx] ?? 1);
+        }
+      });
 
-      return syncDerived(finalGroups, s.focusedGroupId);
+      if (surviving.length === 0) {
+        return syncDerived(createInitialGroups(), 'group-0', [1]);
+      }
+      return syncDerived(surviving, s.focusedGroupId, survivingWeights);
     });
 
-    // Evict completed non-streaming Studio drafts from RAM once their tab is closed
     if (closing?.zone === 'studio') {
       const studio = useStudioStore.getState();
       const keysToEvict = new Set<string>([tabId]);
@@ -437,7 +487,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const nextGroups = groups.map((g) =>
         g.id === targetGroup.id ? { ...g, activeTabId: tabId } : g
       );
-      return syncDerived(nextGroups, targetGroup.id);
+      return syncDerived(nextGroups, targetGroup.id, s.groupWeights);
     }),
 
   setTabDirty: (documentId, dirty) =>
@@ -449,7 +499,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           t.documentId === documentId || t.id === documentId ? { ...t, dirty } : t
         ),
       }));
-      return syncDerived(nextGroups, s.focusedGroupId);
+      return syncDerived(nextGroups, s.focusedGroupId, s.groupWeights);
     }),
 
   reorderTabInGroup: (groupId, fromTabId, toTabId, insertAfter = false) =>
@@ -472,7 +522,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         }
         return { ...g, tabs: copy };
       });
-      return syncDerived(nextGroups, groupId);
+      return syncDerived(nextGroups, groupId, s.groupWeights);
     }),
 
   moveTabToGroup: (tabId, fromGroupId, toGroupId, targetTabId, insertAfter = false) =>
@@ -484,6 +534,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         return get();
       }
       const groups = getNormalizedGroups(s);
+      const curWeights = normalizeWeights(groups.length, s.groupWeights);
       const srcGroup = groups.find((g) => g.id === fromGroupId);
       const dstGroup = groups.find((g) => g.id === toGroupId);
       if (!srcGroup || !dstGroup) return s;
@@ -517,124 +568,102 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         return g;
       });
 
-      const nonEmpty = updated.filter((g) => g.tabs.length > 0);
-      const finalGroups =
-        nonEmpty.length === 1 ? [{ ...nonEmpty[0], id: 'group-0' }] : nonEmpty;
-      const nextFocus =
-        finalGroups.length === 1 ? 'group-0' : toGroupId;
-      return syncDerived(finalGroups, nextFocus);
+      const surviving: EditorGroup[] = [];
+      const survivingWeights: number[] = [];
+      updated.forEach((g, idx) => {
+        if (g.tabs.length > 0) {
+          surviving.push(g);
+          survivingWeights.push(curWeights[idx] ?? 1);
+        }
+      });
+
+      return syncDerived(surviving, toGroupId, survivingWeights);
     }),
 
-  splitTabToRight: (tabId, fromGroupId) =>
+  splitGroup: (groupId, tabId) =>
     set((s) => {
       const groups = getNormalizedGroups(s);
-      const src = groups.find((g) => g.id === fromGroupId);
-      if (!src || src.tabs.length < 2) return s;
-      const idx = src.tabs.findIndex((t) => t.id === tabId);
-      if (idx < 0) return s;
-      const movingTab = src.tabs[idx];
+      const curWeights = normalizeWeights(groups.length, s.groupWeights);
+      const srcIdx = groups.findIndex((g) => g.id === groupId);
+      if (srcIdx < 0) return s;
+      const src = groups[srcIdx];
+      if (src.tabs.length < 2) return s;
 
-      if (groups.length >= 2) {
-        const other = groups.find((g) => g.id !== fromGroupId);
-        if (!other) return s;
-        // Delegate to move logic inline
-        const nextSrcTabs = src.tabs.filter((t) => t.id !== tabId);
-        const nextSrcActive =
-          src.activeTabId === tabId
-            ? (nextSrcTabs[Math.max(0, idx - 1)] || nextSrcTabs[0] || null)?.id ?? null
-            : src.activeTabId;
-        const nextGroups = groups.map((g) => {
-          if (g.id === fromGroupId) return { ...g, tabs: nextSrcTabs, activeTabId: nextSrcActive };
-          if (g.id === other.id) {
-            return {
-              ...g,
-              tabs: [...g.tabs.filter((t) => t.id !== tabId), movingTab],
-              activeTabId: movingTab.id,
-            };
-          }
-          return g;
-        });
-        return syncDerived(nextGroups, other.id);
-      }
+      // Pick specified tab or nearest non-active tab so the group's primary active tab stays mounted
+      const splitCandidate =
+        (tabId ? src.tabs.find((t) => t.id === tabId) : null) ??
+        src.tabs.find((t) => t.id !== src.activeTabId);
+      if (!splitCandidate) return s;
 
-      const nextLeftTabs = src.tabs.filter((t) => t.id !== tabId);
-      const nextLeftActive =
-        src.activeTabId === tabId
-          ? (nextLeftTabs[Math.max(0, idx - 1)] || nextLeftTabs[0] || null)?.id ?? null
+      const remaining = src.tabs.filter((t) => t.id !== splitCandidate.id);
+      const nextSrcActive =
+        src.activeTabId === splitCandidate.id
+          ? remaining[0]?.id ?? null
           : src.activeTabId;
-      const nextGroups: EditorGroup[] = [
-        { id: 'group-0', tabs: nextLeftTabs, activeTabId: nextLeftActive },
-        { id: 'group-1', tabs: [movingTab], activeTabId: movingTab.id },
-      ];
-      return syncDerived(nextGroups, 'group-1');
+      const newGroupId = allocateGroupId(groups);
+      const newGroup: EditorGroup = {
+        id: newGroupId,
+        tabs: [splitCandidate],
+        activeTabId: splitCandidate.id,
+      };
+
+      const nextGroups = [...groups];
+      nextGroups[srcIdx] = { ...src, tabs: remaining, activeTabId: nextSrcActive };
+      nextGroups.splice(srcIdx + 1, 0, newGroup);
+
+      const srcW = curWeights[srcIdx] ?? 1 / groups.length;
+      const nextWeights = [...curWeights];
+      nextWeights[srcIdx] = srcW / 2;
+      nextWeights.splice(srcIdx + 1, 0, srcW / 2);
+
+      return syncDerived(nextGroups, newGroupId, nextWeights);
     }),
+
+  splitTabToRight: (tabId, fromGroupId) => {
+    get().splitGroup(fromGroupId, tabId);
+  },
 
   toggleSplitView: (tabId) =>
     set((s) => {
       const groups = getNormalizedGroups(s);
-      // Merge back into single group when already split and no explicit target tab
       if (groups.length > 1 && !tabId) {
         const mergedTabs = groups.flatMap((g) => g.tabs);
         const primaryActive = groups[0].activeTabId ?? mergedTabs[0]?.id ?? null;
         return syncDerived(
-          [{ id: 'group-0', tabs: mergedTabs, activeTabId: primaryActive }],
-          'group-0'
+          [{ id: groups[0].id, tabs: mergedTabs, activeTabId: primaryActive }],
+          groups[0].id,
+          [1]
         );
       }
-
-      if (groups.length > 1 && tabId) {
-        // If target tab is already active in group-1, merge back; else activate it in group-1
-        const rightGroup = groups[1];
-        if (rightGroup.activeTabId === tabId) {
-          const mergedTabs = groups.flatMap((g) => g.tabs);
-          return syncDerived(
-            [{ id: 'group-0', tabs: mergedTabs, activeTabId: groups[0].activeTabId }],
-            'group-0'
-          );
-        }
-        const inLeft = groups[0].tabs.find((t) => t.id === tabId);
-        if (inLeft && groups[0].tabs.length > 1) {
-          const nextLeftTabs = groups[0].tabs.filter((t) => t.id !== tabId);
-          const nextLeftActive =
-            groups[0].activeTabId === tabId
-              ? nextLeftTabs[0]?.id ?? null
-              : groups[0].activeTabId;
-          return syncDerived(
-            [
-              { id: 'group-0', tabs: nextLeftTabs, activeTabId: nextLeftActive },
-              {
-                id: 'group-1',
-                tabs: [...rightGroup.tabs, inLeft],
-                activeTabId: inLeft.id,
-              },
-            ],
-            'group-1'
-          );
-        }
-        return s;
-      }
-
-      // Single group -> split into 2 independent VSCode-style groups, keeping group-0's active tab mounted
-      const single = groups[0];
-      if (!single || single.tabs.length < 2) return s;
+      // Split first group with >= 2 tabs
+      const splittable = groups.find((g) => g.tabs.length >= 2);
+      if (!splittable) return s;
+      const curWeights = normalizeWeights(groups.length, s.groupWeights);
+      const srcIdx = groups.findIndex((g) => g.id === splittable.id);
       const splitCandidate =
-        (tabId ? single.tabs.find((t) => t.id === tabId) : null) ??
-        single.tabs.find((t) => t.id !== single.activeTabId);
+        (tabId ? splittable.tabs.find((t) => t.id === tabId) : null) ??
+        splittable.tabs.find((t) => t.id !== splittable.activeTabId);
       if (!splitCandidate) return s;
 
-      const remainingLeft = single.tabs.filter((t) => t.id !== splitCandidate.id);
-      const nextLeftActive =
-        single.activeTabId === splitCandidate.id
-          ? remainingLeft[0]?.id ?? null
-          : single.activeTabId;
+      const remaining = splittable.tabs.filter((t) => t.id !== splitCandidate.id);
+      const nextSrcActive =
+        splittable.activeTabId === splitCandidate.id
+          ? remaining[0]?.id ?? null
+          : splittable.activeTabId;
+      const newGroupId = allocateGroupId(groups);
+      const nextGroups = [...groups];
+      nextGroups[srcIdx] = { ...splittable, tabs: remaining, activeTabId: nextSrcActive };
+      nextGroups.splice(srcIdx + 1, 0, {
+        id: newGroupId,
+        tabs: [splitCandidate],
+        activeTabId: splitCandidate.id,
+      });
 
-      return syncDerived(
-        [
-          { id: 'group-0', tabs: remainingLeft, activeTabId: nextLeftActive },
-          { id: 'group-1', tabs: [splitCandidate], activeTabId: splitCandidate.id },
-        ],
-        'group-1'
-      );
+      const srcW = curWeights[srcIdx] ?? 1 / groups.length;
+      const nextWeights = [...curWeights];
+      nextWeights[srcIdx] = srcW / 2;
+      nextWeights.splice(srcIdx + 1, 0, srcW / 2);
+      return syncDerived(nextGroups, newGroupId, nextWeights);
     }),
 
   jumpToCitation: (rawCitation) =>
@@ -642,7 +671,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const groups = getNormalizedGroups(s);
       const citation = toFullCitation(rawCitation);
 
-      // Check if source doc is already open in any group
       for (const g of groups) {
         const hit = g.tabs.find((t) => t.documentId === citation.document_id);
         if (hit) {
@@ -650,7 +678,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
             grp.id === g.id ? { ...grp, activeTabId: hit.id } : grp
           );
           return {
-            ...syncDerived(nextGroups, g.id),
+            ...syncDerived(nextGroups, g.id, s.groupWeights),
             targetCitation: { ...citation, _nonce: Date.now() },
           };
         }
@@ -673,7 +701,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           : g
       );
       return {
-        ...syncDerived(nextGroups, destId),
+        ...syncDerived(nextGroups, destId, s.groupWeights),
         targetCitation: { ...citation, _nonce: Date.now() },
       };
     }),
@@ -697,9 +725,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   closeVisionConfirm: () => set({ visionConfirmTarget: null }),
 
-  resetForNotebook: () =>
+  resetForNotebook: () => {
+    groupSeq = 1;
     set({
       editorGroups: createInitialGroups(),
+      groupWeights: [1],
       focusedGroupId: 'group-0',
       splitRatio: 0.5,
       tabs: [],
@@ -709,5 +739,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       visionConfirmTarget: null,
       seenVisionEventKeys: {},
       rightTab: 'ask',
-    }),
+    });
+  },
 }));

@@ -37,7 +37,10 @@ import {
 import { openWithDefaultApp } from '@/api/tauriBridge';
 import { ApiError, type TreeFileNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
-import { createObsidianLivePreviewExtension } from '@/views/Workbench/CenterCanvasPane/obsidianLivePreview';
+import {
+  createObsidianLivePreviewExtension,
+  setRevealedImageLine,
+} from '@/views/Workbench/CenterCanvasPane/obsidianLivePreview';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -384,11 +387,15 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
           }
         }
         if (view && snippets.length > 0) {
-          const insertion = snippets.join('\n');
           const sel = view.state.selection.main;
+          const curLine = view.state.doc.lineAt(sel.from);
+          const beforeOnLine = curLine.text.slice(0, sel.from - curLine.from).trim();
+          const leadingBreak = beforeOnLine.length > 0 ? '\n' : '';
+          const insertion = `${leadingBreak}${snippets.join('\n')}\n`;
           view.dispatch({
             changes: { from: sel.from, to: sel.to, insert: insertion },
             selection: { anchor: sel.from + insertion.length },
+            effects: setRevealedImageLine.of(null),
           });
           view.focus();
         }

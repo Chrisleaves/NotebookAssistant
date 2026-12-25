@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockAdapter } from '@/api/mockAdapter';
 import { resetBackendConfigCache } from '@/api/tauriBridge';
@@ -114,6 +114,8 @@ describe('Mock Adapter & Grounding Citation Flow', () => {
       await waitFor(() => {
         expect(container.querySelector('.cm-editor')).not.toBeNull();
       });
+      // Toggle links panel open to verify outgoing links & backlinks render cleanly
+      fireEvent.click(screen.getByTitle('切换双链与反向链接面板'));
       expect(container.textContent).toContain('出链 Outgoing Links');
       expect(container.textContent).toContain('反向链接 Backlinks');
     } finally {

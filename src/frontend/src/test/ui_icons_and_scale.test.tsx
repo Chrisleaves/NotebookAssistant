@@ -584,7 +584,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(popover).toHaveAttribute('data-state', 'closed');
     fireEvent.click(trigger);
     expect(popover).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.1.1');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.2.0');
     expect(popover).not.toHaveTextContent('本地优先 · 知识工程工作台');
     expect(popover).not.toHaveTextContent('本地服务');
     expect(popover).not.toHaveTextContent('Windows');
@@ -664,8 +664,8 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
 
     expect(screen.getByText('Studio 生成')).toBeInTheDocument();
     expect(screen.queryByText('Studio 产物引擎')).not.toBeInTheDocument();
-    expect(screen.getByTestId('studio-launch-report')).toBeInTheDocument();
-    expect(screen.getByTestId('studio-launch-deck')).toBeInTheDocument();
+    expect(screen.queryByTestId('studio-launch-report')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('studio-launch-deck')).not.toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-concept')).toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-quiz')).toBeInTheDocument();
     expect(screen.getByTestId('studio-launch-mindmap')).toBeInTheDocument();
@@ -674,7 +674,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     // Clicking mindmap, typing inputs, closing, then opening quiz MUST reset title & focus cleanly (no stale form leak)
     fireEvent.click(screen.getByTestId('studio-launch-mindmap'));
     const mmModal = screen.getByTestId('studio-direct-cards-modal');
-    fireEvent.change(within(mmModal).getByLabelText('标题'), { target: { value: '古典密码' } });
+    fireEvent.change(within(mmModal).getByLabelText(/标题/), { target: { value: '古典密码' } });
     fireEvent.change(within(mmModal).getByLabelText('侧重内容（可选）'), {
       target: { value: '按照古典密码的内容来生成' },
     });
@@ -683,12 +683,13 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     fireEvent.click(screen.getByTestId('studio-launch-quiz'));
     const quizModal = screen.getByTestId('studio-direct-cards-modal');
     expect(within(quizModal).getByText('生成问答自测')).toBeInTheDocument();
-    expect((within(quizModal).getByLabelText('标题') as HTMLInputElement).value).toBe('');
+    expect((within(quizModal).getByLabelText(/标题/) as HTMLInputElement).value).toBe('');
     expect(
       (within(quizModal).getByLabelText('侧重内容（可选）') as HTMLTextAreaElement).value
     ).toBe('');
-    // Quiz supports 1 or 2 questions and selectable question types (single/multi/fill-blank)
-    const countInput = within(quizModal).getByLabelText('题目数量') as HTMLInputElement;
+    // Quiz starts with blank count (no default 6), supports 1 or 2 questions and selectable question types
+    const countInput = within(quizModal).getByLabelText(/题目数量/) as HTMLInputElement;
+    expect(countInput.value).toBe('');
     fireEvent.change(countInput, { target: { value: '2' } });
     fireEvent.blur(countInput);
     expect(within(quizModal).queryByRole('alert')).not.toBeInTheDocument();

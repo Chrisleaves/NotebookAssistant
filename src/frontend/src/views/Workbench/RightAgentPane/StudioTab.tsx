@@ -4,7 +4,6 @@ import { useShallow } from 'zustand/react/shallow';
 import {
   BookmarkPlus,
   ChevronDown,
-  Download,
   ExternalLink,
   ListFilter,
   Loader2,
@@ -14,20 +13,13 @@ import {
 } from 'lucide-react';
 import {
   deleteStudioArtifact,
-  exportDeckPptx,
-  exportReport,
-  generateReportOutline,
   listStudioArtifacts,
   promoteArtifactToNote,
   streamCardsGenerate,
-  streamDeckGenerate,
-  streamReportGenerate,
 } from '@/api/endpoints/studio';
 import { fetchNotebookTree } from '@/api/endpoints/tree';
-import { openWithDefaultApp } from '@/api/tauriBridge';
 import type {
   CardsMode,
-  DeckThemePreset,
   QuizQuestionType,
   StudioArtifactSummary,
   TreeFileNode,
@@ -36,8 +28,6 @@ import type {
 import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
-import { DECK_THEMES } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/deckThemes';
-import { PptxTemplateSelector } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/PptxTemplateSelector';
 import {
   formatStudioTabTitle,
   getStudioTypeDisplayLabel,
@@ -69,28 +59,15 @@ interface StudioTabProps {
   notebookId: string;
 }
 
-type LauncherKind = 'report' | 'deck' | 'concept' | 'quiz' | 'mindmap';
 type DirectCardsLauncherKind = 'concept' | 'quiz' | 'mindmap';
-type ArtifactFilterKind = 'all' | StudioVisualKind;
+type ArtifactFilterKind = 'all' | DirectCardsLauncherKind;
 
 const STUDIO_GENERATORS: Array<{
-  id: LauncherKind;
+  id: DirectCardsLauncherKind;
   titleKey: TranslationKey;
   descKey: TranslationKey;
   ctaKey: TranslationKey;
 }> = [
-  {
-    id: 'report',
-    titleKey: 'studio.reportTitle',
-    descKey: 'studio.reportDesc',
-    ctaKey: 'studio.reportBtn',
-  },
-  {
-    id: 'deck',
-    titleKey: 'studio.deckTitle',
-    descKey: 'studio.deckDesc',
-    ctaKey: 'studio.deckBtn',
-  },
   {
     id: 'concept',
     titleKey: 'studio.cardsTitle',
@@ -114,40 +91,28 @@ const STUDIO_GENERATORS: Array<{
 const CARDS_MODAL_META: Record<
   DirectCardsLauncherKind,
   {
-    title: string;
-    placeholder: string;
+    titlePlaceholder: string;
     focusPlaceholder: string;
-    defaultSuffix: string;
     countLabel: string;
-    submitLabel: string;
     typeLabel: string;
   }
 > = {
   concept: {
-    title: '生成概念知识卡',
-    placeholder: '例如：核心概念复习卡（留空自动命名）',
-    focusPlaceholder: '例如：重点提炼核心算法定义、适用场景与关键指标（可留空）',
-    defaultSuffix: '概念知识卡',
-    countLabel: '目标数量',
-    submitLabel: '开始生成概念卡',
+    titlePlaceholder: '请输入概念卡标题',
+    focusPlaceholder: '输入希望重点提炼的概念或方向（选填）',
+    countLabel: '卡片数量',
     typeLabel: '概念知识卡',
   },
   quiz: {
-    title: '生成问答自测',
-    placeholder: '例如：核心考点综合自测（留空自动命名）',
-    focusPlaceholder: '例如：侧重易混概念辨析、计算推理与核心原理考查（可留空）',
-    defaultSuffix: '问答自测',
+    titlePlaceholder: '请输入问答自测标题',
+    focusPlaceholder: '输入希望侧重考查的知识点或难度方向（选填）',
     countLabel: '题目数量',
-    submitLabel: '开始生成问答',
     typeLabel: '问答自测',
   },
   mindmap: {
-    title: '生成层级思维导图',
-    placeholder: '例如：核心架构知识导图（留空自动命名）',
-    focusPlaceholder: '例如：按模块架构、核心机制与关键演进脉络展开（可留空）',
-    defaultSuffix: '层级思维导图',
-    countLabel: '核心分支数',
-    submitLabel: '开始生成思维导图',
+    titlePlaceholder: '请输入思维导图标题',
+    focusPlaceholder: '输入希望重点展开的脉络或模块方向（选填）',
+    countLabel: '分支数量',
     typeLabel: '层级思维导图',
   },
 };
@@ -222,7 +187,9 @@ function ModalSourcePicker({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-[13.5px] font-medium text-foreground">{t('studio.modalSourceLabel')}</span>
+        <span className="text-[13.5px] font-medium text-foreground">
+          {t('studio.modalSourceLabel')}
+        </span>
         <button
           type="button"
           data-testid="studio-source-picker-toggle"
@@ -240,65 +207,85 @@ function ModalSourcePicker({
             {t('studio.modalPickSources', { selected: selectedIds.length, total: sources.length })}
           </span>
           <ChevronDown
-            className={cn('h-3.5 w-3.5 transition-transform duration-200', open && 'rotate-180')}
+            className={cn(
+              'h-3.5 w-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              open && 'rotate-180'
+            )}
             aria-hidden="true"
           />
         </button>
       </div>
 
-      {open && (
-        <div
-          data-testid="studio-source-picker-list"
-          className="rounded-xl border border-border bg-canvas/80 p-2.5 space-y-2"
-        >
-          {sources.length === 0 ? (
-            <p className="py-2 text-center text-[12px] text-muted-foreground">
-              {t('studio.sourcePickerEmpty')}
-            </p>
-          ) : (
-            <>
-              <div className="flex items-center justify-between border-b border-border/70 pb-1.5 text-[12px]">
-                <span className="text-muted-foreground">{t('studio.sourcePickerHint')}</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeSelected(allSelected ? [] : sources.map((src) => src.id))
-                  }
-                  className="font-medium text-accent hover:underline cursor-pointer"
-                >
-                  {allSelected ? t('studio.sourcePickerClear') : t('studio.sourcePickerAll')}
-                </button>
-              </div>
-              <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                {sources.map((src) => {
-                  const checked = selectedIds.includes(src.id);
-                  return (
-                    <label
-                      key={src.id}
-                      className={cn(
-                        'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] transition-colors cursor-pointer',
-                        checked ? 'bg-accent-soft/55 text-foreground' : 'hover:bg-muted/70 text-secondary-foreground'
-                      )}
-                    >
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={() => toggleOne(src.id)}
-                        aria-label={`选择来源 ${src.name}`}
-                      />
-                      <FileTypeBadgeIcon
-                        ext={src.file_ext}
-                        name={src.name}
-                        className="h-4 w-4 shrink-0"
-                      />
-                      <span className="min-w-0 flex-1 truncate">{src.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </>
-          )}
+      {/* Smooth animated CSS Grid expand / collapse */}
+      <div
+        data-testid="studio-source-picker-drawer"
+        data-state={open ? 'open' : 'closed'}
+        aria-hidden={!open}
+        className={cn(
+          'grid transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          open
+            ? 'grid-rows-[1fr] opacity-100 translate-y-0'
+            : 'grid-rows-[0fr] opacity-0 -translate-y-1 pointer-events-none'
+        )}
+      >
+        <div className="overflow-hidden">
+          <div
+            data-testid="studio-source-picker-list"
+            className="rounded-xl border border-border bg-canvas/80 p-2.5 space-y-2"
+          >
+            {sources.length === 0 ? (
+              <p className="py-2 text-center text-[12px] text-muted-foreground">
+                {t('studio.sourcePickerEmpty')}
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between border-b border-border/70 pb-1.5 text-[12px]">
+                  <span className="text-muted-foreground">{t('studio.sourcePickerHint')}</span>
+                  <button
+                    type="button"
+                    tabIndex={open ? 0 : -1}
+                    onClick={() =>
+                      onChangeSelected(allSelected ? [] : sources.map((src) => src.id))
+                    }
+                    className="font-medium text-accent hover:underline cursor-pointer"
+                  >
+                    {allSelected ? t('studio.sourcePickerClear') : t('studio.sourcePickerAll')}
+                  </button>
+                </div>
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                  {sources.map((src) => {
+                    const checked = selectedIds.includes(src.id);
+                    return (
+                      <label
+                        key={src.id}
+                        className={cn(
+                          'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] transition-colors cursor-pointer',
+                          checked
+                            ? 'bg-accent-soft/55 text-foreground'
+                            : 'hover:bg-muted/70 text-secondary-foreground'
+                        )}
+                      >
+                        <Checkbox
+                          checked={checked}
+                          tabIndex={open ? 0 : -1}
+                          onCheckedChange={() => toggleOne(src.id)}
+                          aria-label={`选择来源 ${src.name}`}
+                        />
+                        <FileTypeBadgeIcon
+                          ext={src.file_ext}
+                          name={src.name}
+                          className="h-4 w-4 shrink-0"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{src.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -308,25 +295,15 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const queryClient = useQueryClient();
   const selectedSourceIds = useScopeStore((s) => s.selectedSourceIds);
   const { openDocumentTab, closeTab } = useWorkbenchStore.getState();
-  const { activeJob, unseenArtifactIds, preferredPptxTemplateId } = useStudioStore(
+  const { activeJob, unseenArtifactIds } = useStudioStore(
     useShallow((s) => ({
       activeJob: s.activeJob,
       unseenArtifactIds: s.unseenArtifactIds,
-      preferredPptxTemplateId: s.preferredPptxTemplateId,
     }))
   );
   const {
-    setPreferredPptxTemplateId,
     markArtifactUnseen,
     markArtifactSeen,
-    startBackgroundJob,
-    updateActiveJob,
-    clearActiveJob,
-    startDeckStream,
-    setDeckStage,
-    appendDeckSlide,
-    finishDeckStream,
-    failDeckStream,
     startCardsStream,
     setCardsStage,
     appendCardItem,
@@ -341,9 +318,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   } = useStudioStore.getState();
 
   const [filterType, setFilterType] = useState<ArtifactFilterKind>('all');
-  const [openModal, setOpenModal] = useState<LauncherKind | null>(null);
+  const [openModal, setOpenModal] = useState<DirectCardsLauncherKind | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudioArtifactSummary | null>(null);
-  const [exportingId, setExportingId] = useState<string | null>(null);
   const [submittingLaunch, setSubmittingLaunch] = useState(false);
   const submittingLaunchRef = useRef(false);
 
@@ -351,21 +327,11 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const [modalSourceIds, setModalSourceIds] = useState<string[]>([]);
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
 
-  // Report launcher form (reset cleanly on every open)
-  const [reportTitle, setReportTitle] = useState('');
-  const [reportFocus, setReportFocus] = useState('');
-
-  // Deck launcher form (reset cleanly on every open)
-  const [deckTitle, setDeckTitle] = useState('');
-  const [deckFocus, setDeckFocus] = useState('');
-  const [deckSlideCountText, setDeckSlideCountText] = useState('7');
-  const [deckCountError, setDeckCountError] = useState<string | null>(null);
-  const [deckTheme, setDeckTheme] = useState<DeckThemePreset>('clean-editorial');
-
-  // Concept / Quiz / Mindmap launcher form (reset cleanly on every open)
+  // Concept / Quiz / Mindmap launcher form (title required, count starts blank on every open)
   const [cardsTitle, setCardsTitle] = useState('');
+  const [cardsTitleError, setCardsTitleError] = useState<string | null>(null);
   const [cardsFocus, setCardsFocus] = useState('');
-  const [cardsCountText, setCardsCountText] = useState('6');
+  const [cardsCountText, setCardsCountText] = useState('');
   const [cardsCountError, setCardsCountError] = useState<string | null>(null);
   const [quizQuestionTypes, setQuizQuestionTypes] = useState<QuizQuestionType[]>([
     'single_choice',
@@ -389,15 +355,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     queryFn: () => listStudioArtifacts(notebookId),
   });
 
-  const deriveAutoTitle = (sourceIds: string[], fallbackSuffix: string): string => {
-    const firstSelected = allSources.find((f) => sourceIds.includes(f.id));
-    if (firstSelected) {
-      const stem = firstSelected.name.replace(/\.[^.]+$/, '').trim();
-      if (stem) return stem;
-    }
-    return fallbackSuffix;
-  };
-
   const invalidateAfterStudioChange = (includeUsage = false) => {
     void queryClient.invalidateQueries({ queryKey: ['studio-artifacts', notebookId] });
     void queryClient.invalidateQueries({ queryKey: ['tree', notebookId] });
@@ -407,211 +364,15 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     }
   };
 
-  // ① Silent Background Deep Report Generation (Auto Outline -> Full Grounded Report)
-  const handleStartReport = async () => {
-    if (submittingLaunchRef.current) return;
-    if (modalSourceIds.length === 0) {
-      pushToast('请先选择至少一份参考来源', 'warning');
-      setSourcePickerOpen(true);
-      return;
-    }
-    if (activeJob) {
-      pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
-      return;
-    }
-    submittingLaunchRef.current = true;
-    setSubmittingLaunch(true);
-    let modelReady = false;
-    try {
-      modelReady = await ensureModelConfigured(queryClient, 'chat');
-    } finally {
-      submittingLaunchRef.current = false;
-      setSubmittingLaunch(false);
-    }
-    if (!modelReady) {
-      setOpenModal(null);
-      return;
-    }
-    if (useStudioStore.getState().activeJob) return;
-
-    const chosenSources = [...modalSourceIds];
-    const cleanTitle = reportTitle.trim() || deriveAutoTitle(chosenSources, '深度研读报告');
-    const displayLabel = formatStudioTabTitle(cleanTitle, 'report');
-    const focusText = reportFocus.trim();
-    const tabId = `bg_report_${Date.now()}`;
-    const controller = new AbortController();
-
-    startBackgroundJob({
-      tabId,
-      type: 'report',
-      typeLabel: '深度研读报告',
-      title: cleanTitle,
-      stageDetail: '正在依据选定来源规划报告章节大纲...',
-      current: 0,
-      total: 4,
-      abortController: controller,
-    });
-    setOpenModal(null);
-
-    try {
-      const outlineRes = await generateReportOutline(
-        notebookId,
-        {
-          title: cleanTitle,
-          instruction: focusText,
-          source_ids: chosenSources,
-        },
-        controller.signal
-      );
-      if (controller.signal.aborted) {
-        clearActiveJob(tabId);
-        return;
-      }
-
-      updateActiveJob(tabId, {
-        title: outlineRes.title || cleanTitle,
-        total: Math.max(1, outlineRes.sections.length),
-        stageDetail: `大纲已就绪（共 ${outlineRes.sections.length} 节），正在逐节撰写深度报告...`,
-      });
-
-      await streamReportGenerate(
-        notebookId,
-        {
-          title: outlineRes.title || cleanTitle,
-          source_ids: chosenSources,
-          sections: outlineRes.sections,
-          strict_verify: false,
-        },
-        (evt) => {
-          if (evt.event === 'status') {
-            updateActiveJob(tabId, { stageDetail: evt.data.detail });
-          } else if (evt.event === 'error') {
-            clearActiveJob(tabId);
-            if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
-              pushToast('深度研读报告生成失败', 'error', evt.data.message);
-            }
-          } else if (evt.event === 'done') {
-            clearActiveJob(tabId);
-            markArtifactUnseen(evt.data.artifact_id);
-            invalidateAfterStudioChange(true);
-            pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
-          }
-        },
-        controller.signal
-      );
-      clearActiveJob(tabId);
-    } catch (err) {
-      clearActiveJob(tabId);
-      if ((err as { name?: string })?.name === 'AbortError') {
-        pushToast('已中止深度研读报告生成', 'info');
-      } else {
-        const msg = (err as Error).message || '深度研读报告生成异常中断';
-        if (!triggerApiKeyAlertIfMatched(err)) {
-          pushToast('深度研读报告生成失败', 'error', msg);
-        }
-      }
-    }
-  };
-
-  // ② Silent Background Deck (PPT) Generation
-  const handleStartDeck = async () => {
-    if (submittingLaunchRef.current) return;
-    if (modalSourceIds.length === 0) {
-      pushToast('请先选择至少一份参考来源', 'warning');
-      setSourcePickerOpen(true);
-      return;
-    }
-    if (activeJob) {
-      pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
-      return;
-    }
-    const { value: slideCount, error } = parseValidatedRange(deckSlideCountText, 3, 30, '目标页数');
-    if (error || slideCount === null) {
-      setDeckCountError(error);
-      return;
-    }
-    setDeckCountError(null);
-
-    submittingLaunchRef.current = true;
-    setSubmittingLaunch(true);
-    let modelReady = false;
-    try {
-      modelReady = await ensureModelConfigured(queryClient, 'chat');
-    } finally {
-      submittingLaunchRef.current = false;
-      setSubmittingLaunch(false);
-    }
-    if (!modelReady) {
-      setOpenModal(null);
-      return;
-    }
-    if (useStudioStore.getState().activeJob) return;
-
-    const chosenSources = [...modalSourceIds];
-    const cleanTitle = deckTitle.trim() || deriveAutoTitle(chosenSources, '演示文稿');
-    const displayLabel = formatStudioTabTitle(cleanTitle, 'deck');
-    const focusText = deckFocus.trim();
-    const tabId = `bg_deck_${Date.now()}`;
-    const controller = new AbortController();
-
-    startDeckStream({
-      tabId,
-      title: cleanTitle,
-      audience: '',
-      themePreset: deckTheme,
-      sourceIds: chosenSources,
-      expectedSlides: slideCount,
-      controller,
-    });
-    setOpenModal(null);
-
-    try {
-      await streamDeckGenerate(
-        notebookId,
-        {
-          title: cleanTitle,
-          audience: '',
-          focus: focusText,
-          slide_count: slideCount,
-          theme_preset: deckTheme,
-          source_ids: chosenSources,
-        },
-        (evt) => {
-          if (evt.event === 'status') {
-            setDeckStage(tabId, evt.data.detail);
-          } else if (evt.event === 'slide_ready') {
-            appendDeckSlide(tabId, evt.data);
-          } else if (evt.event === 'error') {
-            failDeckStream(tabId, evt.data.message);
-            if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
-              pushToast('演示文稿 PPT 生成失败', 'error', evt.data.message);
-            }
-          } else if (evt.event === 'done') {
-            finishDeckStream(tabId, evt.data.artifact_id, evt.data.rel_path, evt.data.deck);
-            markArtifactUnseen(evt.data.artifact_id);
-            invalidateAfterStudioChange(true);
-            pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
-          }
-        },
-        controller.signal
-      );
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
-        failDeckStream(tabId, '已手动中止 PPT 生成');
-        pushToast('已中止 PPT 生成', 'info');
-      } else {
-        const msg = (err as Error).message || 'PPT 生成异常中断';
-        failDeckStream(tabId, msg);
-        if (!triggerApiKeyAlertIfMatched(err)) {
-          pushToast('演示文稿 PPT 生成失败', 'error', msg);
-        }
-      }
-    }
-  };
-
-  // ③ Silent Background Concept Cards, Quiz, or Mindmap Generation
   const handleStartCardsOrMindmap = async (mode: DirectCardsLauncherKind) => {
     if (submittingLaunchRef.current) return;
+    const cleanTitle = cardsTitle.trim();
+    if (!cleanTitle) {
+      setCardsTitleError('请输入标题');
+      return;
+    }
+    setCardsTitleError(null);
+
     if (modalSourceIds.length === 0) {
       pushToast('请先选择至少一份参考来源', 'warning');
       setSourcePickerOpen(true);
@@ -623,7 +384,12 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     }
     const meta = CARDS_MODAL_META[mode];
     const minCount = mode === 'mindmap' ? 2 : 1;
-    const { value: countVal, error } = parseValidatedRange(cardsCountText, minCount, 20, meta.countLabel);
+    const { value: countVal, error } = parseValidatedRange(
+      cardsCountText,
+      minCount,
+      20,
+      meta.countLabel
+    );
     if (error || countVal === null) {
       setCardsCountError(error);
       return;
@@ -650,7 +416,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     if (useStudioStore.getState().activeJob) return;
 
     const chosenSources = [...modalSourceIds];
-    const cleanTitle = cardsTitle.trim() || deriveAutoTitle(chosenSources, meta.defaultSuffix);
     const focusText = cardsFocus.trim();
     const displayLabel = formatStudioTabTitle(
       cleanTitle,
@@ -691,14 +456,20 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               });
             } else if (evt.event === 'error') {
               failMindmapStream(tabId, evt.data.message);
-              if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
+              if (
+                !triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })
+              ) {
                 pushToast('层级思维导图生成失败', 'error', evt.data.message);
               }
             } else if (evt.event === 'done') {
               finishMindmapStream(tabId, evt.data.artifact_id, evt.data.rel_path);
               markArtifactUnseen(evt.data.artifact_id);
               invalidateAfterStudioChange(true);
-              pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
+              pushToast(
+                `「${displayLabel}」已生成完毕`,
+                'success',
+                '请在 Studio 产物列表中点击查看'
+              );
             }
           },
           controller.signal
@@ -756,7 +527,11 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             finishCardsStream(tabId, evt.data.artifact_id, evt.data.rel_path);
             markArtifactUnseen(evt.data.artifact_id);
             invalidateAfterStudioChange(true);
-            pushToast(`「${displayLabel}」已生成完毕`, 'success', '请在 Studio 产物列表中点击查看');
+            pushToast(
+              `「${displayLabel}」已生成完毕`,
+              'success',
+              '请在 Studio 产物列表中点击查看'
+            );
           }
         },
         controller.signal
@@ -786,7 +561,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         fileExt: '.md',
         relPath: res.rel_path,
       });
-      pushToast('已将 Studio 产物转为 Obsidian 笔记', 'success', res.rel_path);
+      pushToast('已将 Studio 产物转为笔记', 'success', res.rel_path);
     },
     onError: (err: Error) => pushToast('转存笔记失败', 'error', err.message),
   });
@@ -802,33 +577,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     },
     onError: (err: Error) => pushToast('删除产物失败', 'error', err.message),
   });
-
-  const handleQuickExport = async (art: StudioArtifactSummary) => {
-    setExportingId(art.id);
-    try {
-      const res =
-        art.artifact_type === 'deck'
-          ? await exportDeckPptx(notebookId, art.id, {
-              template_id: preferredPptxTemplateId,
-            })
-          : await exportReport(notebookId, art.id, 'docx');
-      invalidateAfterStudioChange();
-      const opened = await openWithDefaultApp(res.abs_path).catch(() => false);
-      const tplHint =
-        art.artifact_type === 'deck' && 'template_name' in res && res.template_name
-          ? `（母版：${res.template_name}）`
-          : '';
-      pushToast(
-        art.artifact_type === 'deck' ? `已导出原生 .pptx${tplHint}` : '已导出 .docx 报告',
-        'success',
-        opened ? `已用默认软件打开 ${res.export_rel_path}` : `已保存至 ${res.export_rel_path}`
-      );
-    } catch (err) {
-      pushToast('导出失败', 'error', (err as Error).message);
-    } finally {
-      setExportingId(null);
-    }
-  };
 
   const handleOpenArtifact = (artifact: StudioArtifactSummary) => {
     markArtifactSeen(artifact.id);
@@ -851,21 +599,16 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     });
   };
 
-  const handleLauncherClick = (kind: LauncherKind) => {
+  const handleLauncherClick = (kind: DirectCardsLauncherKind) => {
     if (activeJob) {
       pushToast('当前已有 Studio 生成任务在后台运行', 'info', '请等待完成或先停止当前任务');
       return;
     }
-    // Reset all modal fields cleanly so prior inputs never leak into new generations
-    setReportTitle('');
-    setReportFocus('');
-    setDeckTitle('');
-    setDeckFocus('');
-    setDeckSlideCountText('7');
-    setDeckCountError(null);
+    // Reset every field cleanly: title blank (required), count blank (no default 6)
     setCardsTitle('');
+    setCardsTitleError(null);
     setCardsFocus('');
-    setCardsCountText('6');
+    setCardsCountText('');
     setCardsCountError(null);
     setQuizQuestionTypes(['single_choice', 'multiple_choice', 'fill_blank']);
 
@@ -876,11 +619,16 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     setOpenModal(kind);
   };
 
-  const allArtifacts = artifactsQuery.data?.items ?? [];
+  // Focus Studio artifacts exclusively on study tools (Concept Cards, Quiz, Mindmap)
+  const studyArtifacts = useMemo(() => {
+    const raw = artifactsQuery.data?.items ?? [];
+    return raw.filter((a) => a.artifact_type === 'cards' || a.artifact_type === 'mindmap');
+  }, [artifactsQuery.data?.items]);
+
   const artifacts =
     filterType === 'all'
-      ? allArtifacts
-      : allArtifacts.filter(
+      ? studyArtifacts
+      : studyArtifacts.filter(
           (a) => resolveStudioVisualKind(a.artifact_type, extractCardsModeFromMeta(a)) === filterType
         );
 
@@ -888,16 +636,21 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     ? activeJob.type === 'cards' && activeJob.typeLabel === '问答自测'
       ? 'quiz'
       : resolveStudioVisualKind(activeJob.type)
-    : 'report';
+    : 'concept';
+
+  const canSubmitDirectModal = Boolean(
+    openModal &&
+      cardsTitle.trim().length > 0 &&
+      cardsCountText.trim().length > 0 &&
+      !cardsCountError &&
+      !cardsTitleError
+  );
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-3.5 pr-4 space-y-5">
-      {/* Background Generation Luminous Aurora Border Card (shrink-0 prevents flex compression bug) */}
+      {/* Background Generation Luminous Aurora Border Card */}
       {activeJob && (
-        <div
-          data-testid="studio-active-progress"
-          className="studio-aurora-card shrink-0"
-        >
+        <div data-testid="studio-active-progress" className="studio-aurora-card shrink-0">
           <div className="studio-aurora-card-inner p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -907,7 +660,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     {activeJob.title}
                   </div>
                   <div className="text-[11.5px] font-medium text-accent">
-                    {activeJob.typeLabel || getStudioTypeDisplayLabel(activeJob.type)} · {t('studio.runningBg')}
+                    {activeJob.typeLabel || getStudioTypeDisplayLabel(activeJob.type)} ·{' '}
+                    {t('studio.runningBg')}
                   </div>
                 </div>
               </div>
@@ -921,7 +675,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         </div>
       )}
 
-      {/* Studio Generators */}
+      {/* Study Studio Generators (Concept Cards, AI Quiz, Mindmap) */}
       <section className="shrink-0 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[12.5px] font-semibold tracking-wider text-secondary-foreground">
@@ -968,17 +722,15 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       <section className="shrink-0 space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-[12.5px] font-semibold tracking-wider text-secondary-foreground">
-            {t('studio.artifactsSection')} ({allArtifacts.length})
+            {t('studio.artifactsSection')} ({studyArtifacts.length})
           </span>
         </div>
 
-        {/* Type Filter Strip */}
+        {/* Type Filter Strip (Study Tools Only) */}
         <div className="flex flex-wrap gap-1.5">
           {(
             [
               { id: 'all', label: t('studio.filterAll') },
-              { id: 'report', label: t('studio.filterReport') },
-              { id: 'deck', label: t('studio.filterDeck') },
               { id: 'concept', label: t('studio.filterCards') },
               { id: 'quiz', label: t('studio.filterQuiz') },
               { id: 'mindmap', label: t('studio.filterMindmap') },
@@ -1010,18 +762,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             {artifacts.map((art) => {
               const cardsMode = extractCardsModeFromMeta(art);
               const visualKind = resolveStudioVisualKind(art.artifact_type, cardsMode);
-              const canExport = art.artifact_type === 'report' || art.artifact_type === 'deck';
               const isUnseen = unseenArtifactIds.includes(art.id);
               const typeBadgeLabel =
-                visualKind === 'report'
-                  ? t('studio.filterReport')
-                  : visualKind === 'deck'
-                    ? t('studio.filterDeck')
-                    : visualKind === 'concept'
-                      ? t('studio.filterCards')
-                      : visualKind === 'quiz'
-                        ? t('studio.filterQuiz')
-                        : t('studio.filterMindmap');
+                visualKind === 'concept'
+                  ? t('studio.filterCards')
+                  : visualKind === 'quiz'
+                    ? t('studio.filterQuiz')
+                    : t('studio.filterMindmap');
               return (
                 <div
                   key={art.id}
@@ -1069,22 +816,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         {t('common.open')}
                       </Button>
-                      {canExport && (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={exportingId === art.id}
-                          onClick={() => void handleQuickExport(art)}
-                          title={art.artifact_type === 'deck' ? t('studio.deckExportPptx') : t('studio.export')}
-                        >
-                          {exportingId === art.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                          {t('studio.export')}
-                        </Button>
-                      )}
                       <Button
                         size="xs"
                         variant="outline"
@@ -1113,215 +844,9 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         )}
       </section>
 
-      {/* Modal 1: Deep Report Configuration */}
-      <Dialog open={openModal === 'report'} onOpenChange={(v) => !v && setOpenModal(null)}>
-        <DialogContent className="max-w-md" data-testid="studio-report-modal">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2.5">
-              <StudioKindIcon kind="report" size="sm" />
-              {t('studio.modalReportTitle')}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3.5 text-[13.5px]">
-            <div>
-              <label
-                htmlFor="studio-report-title"
-                className="mb-1.5 block font-medium text-foreground"
-              >
-                {t('studio.modalReportTitleLabel')}
-              </label>
-              <Input
-                id="studio-report-title"
-                value={reportTitle}
-                onChange={(e) => setReportTitle(e.target.value)}
-                placeholder={t('studio.modalTitleLabel')}
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="studio-report-focus"
-                className="mb-1.5 block font-medium text-foreground"
-              >
-                {t('studio.modalFocusLabel')}
-              </label>
-              <textarea
-                id="studio-report-focus"
-                rows={3}
-                value={reportFocus}
-                onChange={(e) => setReportFocus(e.target.value)}
-                placeholder={t('studio.modalFocusLabel')}
-                className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
-              />
-            </div>
-
-            <ModalSourcePicker
-              sources={allSources}
-              selectedIds={modalSourceIds}
-              open={sourcePickerOpen}
-              onToggleOpen={() => setSourcePickerOpen((v) => !v)}
-              onChangeSelected={setModalSourceIds}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" disabled={submittingLaunch} onClick={() => setOpenModal(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button disabled={submittingLaunch} onClick={() => void handleStartReport()}>
-              {submittingLaunch && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              {t('studio.modalReportSubmit')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Modal 2: Presentation Deck PPT Configuration */}
-      <Dialog open={openModal === 'deck'} onOpenChange={(v) => !v && setOpenModal(null)}>
-        <DialogContent className="max-w-md" data-testid="studio-deck-modal">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2.5">
-              <StudioKindIcon kind="deck" size="sm" />
-              {t('studio.modalDeckTitle')}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3.5 text-[13.5px]">
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="col-span-2">
-                <label
-                  htmlFor="studio-deck-title"
-                  className="mb-1.5 block font-medium text-foreground"
-                >
-                  {t('studio.modalDeckTitleLabel')}
-                </label>
-                <Input
-                  id="studio-deck-title"
-                  value={deckTitle}
-                  onChange={(e) => setDeckTitle(e.target.value)}
-                  placeholder={t('studio.modalDeckTitleLabel')}
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="studio-deck-slide-count"
-                  className="mb-1.5 block font-medium text-foreground"
-                >
-                  {t('studio.modalSlideCount')}
-                </label>
-                <Input
-                  id="studio-deck-slide-count"
-                  type="text"
-                  inputMode="numeric"
-                  value={deckSlideCountText}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    if (/^\d*$/.test(next)) {
-                      setDeckSlideCountText(next);
-                      setDeckCountError(null);
-                    }
-                  }}
-                  onBlur={() => {
-                    const { error } = parseValidatedRange(
-                      deckSlideCountText,
-                      3,
-                      30,
-                      t('studio.modalSlideCount')
-                    );
-                    setDeckCountError(error);
-                  }}
-                  placeholder="3–30"
-                  aria-invalid={Boolean(deckCountError)}
-                  className={cn(
-                    'font-mono tabular-nums',
-                    deckCountError && 'border-destructive focus-visible:ring-destructive'
-                  )}
-                />
-              </div>
-            </div>
-            {deckCountError && (
-              <p role="alert" className="text-[12px] text-destructive">
-                {deckCountError}
-              </p>
-            )}
-
-            <div>
-              <label
-                htmlFor="studio-deck-focus"
-                className="mb-1.5 block font-medium text-foreground"
-              >
-                {t('studio.modalFocusLabel')}
-              </label>
-              <textarea
-                id="studio-deck-focus"
-                rows={2}
-                value={deckFocus}
-                onChange={(e) => setDeckFocus(e.target.value)}
-                placeholder={t('studio.modalFocusLabel')}
-                className="w-full resize-none rounded-lg border border-border bg-canvas px-3 py-2 text-[13.5px] leading-relaxed text-foreground placeholder:text-muted-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
-              />
-            </div>
-
-            <ModalSourcePicker
-              sources={allSources}
-              selectedIds={modalSourceIds}
-              open={sourcePickerOpen}
-              onToggleOpen={() => setSourcePickerOpen((v) => !v)}
-              onChangeSelected={setModalSourceIds}
-            />
-
-            <div>
-              <label className="mb-1.5 block font-medium text-foreground">
-                {t('studio.modalDeckThemeLabel')}
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {Object.values(DECK_THEMES).map((themeItem) => (
-                  <button
-                    key={themeItem.id}
-                    type="button"
-                    onClick={() => setDeckTheme(themeItem.id)}
-                    className={cn(
-                      'flex flex-col items-start gap-1.5 rounded-xl border p-2.5 text-left transition-colors cursor-pointer',
-                      deckTheme === themeItem.id
-                        ? 'border-accent bg-accent-soft/75 text-accent'
-                        : 'border-border bg-canvas hover:bg-muted'
-                    )}
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <span
-                        className="h-3.5 w-3.5 rounded-full border border-border-strong"
-                        style={{ backgroundColor: themeItem.swatch }}
-                      />
-                      <span className="font-mono text-[12px] opacity-75">16:9</span>
-                    </div>
-                    <span className="text-[13px] font-semibold">{themeItem.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <PptxTemplateSelector
-              notebookId={notebookId}
-              selectedTemplateId={preferredPptxTemplateId}
-              onSelectTemplateId={setPreferredPptxTemplateId}
-              variant="panel"
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" disabled={submittingLaunch} onClick={() => setOpenModal(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button disabled={submittingLaunch} onClick={() => void handleStartDeck()}>
-              {submittingLaunch && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              {t('studio.modalDeckSubmit')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Modal 3: Dedicated Concept / Quiz / Mindmap Configuration */}
+      {/* Dedicated Concept / Quiz / Mindmap Configuration Modal */}
       {(() => {
-        const directMode: DirectCardsLauncherKind | null =
-          openModal === 'concept' || openModal === 'quiz' || openModal === 'mindmap'
-            ? openModal
-            : null;
+        const directMode = openModal;
         const modalMeta = directMode ? CARDS_MODAL_META[directMode] : null;
         const localizedModalTitle =
           directMode === 'concept'
@@ -1355,6 +880,9 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   {directMode && <StudioKindIcon kind={directMode} size="sm" />}
                   {localizedModalTitle}
                 </DialogTitle>
+                <DialogDescription className="sr-only">
+                  配置 Studio 学习产物参数并选择参考来源
+                </DialogDescription>
               </DialogHeader>
               <div className="space-y-3.5 text-[13.5px]">
                 <div className="grid grid-cols-3 gap-2.5">
@@ -1363,13 +891,31 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                       htmlFor="studio-cards-title"
                       className="mb-1.5 block font-medium text-foreground"
                     >
-                      {t('studio.modalTitleLabel')}
+                      {t('studio.modalTitleLabel')}{' '}
+                      <span className="text-destructive" aria-hidden="true">
+                        *
+                      </span>
                     </label>
                     <Input
                       id="studio-cards-title"
+                      required
                       value={cardsTitle}
-                      onChange={(e) => setCardsTitle(e.target.value)}
-                      placeholder={modalMeta?.placeholder}
+                      onChange={(e) => {
+                        setCardsTitle(e.target.value);
+                        if (cardsTitleError && e.target.value.trim()) {
+                          setCardsTitleError(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!cardsTitle.trim()) {
+                          setCardsTitleError('请输入标题');
+                        }
+                      }}
+                      placeholder={modalMeta?.titlePlaceholder}
+                      aria-invalid={Boolean(cardsTitleError)}
+                      className={cn(
+                        cardsTitleError && 'border-destructive focus-visible:ring-destructive'
+                      )}
                     />
                   </div>
                   <div>
@@ -1377,12 +923,16 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                       htmlFor="studio-cards-count"
                       className="mb-1.5 block font-medium text-foreground"
                     >
-                      {localizedCountLabel}
+                      {localizedCountLabel}{' '}
+                      <span className="text-destructive" aria-hidden="true">
+                        *
+                      </span>
                     </label>
                     <Input
                       id="studio-cards-count"
                       type="text"
                       inputMode="numeric"
+                      required
                       value={cardsCountText}
                       onChange={(e) => {
                         const next = e.target.value;
@@ -1411,6 +961,11 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     />
                   </div>
                 </div>
+                {cardsTitleError && (
+                  <p role="alert" className="text-[12px] text-destructive">
+                    {cardsTitleError}
+                  </p>
+                )}
                 {cardsCountError && (
                   <p role="alert" className="text-[12px] text-destructive">
                     {cardsCountError}
@@ -1422,10 +977,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                     <label className="mb-1.5 block font-medium text-foreground">
                       {t('studio.modalQuizTypes')}
                     </label>
-                    <div
-                      data-testid="quiz-type-selector"
-                      className="grid grid-cols-3 gap-2"
-                    >
+                    <div data-testid="quiz-type-selector" className="grid grid-cols-3 gap-2">
                       {QUIZ_TYPE_OPTIONS.map((opt) => {
                         const checked = quizQuestionTypes.includes(opt.id);
                         return (
@@ -1490,10 +1042,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                   {t('common.cancel')}
                 </Button>
                 <Button
-                  disabled={submittingLaunch}
+                  data-testid="studio-modal-submit-btn"
+                  disabled={submittingLaunch || !canSubmitDirectModal}
                   onClick={() => directMode && void handleStartCardsOrMindmap(directMode)}
                 >
-                  {submittingLaunch && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {submittingLaunch && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  )}
                   {localizedSubmitLabel}
                 </Button>
               </DialogFooter>

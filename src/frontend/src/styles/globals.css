@@ -64,6 +64,32 @@
   -webkit-backdrop-filter: blur(18px) saturate(135%);
 }
 
+/* Antigravity-style Floating Islands Architecture */
+.na-island-shell {
+  background-color: hsl(var(--surface-shell));
+}
+
+.na-island {
+  background-color: hsl(var(--surface-elevated));
+  border: 1px solid hsl(var(--border-subtle) / 0.9);
+  border-radius: 14px;
+  box-shadow:
+    0 1px 2px rgba(29, 40, 48, 0.035),
+    0 6px 18px -10px rgba(71, 114, 138, 0.12);
+}
+
+.dark .na-island {
+  border-color: hsl(var(--border-subtle) / 0.85);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 10px 24px -12px rgba(0, 0, 0, 0.55);
+}
+
+.na-island-resizer {
+  background-color: transparent;
+  outline: none;
+}
+
 /* Lock pure GPU compositing during Workbench exit shrink (zero backdrop-filter blur / child transition repaints) */
 .workbench-exiting,
 .workbench-exiting * {

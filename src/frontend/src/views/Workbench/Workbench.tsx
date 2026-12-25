@@ -124,25 +124,25 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   const { effectiveLeftWidth, effectiveRightWidth } = useMemo(() => {
     const rawLeft = leftCollapsed ? 0 : leftWidth;
     const rawRight = rightCollapsed ? 0 : rightWidth;
-    const handles = (leftCollapsed ? 0 : 3) + (rightCollapsed ? 0 : 3);
+    const handles = (leftCollapsed ? 0 : 10) + (rightCollapsed ? 0 : 10) + 20;
     const minCenter = Math.min(460, Math.max(340, Math.round(bodyWidth * 0.44)));
     const budget = Math.max(0, bodyWidth - handles - minCenter);
     if (rawLeft + rawRight <= budget || rawLeft + rawRight === 0) {
       return { effectiveLeftWidth: rawLeft, effectiveRightWidth: rawRight };
     }
     const scale = budget / (rawLeft + rawRight);
-    let nextLeft = leftCollapsed ? 0 : Math.max(180, Math.round(rawLeft * scale));
+    let nextLeft = leftCollapsed ? 0 : Math.max(216, Math.round(rawLeft * scale));
     let nextRight = rightCollapsed ? 0 : Math.max(260, Math.round(rawRight * scale));
     if (nextLeft + nextRight > budget) {
       const overflow = nextLeft + nextRight - budget;
       if (!leftCollapsed && !rightCollapsed) {
-        const leftCut = Math.round(overflow * 0.4);
-        nextLeft = Math.max(150, nextLeft - leftCut);
+        const leftCut = Math.round(overflow * 0.35);
+        nextLeft = Math.max(204, nextLeft - leftCut);
         nextRight = Math.max(220, nextRight - (overflow - leftCut));
       } else if (!rightCollapsed) {
         nextRight = Math.max(220, budget);
       } else {
-        nextLeft = Math.max(150, budget);
+        nextLeft = Math.max(204, budget);
       }
     }
     return { effectiveLeftWidth: nextLeft, effectiveRightWidth: nextRight };
@@ -656,14 +656,17 @@ export function Workbench({ notebookId }: WorkbenchProps) {
   );
 
   return (
-    <div className="relative flex h-full flex-col bg-canvas overflow-hidden">
+    <div className="na-island-shell relative flex h-full flex-col overflow-hidden">
       <WorkbenchTopBar
         notebook={notebookQuery.data}
         allNotebooks={allNotebooksQuery.data?.items ?? []}
       />
 
-      <div ref={bodyRef} className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Pane: Project Tree */}
+      <div
+        ref={bodyRef}
+        className="relative flex min-h-0 flex-1 overflow-hidden px-2.5 pb-2.5 pt-1"
+      >
+        {/* Left Island: Notebook Directory */}
         {!leftCollapsed && (
           <>
             <div
@@ -683,19 +686,21 @@ export function Workbench({ notebookId }: WorkbenchProps) {
             <div
               role="separator"
               aria-orientation="vertical"
-              aria-label="调整左栏工程树宽度"
+              aria-label="调整左栏笔记目录宽度"
               tabIndex={0}
               onMouseDown={(e) => startDrag('left', e.clientX)}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowLeft') setLeftWidth(leftWidth - 16);
                 if (e.key === 'ArrowRight') setLeftWidth(leftWidth + 16);
               }}
-              className="w-[3px] shrink-0 cursor-col-resize bg-border/80 hover:bg-accent transition-colors focus-visible:bg-accent"
-            />
+              className="na-island-resizer group flex w-[10px] shrink-0 cursor-col-resize items-center justify-center"
+            >
+              <span className="h-12 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
+            </div>
           </>
         )}
 
-        {/* Center Pane: Multi-Tab Canvas */}
+        {/* Center Island(s): Multi-Tab Canvas / VSCode Dual-Pane Split */}
         <CenterCanvasPane
           notebookId={notebookId}
           availableNotes={availableNotes}
@@ -730,7 +735,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
           }
         />
 
-        {/* Right Pane: Ask & Studio */}
+        {/* Right Island: Ask & Studio */}
         {!rightCollapsed && (
           <>
             <div
@@ -743,8 +748,10 @@ export function Workbench({ notebookId }: WorkbenchProps) {
                 if (e.key === 'ArrowLeft') setRightWidth(rightWidth + 16);
                 if (e.key === 'ArrowRight') setRightWidth(rightWidth - 16);
               }}
-              className="w-[3px] shrink-0 cursor-col-resize bg-border/80 hover:bg-accent transition-colors focus-visible:bg-accent"
-            />
+              className="na-island-resizer group flex w-[10px] shrink-0 cursor-col-resize items-center justify-center"
+            >
+              <span className="h-12 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
+            </div>
             <div style={{ width: effectiveRightWidth }} className="h-full shrink-0 overflow-hidden">
               <RightAgentPane notebookId={notebookId} />
             </div>

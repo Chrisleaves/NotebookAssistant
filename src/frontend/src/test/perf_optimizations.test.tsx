@@ -245,11 +245,11 @@ describe('Performance & Optimization Regression Guard', () => {
     );
     expect(container.querySelector('.cm-editor')).toBe(initialEditorEl);
 
-    // Switch split -> edit and back to split; EditorView instance must stay alive
-    fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+    // Toggle links panel open & closed; unified Obsidian Live Preview EditorView must stay alive
+    fireEvent.click(screen.getByTitle('切换双链与反向链接面板'));
     expect(container.querySelector('.cm-editor')).toBe(initialEditorEl);
 
-    fireEvent.click(screen.getByRole('button', { name: '分屏' }));
+    fireEvent.click(screen.getByTitle('切换双链与反向链接面板'));
     expect(container.querySelector('.cm-editor')).toBe(initialEditorEl);
   });
 

@@ -11,6 +11,7 @@ import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -30,6 +31,7 @@ from app.core.security import (
 from app.parsers.base import format_scoped_anchor
 from app.parsers.indexer import index_single_document, run_batch_index_job
 from app.parsers.md_parser import extract_frontmatter_and_body
+from app.parsers.note_pdf_exporter import compile_note_markdown_to_pdf
 from app.parsers.pptx_parser import (
     cleanup_pptx_media_cache,
     get_pptx_media_dir,
@@ -101,6 +103,10 @@ class CreateNoteRequest(BaseModel):
 class UpdateNoteRequest(BaseModel):
     content: str
     expected_mtime_ns: int | None = None
+
+
+class ExportNotePdfRequest(BaseModel):
+    content: str | None = None
 
 
 class CreateFolderRequest(BaseModel):
@@ -1263,6 +1269,233 @@ def update_note(
     container.workspace.touch_notebook(notebook_id)
     updated_doc = db.get_document(document_id) or doc
     return ok(_build_note_response(nb_root, db, updated_doc), request_id=get_request_id(request))
+
+
+_IMAGE_ATTACHMENT_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"}
+_NOTE_ATTACHMENT_FOLDER_NAME = "附件"
+
+
+def _sanitize_attachment_filename(raw_name: str, content_type: str | None = None) -> str:
+    base = Path(raw_name or "attachment").name.strip()
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", Path(base).stem).strip(" ._")
+    ext = Path(base).suffix.lower()
+    if not ext and content_type:
+        guessed = mimetypes.guess_extension(content_type.split(";", 1)[0].strip())
+        if guessed == ".jpe":
+            guessed = ".jpg"
+        ext = guessed or ""
+    if not stem or stem.lower() in {"image", "blob", "clipboard", "paste"}:
+        stem = f"paste_{uuid.uuid4().hex[:8]}"
+    return f"{stem}{ext}"
+
+
+@router.post("/notes/{document_id}/attachments")
+async def upload_note_attachment(
+    notebook_id: str,
+    document_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    container: AppContainer = Depends(get_container),
+):
+    """Save a pasted image or file into `<note_dir>/附件/` (auto-creating if missing)."""
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None or doc.get("zone") != "notes":
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到笔记: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    note_abs = resolve_safe_path(nb_root, doc["rel_path"])
+    note_dir = note_abs.parent
+    attach_dir = note_dir / _NOTE_ATTACHMENT_FOLDER_NAME
+    attach_dir.mkdir(parents=True, exist_ok=True)
+
+    safe_name = _sanitize_attachment_filename(file.filename or "", file.content_type)
+    tmp_dir = nb_root / ".notebook" / "cache" / "upload_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_file = tmp_dir / f"{uuid.uuid4().hex}_{safe_name}"
+
+    try:
+        incoming_sha, size_bytes = await atomic_write_upload(file, tmp_file)
+        dest_abs, is_dup = _pick_non_colliding_path(attach_dir, safe_name, incoming_sha)
+        if not is_dup:
+            os_replace_with_retry(tmp_file, dest_abs)
+        else:
+            tmp_file.unlink(missing_ok=True)
+    finally:
+        if tmp_file.exists():
+            try:
+                tmp_file.unlink()
+            except OSError:
+                pass
+        await file.close()
+
+    nb_resolved = nb_root.resolve()
+    rel_posix = dest_abs.resolve().relative_to(nb_resolved).as_posix()
+    md_rel_posix = dest_abs.resolve().relative_to(note_dir.resolve()).as_posix()
+    ext = dest_abs.suffix.lower()
+    is_image = ext in _IMAGE_ATTACHMENT_EXTS
+    asset_url = f"/api/v1/notebooks/{notebook_id}/notes/assets/{quote(rel_posix, safe='/')}"
+    container.workspace.touch_notebook(notebook_id)
+
+    return ok(
+        {
+            "filename": dest_abs.name,
+            "rel_path": rel_posix,
+            "markdown_rel_path": md_rel_posix,
+            "is_image": is_image,
+            "size_bytes": size_bytes,
+            "asset_url": asset_url,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.get("/notes/assets/{rel_path:path}")
+def get_note_asset(
+    notebook_id: str,
+    rel_path: str,
+    container: AppContainer = Depends(get_container),
+):
+    """Stream an image or file stored inside the notebook's notes/ tree safely."""
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    rel_norm = normalize_rel_path(rel_path)
+    zone = infer_zone(rel_norm, allow_root_as_sources=False)
+    if zone != "notes":
+        raise AppError(
+            ErrorCode.PATH_TRAVERSAL_DENIED,
+            "仅允许读取 notes/ 目录内的笔记附件资源",
+            status_code=400,
+            details={"rel_path": rel_norm},
+        )
+    abs_path = resolve_safe_path(nb_root, rel_norm)
+    if not abs_path.exists() or not abs_path.is_file():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"笔记附件不存在: {rel_norm}",
+            status_code=404,
+            details={"rel_path": rel_norm},
+        )
+    return FileResponse(
+        path=abs_path,
+        media_type=_media_type_for_ext(abs_path.suffix),
+        filename=abs_path.name,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.post("/notes/{document_id}/export-pdf")
+async def export_note_to_pdf(
+    notebook_id: str,
+    document_id: str,
+    request: Request,
+    payload: ExportNotePdfRequest = Body(default_factory=ExportNotePdfRequest),
+    container: AppContainer = Depends(get_container),
+):
+    """Export a Markdown note (including pasted images in 附件/) to a PDF saved in the same notes/ folder."""
+    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    doc = db.get_document(document_id)
+    if doc is None or doc.get("zone") != "notes":
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到笔记: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+
+    note_abs = resolve_safe_path(nb_root, doc["rel_path"])
+    if payload.content is not None:
+        md_text = payload.content
+    elif note_abs.is_file():
+        md_text = note_abs.read_text(encoding="utf-8")
+    else:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"笔记文件缺失: {doc['rel_path']}",
+            status_code=404,
+        )
+
+    target_pdf_abs = note_abs.with_suffix(".pdf")
+    page_count = await asyncio.to_thread(
+        compile_note_markdown_to_pdf,
+        md_text=md_text,
+        note_dir=note_abs.parent,
+        notebook_root=nb_root,
+        target_pdf_path=target_pdf_abs,
+    )
+
+    rel_pdf = target_pdf_abs.resolve().relative_to(nb_root.resolve()).as_posix()
+    stat = target_pdf_abs.stat()
+    existing_pdf = db.get_document_by_rel_path(rel_pdf)
+    pdf_doc_id = existing_pdf["id"] if existing_pdf is not None else generate_id("doc")
+    pdf_doc = db.upsert_document_placeholder(
+        doc_id=pdf_doc_id,
+        rel_path=rel_pdf,
+        zone="notes",
+        name=target_pdf_abs.name,
+        file_ext=".pdf",
+        sha256=sha256_file(target_pdf_abs),
+        size_bytes=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        index_status="indexing",
+        selected_in_scope=0,
+    )
+    try:
+        pdf_doc = await asyncio.to_thread(
+            index_single_document,
+            db=db,
+            notebook_id=notebook_id,
+            notebook_root=nb_root,
+            document_id=pdf_doc["id"],
+            rel_path=rel_pdf,
+            job_bus=container.job_bus,
+        )
+    except Exception:
+        pdf_doc = db.get_document(pdf_doc["id"]) or pdf_doc
+
+    container.workspace.touch_notebook(notebook_id)
+    return ok(
+        {
+            "document_id": pdf_doc["id"],
+            "name": target_pdf_abs.name,
+            "rel_path": rel_pdf,
+            "abs_path": str(target_pdf_abs.resolve()),
+            "page_count": max(page_count, int(pdf_doc.get("page_count") or 0)),
+            "size_bytes": stat.st_size,
+        },
+        request_id=get_request_id(request),
+    )
+
+
+@router.get("/nodes/path")
+def resolve_node_abs_path(
+    notebook_id: str,
+    request: Request,
+    rel_path: str = Query(..., min_length=1),
+    container: AppContainer = Depends(get_container),
+):
+    """Return the validated absolute OS path for a tree node (used by Reveal in Explorer)."""
+    _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
+    rel_norm = normalize_rel_path(rel_path)
+    abs_path = resolve_safe_path(nb_root, rel_norm)
+    if not abs_path.exists():
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"目标文件或目录不存在: {rel_norm}",
+            status_code=404,
+            details={"rel_path": rel_norm},
+        )
+    return ok(
+        {
+            "rel_path": rel_norm,
+            "abs_path": str(abs_path.resolve()),
+            "is_dir": abs_path.is_dir(),
+        },
+        request_id=get_request_id(request),
+    )
 
 
 # ----------------------------------------------------------------------

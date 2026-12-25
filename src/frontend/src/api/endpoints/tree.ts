@@ -1,4 +1,4 @@
-import { apiRequest } from '@/api/client';
+import { apiRequest, buildAuthorizedUrl } from '@/api/client';
 import { getBackendConfig } from '@/api/tauriBridge';
 import { getMockAdapter } from '@/api/loadMockAdapter';
 import type {
@@ -9,9 +9,12 @@ import type {
   ImportSourcesRequest,
   ImportSourcesResponse,
   NotebookTreeResponse,
+  NoteAttachmentUploadResponse,
   NoteDetailResponse,
+  NoteExportPdfResponse,
   ReindexSourceRequest,
   ReindexSourceResponse,
+  ResolveNodePathResponse,
   SourcePreviewResponse,
   UpdateNoteRequest,
   UpdateScopeResponse,
@@ -148,6 +151,123 @@ export async function saveNoteContent(
       method: 'PUT',
       body: payload,
     }
+  );
+}
+
+export async function uploadNoteAttachment(
+  notebookId: string,
+  documentId: string,
+  file: File
+): Promise<NoteAttachmentUploadResponse> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) {
+    return (await getMockAdapter()).uploadNoteAttachment(notebookId, documentId, file);
+  }
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiRequest<NoteAttachmentUploadResponse>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/notes/${encodeURIComponent(documentId)}/attachments`,
+    {
+      method: 'POST',
+      formData,
+    }
+  );
+}
+
+const noteAssetUrlCache = new Map<string, string>();
+const MAX_NOTE_ASSET_CACHE = 48;
+
+export function clearNoteAssetUrlCache(): void {
+  if (typeof URL !== 'undefined') {
+    for (const url of noteAssetUrlCache.values()) {
+      if (url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore in non-DOM env
+        }
+      }
+    }
+  }
+  noteAssetUrlCache.clear();
+}
+
+export async function fetchNoteAssetObjectUrl(
+  notebookId: string,
+  relPath: string
+): Promise<string | null> {
+  const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleanRel) return null;
+  const cacheKey = `${notebookId}::${cleanRel}`;
+  const cached = noteAssetUrlCache.get(cacheKey);
+  if (cached) return cached;
+
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) {
+    const mockUrl = await (await getMockAdapter()).getNoteAssetUrl(notebookId, cleanRel);
+    if (mockUrl) noteAssetUrlCache.set(cacheKey, mockUrl);
+    return mockUrl;
+  }
+
+  const encodedPath = cleanRel
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  const { url, token } = await buildAuthorizedUrl(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/notes/assets/${encodedPath}`
+  );
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  if (noteAssetUrlCache.size >= MAX_NOTE_ASSET_CACHE) {
+    const oldestKey = noteAssetUrlCache.keys().next().value;
+    if (oldestKey) {
+      const oldestVal = noteAssetUrlCache.get(oldestKey);
+      if (oldestVal?.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(oldestVal);
+        } catch {
+          // Ignore
+        }
+      }
+      noteAssetUrlCache.delete(oldestKey);
+    }
+  }
+  noteAssetUrlCache.set(cacheKey, objUrl);
+  return objUrl;
+}
+
+export async function exportNoteToPdf(
+  notebookId: string,
+  documentId: string,
+  content?: string
+): Promise<NoteExportPdfResponse> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) {
+    return (await getMockAdapter()).exportNotePdf(notebookId, documentId, content);
+  }
+  return apiRequest<NoteExportPdfResponse>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/notes/${encodeURIComponent(documentId)}/export-pdf`,
+    {
+      method: 'POST',
+      body: content !== undefined ? { content } : {},
+    }
+  );
+}
+
+export async function resolveNodePath(
+  notebookId: string,
+  relPath: string
+): Promise<ResolveNodePathResponse> {
+  const cfg = await getBackendConfig();
+  if (cfg.use_mock) {
+    return (await getMockAdapter()).resolveNodePath(notebookId, relPath);
+  }
+  return apiRequest<ResolveNodePathResponse>(
+    `/api/v1/notebooks/${encodeURIComponent(notebookId)}/nodes/path?rel_path=${encodeURIComponent(relPath)}`
   );
 }
 

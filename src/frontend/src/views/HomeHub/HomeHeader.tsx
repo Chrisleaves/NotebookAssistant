@@ -26,7 +26,7 @@ export function HomeHeader(_props: HomeHeaderProps) {
     <header
       data-tauri-drag-region
       onMouseDown={handleTitlebarMouseDown}
-      className="ink-glass sticky top-0 z-30 flex lg:grid lg:grid-cols-[1fr_minmax(300px,440px)_1fr] h-[var(--topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border px-3.5 select-none"
+      className="na-island-shell sticky top-0 z-30 flex lg:grid lg:grid-cols-[1fr_minmax(300px,440px)_1fr] h-[var(--topbar-height)] shrink-0 items-center justify-between gap-3 px-3.5 select-none"
     >
       {/* Left: Brand Version Popover | 应用设置(图标) -> 深浅切换 */}
       <div className="flex shrink-0 items-center gap-1 justify-self-start" data-tauri-drag-region>

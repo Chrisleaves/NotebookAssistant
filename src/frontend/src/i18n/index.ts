@@ -294,7 +294,7 @@ const ZH_CN = {
   'usage.footerNote': '统计本地全部 AI 对话与 Studio 产物的 Token 消耗及参考费用估算。',
 
   // Workbench Left Tree
-  'tree.title': '工程目录树',
+  'tree.title': '笔记目录',
   'tree.sources': 'Sources 来源',
   'tree.notes': 'Notes 双链笔记',
   'tree.selectAll': '全选',
@@ -703,7 +703,7 @@ const ZH_TW: Record<TranslationKey, string> = {
   'usage.colCost': '預估費用 (USD)',
   'usage.footerNote': '統計本機全部 AI 對話與 Studio 產物的 Token 消耗與參考費用估算。',
 
-  'tree.title': '工程目錄樹',
+  'tree.title': '筆記目錄',
   'tree.sources': 'Sources 來源',
   'tree.notes': 'Notes 雙鏈筆記',
   'tree.selectAll': '全選',
@@ -1106,7 +1106,7 @@ const EN: Record<TranslationKey, string> = {
   'usage.colCost': 'Est. Cost (USD)',
   'usage.footerNote': 'Tracks local AI chat and Studio token consumption & estimated cost.',
 
-  'tree.title': 'Workspace Tree',
+  'tree.title': 'Notebook Files',
   'tree.sources': 'Sources',
   'tree.notes': 'Notes',
   'tree.selectAll': 'Select All',
@@ -1509,7 +1509,7 @@ const JA: Record<TranslationKey, string> = {
   'usage.colCost': '推定コスト (USD)',
   'usage.footerNote': 'ローカルの AI 対話・Studio 生成のトークン消費と参考コストを集計します。',
 
-  'tree.title': 'ワークスペース',
+  'tree.title': 'ノート一覧',
   'tree.sources': 'Sources 資料',
   'tree.notes': 'Notes ノート',
   'tree.selectAll': '全選択',

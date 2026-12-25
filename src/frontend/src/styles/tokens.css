@@ -29,6 +29,7 @@
 
   /* --- Layer 2: Semantic Tokens — Light Mode (Misty Sea-Blue × Cloud White, WCAG AA >= 4.5:1) --- */
   color-scheme: light;
+  --surface-shell: 204 22% 94.6%;         /* #EEF2F5 Antigravity-style cool mist island backdrop */
   --surface-canvas: 0 0% 100%;            /* #FFFFFF pure cloud white */
   --surface-sidebar: 204 20% 97.6%;       /* #F6F9FA airy sea-mist sidebar */
   --surface-elevated: 0 0% 100%;          /* #FFFFFF crisp floating card */
@@ -127,6 +128,7 @@ html[data-font-scale='large'] {
 .dark {
   /* --- Layer 2: Semantic Tokens — Dark Mode (Deep Misty Night-Sea × Pearl White, WCAG AA >= 4.5:1) --- */
   color-scheme: dark;
+  --surface-shell: 204 30% 6.8%;          /* #0C1216 deep island shell backdrop */
   --surface-canvas: 204 26% 9%;           /* #11181D */
   --surface-sidebar: 204 25% 11.5%;       /* #162027 */
   --surface-elevated: 204 24% 14.5%;      /* #1C2831 */

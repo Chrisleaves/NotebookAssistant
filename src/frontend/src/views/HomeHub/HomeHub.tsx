@@ -138,11 +138,12 @@ export function HomeHub() {
   });
 
   return (
-    <div className="flex h-full flex-col bg-canvas ink-paper-backdrop">
+    <div className="na-island-shell flex h-full flex-col overflow-hidden">
       <HomeHeader />
 
-      <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1380px] px-6 py-7 space-y-7">
+      <div className="min-h-0 flex-1 overflow-hidden px-2.5 pb-2.5 pt-1">
+        <main className="na-island h-full overflow-y-auto">
+          <div className="mx-auto max-w-[1380px] px-6 py-7 space-y-7">
           {/* Centered Welcome Hero Strip with Primary Create Notebook CTA */}
           <div
             data-testid="home-hero-banner"
@@ -283,6 +284,7 @@ export function HomeHub() {
           )}
         </div>
       </main>
+      </div>
 
       {/* Create / Edit Modal */}
       <CreateNotebookModal

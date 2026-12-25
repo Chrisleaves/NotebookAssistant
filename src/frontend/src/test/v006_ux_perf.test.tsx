@@ -183,41 +183,44 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
       </QueryClientProvider>
     );
 
-    // 1. Report modal defaults empty & includes 侧重内容 + 选择来源
-    fireEvent.click(screen.getByTestId('studio-launch-report'));
-    const reportTitleInput = (await screen.findByLabelText('报告标题')) as HTMLInputElement;
-    const reportFocusInput = screen.getByLabelText('侧重内容（可选）') as HTMLTextAreaElement;
-    expect(reportTitleInput.value).toBe('');
-    expect(reportFocusInput.value).toBe('');
+    // 1. Concept Cards modal defaults empty (title & count blank) & includes 侧重内容 + 选择来源
+    fireEvent.click(screen.getByTestId('studio-launch-concept'));
+    const conceptTitleInput = (await screen.findByLabelText(/标题/)) as HTMLInputElement;
+    const conceptFocusInput = screen.getByLabelText('侧重内容（可选）') as HTMLTextAreaElement;
+    const conceptCountInput = screen.getByLabelText(/卡片数量/) as HTMLInputElement;
+    expect(conceptTitleInput.value).toBe('');
+    expect(conceptFocusInput.value).toBe('');
+    expect(conceptCountInput.value).toBe('');
     expect(screen.getByTestId('studio-source-picker-toggle')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
-    // 2. PPT modal defaults empty (侧重内容 replaces 目标受众) + free numeric backspace/typing (3-30 range validated on blur)
-    fireEvent.click(screen.getByTestId('studio-launch-deck'));
-    const deckTitleInput = (await screen.findByLabelText('演示文稿主题')) as HTMLInputElement;
-    const deckFocusInput = screen.getByLabelText('侧重内容（可选）') as HTMLTextAreaElement;
-    const slideCountInput = screen.getByLabelText('目标页数') as HTMLInputElement;
-    expect(deckTitleInput.value).toBe('');
-    expect(deckFocusInput.value).toBe('');
-    expect(screen.queryByLabelText(/目标受众/)).not.toBeInTheDocument();
+    // 2. Quiz modal defaults blank + free numeric backspace/typing (1-20 range validated on blur)
+    fireEvent.click(screen.getByTestId('studio-launch-quiz'));
+    const quizTitleInput = (await screen.findByLabelText(/标题/)) as HTMLInputElement;
+    const quizFocusInput = screen.getByLabelText('侧重内容（可选）') as HTMLTextAreaElement;
+    const quizCountInput = screen.getByLabelText(/题目数量/) as HTMLInputElement;
+    expect(quizTitleInput.value).toBe('');
+    expect(quizFocusInput.value).toBe('');
+    expect(quizCountInput.value).toBe('');
     expect(screen.getByTestId('studio-source-picker-toggle')).toBeInTheDocument();
 
-    // Free backspace to empty without forced reset to 7/4
-    fireEvent.change(slideCountInput, { target: { value: '' } });
-    expect(slideCountInput.value).toBe('');
-    fireEvent.change(slideCountInput, { target: { value: '1' } });
-    expect(slideCountInput.value).toBe('1');
-    fireEvent.change(slideCountInput, { target: { value: '15' } });
-    expect(slideCountInput.value).toBe('15');
+    // Free numeric typing & backspace without forced reset
+    fireEvent.change(quizCountInput, { target: { value: '1' } });
+    expect(quizCountInput.value).toBe('1');
+    fireEvent.change(quizCountInput, { target: { value: '' } });
+    expect(quizCountInput.value).toBe('');
+    fireEvent.change(quizCountInput, { target: { value: '15' } });
+    expect(quizCountInput.value).toBe('15');
 
     // Out-of-range check on blur
-    fireEvent.change(slideCountInput, { target: { value: '99' } });
-    fireEvent.blur(slideCountInput);
-    expect(screen.getByRole('alert')).toHaveTextContent('3–30');
+    fireEvent.change(quizCountInput, { target: { value: '99' } });
+    fireEvent.blur(quizCountInput);
+    expect(screen.getByRole('alert')).toHaveTextContent('1–20');
 
-    // Fix to 12 and submit -> preflight catches missing API key BEFORE starting background job or opening tabs
-    fireEvent.change(slideCountInput, { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: '开始生成 PPT' }));
+    // Fill valid title + count and submit -> preflight catches missing API key BEFORE starting background job or opening tabs
+    fireEvent.change(quizTitleInput, { target: { value: '高可用自测' } });
+    fireEvent.change(quizCountInput, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: '开始生成问答' }));
 
     await screen.findByTestId('api-key-missing-dialog');
     expect(useWorkbenchStore.getState().tabs).toHaveLength(0);

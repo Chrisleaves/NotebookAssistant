@@ -120,16 +120,18 @@ function AppShell() {
   }, [language]);
 
   // Suppress WebView2 / browser native context menu on non-editable blank UI surfaces
-  // while keeping text inputs, Markdown editor, active text selection, and custom Radix ContextMenus working.
+  // and inside CodeMirror MarkdownEditor (which provides its own custom Radix ContextMenu).
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
+      if (target && target.closest('.cm-editor, .cm-content')) {
+        e.preventDefault();
+        return;
+      }
       if (
         target &&
-        target.closest(
-          'input, textarea, [contenteditable="true"], .cm-content, [data-allow-native-context="true"]'
-        )
+        target.closest('input, textarea, [contenteditable="true"], [data-allow-native-context="true"]')
       ) {
         return;
       }

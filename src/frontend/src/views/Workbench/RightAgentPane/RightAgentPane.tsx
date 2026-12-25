@@ -21,7 +21,7 @@ export const RightAgentPane = memo(function RightAgentPane({ notebookId }: Right
   return (
     <aside
       aria-label="低幻觉 Ask 研读与 Studio 产物面板"
-      className="flex h-full flex-col bg-sidebar"
+      className="na-island flex h-full flex-col overflow-hidden"
     >
       <Tabs
         value={rightTab}

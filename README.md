@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是清爽的双链笔记与多格式文档库；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与五大 Studio 知识创作工具。
 
-[![Version](https://img.shields.io/badge/version-v0.1.1-47728A.svg)](#后续计划)
+[![Version](https://img.shields.io/badge/version-v0.2.0-47728A.svg)](#后续计划)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#本地运行指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)
@@ -157,7 +157,7 @@ npm run dev
 
 ## 后续计划
 
-- [x] **核心功能与稳定性里程碑（`v0.0.1` ~ `v0.1.1`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染（PowerPoint → WPS → LibreOffice）、多章节均衡溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、右滑通知动效、本体瘦身（移除内置 LibreOffice 直减 323 MB）；在 **`v0.1.0`** 完成全栈稳定性、交互精修与内存生命周期深度治理；并在 **`v0.1.1`** 上线应用内更新 UI 体系（启动 5 秒内静默一次性检查 GitHub Release、顶栏蓝色「更新 → 实时进度条 → 更新并重启」胶囊、不透明实体版本卡手动检查与最多 5 版本历史回退面板）。
+- [x] **核心功能、学习工作台与现代岛屿式体验里程碑（`v0.0.1` ~ `v0.2.0`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染（PowerPoint → WPS → LibreOffice）、多章节均衡溯源问答、离线双链笔记与引力关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、应用内更新胶囊与 5 版本回退 UI；并在 **`v0.2.0`** 完成十大深度升级——Obsidian 式阅读/编辑合一 Live Preview（单回车自然换行、光标级语法显隐、粘贴图片/文件自动新建同级 `附件/` 归档并内联渲染）、笔记右键「导出为 PDF（图文完整同步至 Notes）」与「在文件夹中显示」、编辑器专属自定义右键菜单、标签页自由拖拽排序与 VSCode 式独立双栏分屏、聚焦学习的 3 大 Studio 引擎（概念知识卡 / 问答自测 / 层级思维导图）及仿 Antigravity 现代岛屿式布局。
 - [ ] **独立 Windows 安装包交付（`v1.0.0`）**：封装独立后端运行环境与桌面静默安装替换器，推出免 Python / Rust 环境、支持自定义安装目录与一键自动更新/回退的 Windows `.exe` 安装程序。
 
 ---

@@ -16,14 +16,17 @@ import {
   createFolder,
   createNote,
   deleteTreeNode,
+  exportNoteToPdf,
   importSourcesNative,
   reindexSource,
   renameTreeNode,
+  resolveNodePath,
   updateSourceScope,
   uploadSourcesBrowser,
 } from '@/api/endpoints/tree';
 import {
   isTauriRuntime,
+  openInExplorer,
   partitionSupportedSourcePaths,
   pickFiles,
 } from '@/api/tauriBridge';
@@ -411,6 +414,34 @@ export const ProjectTree = memo(function ProjectTree({
     setPromptModal({ kind: 'rename', node: n });
   }, []);
 
+  const handleExportNotePdfRow = useCallback(
+    async (file: TreeFileNode) => {
+      try {
+        const res = await exportNoteToPdf(notebookId, file.id);
+        invalidateTree();
+        pushToast(`已导出 PDF：${res.name}`, 'success', '已保存至 Notes 双链笔记，点击即可预览');
+      } catch (err) {
+        pushToast('导出 PDF 失败', 'error', (err as Error).message);
+      }
+    },
+    [notebookId, invalidateTree]
+  );
+
+  const handleRevealInExplorerRow = useCallback(
+    async (node: TreeNode) => {
+      try {
+        const info = await resolveNodePath(notebookId, node.rel_path);
+        const opened = await openInExplorer(info.abs_path).catch(() => false);
+        if (!opened) {
+          pushToast('文件所在路径', 'info', info.abs_path);
+        }
+      } catch (err) {
+        pushToast('打开所在文件夹失败', 'error', (err as Error).message);
+      }
+    },
+    [notebookId]
+  );
+
   const handleDeleteRow = useCallback((n: TreeNode) => {
     setDeleteTarget(n);
   }, []);
@@ -431,6 +462,8 @@ export const ProjectTree = memo(function ProjectTree({
             onReindex={handleReindexRow}
             onCreateNoteInDir={handleCreateNoteInDir}
             onCreateFolderInDir={handleCreateFolderInDir}
+            onExportNotePdf={(f) => void handleExportNotePdfRow(f)}
+            onRevealInExplorer={(n) => void handleRevealInExplorerRow(n)}
             onRename={handleRenameRow}
             onDelete={handleDeleteRow}
           />
@@ -447,7 +480,7 @@ export const ProjectTree = memo(function ProjectTree({
 
   return (
     <aside
-      aria-label="工程项目树与来源作用域"
+      aria-label="笔记目录与来源作用域"
       onDragOver={(e) => {
         if (isTauriRuntime()) return;
         e.preventDefault();
@@ -460,30 +493,30 @@ export const ProjectTree = memo(function ProjectTree({
       }}
       onDrop={(e) => void handleDropFiles(e)}
       className={cn(
-        'relative flex h-full flex-col bg-sidebar select-none transition-colors',
+        'na-island relative flex h-full flex-col overflow-hidden select-none transition-colors',
         showDropOverlay && 'bg-accent-soft/25'
       )}
     >
       {/* Top Action Bar */}
-      <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-2.5">
-        <span className="min-w-0 truncate whitespace-nowrap text-[0.86rem] font-semibold tracking-wide text-secondary-foreground">
+      <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-2">
+        <span className="shrink-0 whitespace-nowrap text-[0.84rem] font-semibold tracking-wide text-secondary-foreground">
           {t('tree.title')}
         </span>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0">
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-7"
+            className="h-6 w-6"
             onClick={() => void handleImportClick('sources')}
             aria-label="导入原始来源文件"
             title="导入 PDF / Word / PPT / MD 来源"
           >
-            <Upload className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+            <Upload className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-7"
+            className="h-6 w-6"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'note', parentDir: 'notes' });
@@ -491,12 +524,12 @@ export const ProjectTree = memo(function ProjectTree({
             aria-label="新建 Markdown 笔记"
             title="新建 Markdown 笔记"
           >
-            <FilePlus2 className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+            <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-7"
+            className="h-6 w-6"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'folder', parentDir: 'sources' });
@@ -504,7 +537,7 @@ export const ProjectTree = memo(function ProjectTree({
             aria-label="新建目录"
             title="在 sources/ 下新建文件夹"
           >
-            <FolderPlus className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+            <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
@@ -513,19 +546,19 @@ export const ProjectTree = memo(function ProjectTree({
             data-testid="tree-graph-btn"
             aria-label="打开关系图谱"
             title="打开双链关系图谱 (Graph View)"
-            className={cn('h-7 w-7', activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
+            className={cn('h-6 w-6', activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
           >
-            <Network className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+            <Network className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-7 w-7"
+            className="h-6 w-6"
             onClick={onRefresh}
             aria-label="刷新目录树"
             title="刷新目录树"
           >
-            <RefreshCw className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -677,7 +710,7 @@ export const ProjectTree = memo(function ProjectTree({
 
       {/* Create Note / Folder / Rename Modal */}
       <Dialog open={Boolean(promptModal)} onOpenChange={(v) => !v && setPromptModal(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-sm" data-testid="tree-prompt-modal">
           <DialogHeader>
             <DialogTitle>
               {promptModal?.kind === 'note'
@@ -686,11 +719,15 @@ export const ProjectTree = memo(function ProjectTree({
                   ? '新建子文件夹'
                   : '重命名节点'}
             </DialogTitle>
-            <DialogDescription>
-              {promptModal?.kind === 'rename'
-                ? `原路径：${promptModal.node.rel_path}`
-                : `目标目录：${promptModal?.parentDir}/`}
-            </DialogDescription>
+            {promptModal?.kind === 'rename' && (
+              <DialogDescription>原名称：{promptModal.node.name}</DialogDescription>
+            )}
+            {promptModal?.kind === 'folder' && (
+              <DialogDescription className="sr-only">输入新文件夹名称</DialogDescription>
+            )}
+            {promptModal?.kind === 'note' && (
+              <DialogDescription className="sr-only">输入新笔记名称</DialogDescription>
+            )}
           </DialogHeader>
           <form onSubmit={(e) => void handlePromptSubmit(e)} className="space-y-3">
             <Input
@@ -699,9 +736,9 @@ export const ProjectTree = memo(function ProjectTree({
               onChange={(e) => setPromptValue(e.target.value)}
               placeholder={
                 promptModal?.kind === 'note'
-                  ? '例如：架构对比记录.md'
+                  ? '请输入笔记名称'
                   : promptModal?.kind === 'folder'
-                    ? '例如：papers'
+                    ? '请输入文件夹名称'
                     : '输入新名称'
               }
             />

@@ -78,7 +78,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
     <header
       data-tauri-drag-region
       onMouseDown={handleTitlebarMouseDown}
-      className="ink-glass relative z-30 flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 border-b border-border px-3 select-none"
+      className="na-island-shell relative z-30 flex h-[var(--topbar-height)] shrink-0 items-center justify-between gap-2.5 px-3 select-none"
     >
       {/* Left: Left-Pane Toggle + Back + Notebook Switcher | 应用设置(图标) + 深浅切换 */}
       <div className="flex items-center gap-1 min-w-0 shrink max-w-[440px]" data-tauri-drag-region>

@@ -1720,6 +1720,8 @@ function insertIntoZone(nodes: TreeNode[], targetDir: string, newNode: TreeNode)
 // Exported Mock Adapter API
 // ============================================================================
 
+const mockNoteAssetsMap = new Map<string, string>();
+
 export const mockAdapter = {
   async getHealth(): Promise<HealthData> {
     return {
@@ -2629,6 +2631,155 @@ export const mockAdapter = {
     note.content = payload.content;
     note.mtime_ns = Date.now() * 1000;
     return this.getNote(notebookId, documentId);
+  },
+
+  async uploadNoteAttachment(
+    notebookId: string,
+    documentId: string,
+    file: File
+  ): Promise<{
+    filename: string;
+    rel_path: string;
+    markdown_rel_path: string;
+    is_image: boolean;
+    size_bytes: number;
+    asset_url: string;
+  }> {
+    const note = notesMap.get(documentId);
+    const zones = treesMap.get(notebookId);
+    if (!note || !zones) {
+      throw new ApiError({ status: 404, code: 'SOURCE_NOT_FOUND', message: '笔记不存在' });
+    }
+    const parentDir = note.rel_path.split('/').slice(0, -1).join('/') || 'notes';
+    const rawName = (file.name || '').trim();
+    const ext = rawName.includes('.') ? rawName.slice(rawName.lastIndexOf('.')).toLowerCase() : '.png';
+    const safeName =
+      !rawName || /^(image|blob|clipboard|paste)(\.[^.]+)?$/i.test(rawName)
+        ? `paste_${Date.now().toString(36)}${ext}`
+        : rawName;
+    const attachDir = `${parentDir}/附件`;
+    const relPath = `${attachDir}/${safeName}`;
+    const isImage = /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(safeName);
+    const objUrl =
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file)
+        : '';
+    mockNoteAssetsMap.set(`${notebookId}::${relPath}`, objUrl);
+
+    const existing = collectFiles(zones.notes).find((f) => f.rel_path === relPath);
+    if (!existing) {
+      insertIntoZone(zones.notes, attachDir, {
+        id: uid('att'),
+        name: safeName,
+        rel_path: relPath,
+        node_type: 'file',
+        zone: 'notes',
+        file_ext: ext,
+        size_bytes: file.size || 0,
+        page_count: 1,
+        token_count: 0,
+        index_status: 'ready',
+        scanned_pages: [],
+        error_message: null,
+        selected_in_scope: false,
+        updated_at: nowIso(),
+      });
+    }
+
+    return {
+      filename: safeName,
+      rel_path: relPath,
+      markdown_rel_path: `附件/${safeName}`,
+      is_image: isImage,
+      size_bytes: file.size || 0,
+      asset_url: objUrl,
+    };
+  },
+
+  async getNoteAssetUrl(notebookId: string, relPath: string): Promise<string | null> {
+    const clean = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    return mockNoteAssetsMap.get(`${notebookId}::${clean}`) ?? null;
+  },
+
+  async exportNotePdf(
+    notebookId: string,
+    documentId: string,
+    _content?: string
+  ): Promise<{
+    document_id: string;
+    name: string;
+    rel_path: string;
+    abs_path: string;
+    page_count: number;
+    size_bytes: number;
+  }> {
+    const note = notesMap.get(documentId);
+    const zones = treesMap.get(notebookId);
+    if (!note || !zones) {
+      throw new ApiError({ status: 404, code: 'SOURCE_NOT_FOUND', message: '笔记不存在' });
+    }
+    const relPdf = note.rel_path.replace(/\.md$/i, '.pdf');
+    const name = relPdf.split('/').pop() || 'note.pdf';
+    const parentDir = relPdf.split('/').slice(0, -1).join('/') || 'notes';
+    let pdfNode = collectFiles(zones.notes).find((f) => f.rel_path === relPdf);
+    if (!pdfNode) {
+      pdfNode = {
+        id: uid('doc_pdf'),
+        name,
+        rel_path: relPdf,
+        node_type: 'file',
+        zone: 'notes',
+        file_ext: '.pdf',
+        size_bytes: 28_600,
+        page_count: 1,
+        token_count: 240,
+        index_status: 'ready',
+        scanned_pages: [],
+        error_message: null,
+        selected_in_scope: false,
+        updated_at: nowIso(),
+      };
+      insertIntoZone(zones.notes, parentDir, pdfNode);
+      previewsMap.set(pdfNode.id, {
+        document_id: pdfNode.id,
+        name,
+        file_ext: '.pdf',
+        page_count: 1,
+        scanned_pages: [],
+        units: [
+          {
+            unit_id: uid('u'),
+            anchor_code: 'S1-P1',
+            unit_type: 'paragraph',
+            page_no: 1,
+            heading_path: name.replace(/\.pdf$/i, ''),
+            bbox: null,
+            content: note.content.slice(0, 600),
+          },
+        ],
+      });
+    }
+    return {
+      document_id: pdfNode.id,
+      name,
+      rel_path: relPdf,
+      abs_path: `local_workspace/notebooks/${notebookId}/${relPdf}`,
+      page_count: 1,
+      size_bytes: pdfNode.size_bytes,
+    };
+  },
+
+  async resolveNodePath(
+    notebookId: string,
+    relPath: string
+  ): Promise<{ rel_path: string; abs_path: string; is_dir: boolean }> {
+    const nb = notebooksMap.get(notebookId);
+    const root = nb?.root_path || `local_workspace/notebooks/${notebookId}`;
+    return {
+      rel_path: relPath,
+      abs_path: `${root.replace(/[\\/]+$/, '')}/${relPath.replace(/^\/+/, '')}`,
+      is_dir: false,
+    };
   },
 
   async createFolder(notebookId: string, relPath: string): Promise<{ rel_path: string }> {

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileCode2,
+  FileDown,
   FileText,
   Folder,
   FolderOpen,
@@ -37,6 +38,8 @@ interface TreeNodeRowProps {
   onReindex: (file: TreeFileNode) => void;
   onCreateNoteInDir: (dirPath: string) => void;
   onCreateFolderInDir: (dirPath: string) => void;
+  onExportNotePdf?: (file: TreeFileNode) => void;
+  onRevealInExplorer?: (node: TreeNode) => void;
   onRename: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
 }
@@ -66,6 +69,8 @@ export const TreeNodeRow = memo(function TreeNodeRow({
   onReindex,
   onCreateNoteInDir,
   onCreateFolderInDir,
+  onExportNotePdf,
+  onRevealInExplorer,
   onRename,
   onDelete,
 }: TreeNodeRowProps) {
@@ -83,14 +88,30 @@ export const TreeNodeRow = memo(function TreeNodeRow({
             className="group flex h-[var(--tree-row-height)] w-full items-center gap-2 rounded-lg px-2 text-left text-[0.9rem] text-secondary-foreground hover:bg-muted/80 hover:text-foreground transition-colors cursor-pointer"
           >
             {expanded ? (
-              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <ChevronDown
+                className="h-4 w-4 shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
             ) : (
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <ChevronRight
+                className="h-4 w-4 shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
             )}
             {expanded ? (
-              <FolderOpen className="h-[1.15rem] w-[1.15rem] shrink-0 text-muted-foreground" strokeWidth={1.65} aria-hidden="true" />
+              <FolderOpen
+                className="h-[1.15rem] w-[1.15rem] shrink-0 text-muted-foreground"
+                strokeWidth={1.65}
+                aria-hidden="true"
+              />
             ) : (
-              <Folder className="h-[1.15rem] w-[1.15rem] shrink-0 text-muted-foreground" strokeWidth={1.65} aria-hidden="true" />
+              <Folder
+                className="h-[1.15rem] w-[1.15rem] shrink-0 text-muted-foreground"
+                strokeWidth={1.65}
+                aria-hidden="true"
+              />
             )}
             <span className="min-w-0 flex-1 truncate font-medium">{folder.name}</span>
           </button>
@@ -106,6 +127,10 @@ export const TreeNodeRow = memo(function TreeNodeRow({
           <ContextMenuItem onSelect={() => onCreateFolderInDir(folder.rel_path)}>
             <Folder className="h-4 w-4" aria-hidden="true" />
             新建子目录
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => onRevealInExplorer?.(folder)}>
+            <FolderOpen className="h-4 w-4" aria-hidden="true" />
+            在文件夹中显示
           </ContextMenuItem>
           <ContextMenuItem onSelect={() => onRename(folder)}>
             <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -124,6 +149,8 @@ export const TreeNodeRow = memo(function TreeNodeRow({
   const file: TreeFileNode = node;
   const isActive = activeDocumentId === file.id;
   const isSource = file.zone === 'sources';
+  const isMarkdownNote = file.zone === 'notes' && file.file_ext.toLowerCase() === '.md';
+  const displayName = isMarkdownNote ? file.name.replace(/\.md$/i, '') : file.name;
 
   return (
     <ContextMenu>
@@ -169,11 +196,11 @@ export const TreeNodeRow = memo(function TreeNodeRow({
 
           <FileTypeIcon file={file} />
 
-          <span className="min-w-0 flex-1 truncate" title={file.rel_path}>
-            {file.name}
+          <span className="min-w-0 flex-1 truncate" title={displayName}>
+            {displayName}
           </span>
 
-          {/* Status & Telemetry Indicators (scanned-page nag badge intentionally removed) */}
+          {/* Status & Telemetry Indicators */}
           <div className="flex shrink-0 items-center gap-1">
             {file.index_status === 'indexing' && (
               <span
@@ -220,6 +247,16 @@ export const TreeNodeRow = memo(function TreeNodeRow({
             </ContextMenuItem>
           </>
         )}
+        {isMarkdownNote && (
+          <ContextMenuItem onSelect={() => onExportNotePdf?.(file)}>
+            <FileDown className="h-4 w-4" aria-hidden="true" />
+            导出为 PDF
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem onSelect={() => onRevealInExplorer?.(file)}>
+          <FolderOpen className="h-4 w-4" aria-hidden="true" />
+          在文件夹中显示
+        </ContextMenuItem>
         <ContextMenuItem onSelect={() => onRename(file)}>
           <Pencil className="h-4 w-4" aria-hidden="true" />
           重命名

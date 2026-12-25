@@ -477,6 +477,30 @@ export interface NoteDetailResponse {
   backlinks: NoteBacklink[];
 }
 
+export interface NoteAttachmentUploadResponse {
+  filename: string;
+  rel_path: string;
+  markdown_rel_path: string;
+  is_image: boolean;
+  size_bytes: number;
+  asset_url: string;
+}
+
+export interface NoteExportPdfResponse {
+  document_id: string;
+  name: string;
+  rel_path: string;
+  abs_path: string;
+  page_count: number;
+  size_bytes: number;
+}
+
+export interface ResolveNodePathResponse {
+  rel_path: string;
+  abs_path: string;
+  is_dir: boolean;
+}
+
 export interface CreateNoteRequest {
   rel_path: string;
   content: string;

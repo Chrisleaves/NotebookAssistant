@@ -10,7 +10,7 @@ export const MORNING_GREETINGS: readonly string[] = [
   '清晨第一问，今天想让我帮你梳理哪一页重点？',
   '吃过早饭了吗？不急，翻开笔记本我们慢慢聊。',
   '早起辛苦啦，伸个懒腰，今天想先搞定哪一章？',
-  '窗外天亮得正好，先随便问点什么热热身吧。',
+  '新的一天刚起头，顺手挑个问题热热身吧。',
 ];
 
 export const AFTERNOON_GREETINGS: readonly string[] = [
@@ -21,7 +21,7 @@ export const AFTERNOON_GREETINGS: readonly string[] = [
   '阳光正暖，想深入聊聊哪份文档里的细节？',
   '喝口水歇一歇，有什么懒得翻页找的直接丢给我。',
   '午后时光慢悠悠的，正适合顺手把这几页看懂。',
-  '有点犯困也没关系，你只管提问，翻资料的活我来干。',
+  '午后犯困别硬扛，你只管开口问，翻资料我来代劳。',
 ];
 
 export const EVENING_GREETINGS: readonly string[] = [
@@ -32,7 +32,7 @@ export const EVENING_GREETINGS: readonly string[] = [
   '还在挑灯夜战吗？把问题交给我，帮你少翻几十页资料。',
   '晚饭吃得开心吗？歇够了我们就把剩下这点收个尾。',
   '天色暗下来啦，记得别太累着眼睛，有事尽管喊我。',
-  '今天已经很棒了，今晚就轻轻松松聊几个关键问题吧。',
+  '忙完今天已经很赞啦，今晚轻松过一遍要点就早点休息。',
 ];
 
 export const ALL_GREETINGS_BY_PERIOD: Record<GreetingPeriod, readonly string[]> = {

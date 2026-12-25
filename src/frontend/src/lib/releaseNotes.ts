@@ -22,6 +22,23 @@ export interface ReleaseNoteEntry {
  */
 export const APP_RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: 'v1.0.2',
+    date: '2026-12-25',
+    headline: '分时段暖心问候语润色与应用内自动更新演练版本',
+    briefHighlights: [
+      '润色早、午、晚三个时段的部分日常问候语，语气温润自然',
+      '用于验证应用内自动检查更新、静默下载、覆盖重启与 5 版本一键回退体验',
+    ],
+    sections: [
+      {
+        category: '优化',
+        items: [
+          '润色早、午、晚各时段的部分互动问候语，陪伴阅读更自然舒心',
+        ],
+      },
+    ],
+  },
+  {
     version: 'v1.0.1',
     date: '2026-12-25',
     headline: '应用目录全闭环存储、系统托盘关闭选择与免限流更新检查',

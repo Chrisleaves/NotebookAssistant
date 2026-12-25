@@ -69,14 +69,18 @@ def _scan_mount_dir(nb_root: Path, db: Any) -> list[tuple[str, str]]:
             continue
         rel_posix = "/".join(rel_parts)
         zone = infer_zone(rel_posix, allow_root_as_sources=True)
-        stat = file_path.stat()
+        try:
+            stat = file_path.stat()
+            file_sha = sha256_file(file_path)
+        except OSError:
+            continue
         doc = db.upsert_document_placeholder(
             doc_id=generate_id("doc"),
             rel_path=rel_posix,
             zone=zone,
             name=file_path.name,
             file_ext=ext,
-            sha256=sha256_file(file_path),
+            sha256=file_sha,
             size_bytes=stat.st_size,
             mtime_ns=stat.st_mtime_ns,
             index_status="indexing",

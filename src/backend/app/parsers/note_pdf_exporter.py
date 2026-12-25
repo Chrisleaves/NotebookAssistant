@@ -264,8 +264,20 @@ def compile_note_markdown_to_pdf(
             writer.close()
             del writer
 
+        # Subset embedded CJK fonts (reduces 1-page Chinese PDF from ~19.7 MB down to ~38 KB)
+        final_tmp_pdf = tmp_pdf
+        tmp_pdf_sub = tmp_root / "output_subset.pdf"
+        try:
+            with pymupdf.open(str(tmp_pdf)) as pdf_doc:
+                pdf_doc.subset_fonts()
+                pdf_doc.save(str(tmp_pdf_sub), garbage=3, deflate=True)
+            if tmp_pdf_sub.is_file() and tmp_pdf_sub.stat().st_size > 0:
+                final_tmp_pdf = tmp_pdf_sub
+        except Exception:
+            final_tmp_pdf = tmp_pdf
+
         target_pdf_path.parent.mkdir(parents=True, exist_ok=True)
-        os_replace_with_retry(tmp_pdf, target_pdf_path)
+        os_replace_with_retry(final_tmp_pdf, target_pdf_path)
         return max(1, page_count)
     except AppError:
         raise

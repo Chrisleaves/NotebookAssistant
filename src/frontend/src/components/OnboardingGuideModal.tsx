@@ -23,7 +23,6 @@ interface OnboardingSlide {
   description: string;
   imageSrc: string;
   imageAlt: string;
-  highlights: string[];
 }
 
 const ONBOARDING_SLIDES: OnboardingSlide[] = [
@@ -35,7 +34,6 @@ const ONBOARDING_SLIDES: OnboardingSlide[] = [
       '为每门课程、项目或阅读计划建立专属笔记本，挑选喜欢的淡雅风景或自定义封面，每本空间里的资料、笔记和对话彼此独立、互不打扰。',
     imageSrc: '/onboarding/guide-home.webp',
     imageAlt: '笔记本大厅与风景封皮预览',
-    highlights: ['多本空间独立隔离', '内置风景与自定义封面', '支持标签筛选与置顶'],
   },
   {
     id: 'split-notes',
@@ -45,7 +43,6 @@ const ONBOARDING_SLIDES: OnboardingSlide[] = [
       '直接把 PDF、Word、PPT 拖进左侧目录即可浏览；拖动上方标签页就能多窗口并排对照。右侧新建笔记所见即所得，粘贴截图直接显示纯图（双击图片可微调、点空白恢复预览），还能一键导出为 PDF。',
     imageSrc: '/onboarding/guide-split-notes.webp',
     imageAlt: '多窗口分屏对照与所见即所得笔记预览',
-    highlights: ['拖动标签多窗口对照', '截图粘贴即看即改', '一键导出图文 PDF'],
   },
   {
     id: 'ai-config',
@@ -55,7 +52,6 @@ const ONBOARDING_SLIDES: OnboardingSlide[] = [
       '点击右上角「AI设置」，挑选 DeepSeek、通义千问、豆包、Kimi、ChatGPT、Gemini 等常用平台并填入密钥即可启用；密钥由系统安全保管，日常对话随时一键切换不同模型。',
     imageSrc: '/onboarding/guide-ai-config.webp',
     imageAlt: 'AI 大模型配置向导预览',
-    highlights: ['内置 13 家主流平台', '系统级加密保管密钥', '对话时随时切换模型'],
   },
   {
     id: 'ask-citations',
@@ -65,7 +61,6 @@ const ONBOARDING_SLIDES: OnboardingSlide[] = [
       '在左侧目录勾选本次需要参考的资料，再到右侧直接提问。AI 会围绕你选中的内容作答，并在关键结论旁标出页码角标，点一下就能直达原文核对。',
     imageSrc: '/onboarding/guide-ask-citations.webp',
     imageAlt: '勾选来源与带页码角标的 AI 问答预览',
-    highlights: ['只围绕已勾选资料作答', '点击数字角标直达原页', '精彩回答一键存为笔记'],
   },
   {
     id: 'studio-cards',
@@ -75,7 +70,6 @@ const ONBOARDING_SLIDES: OnboardingSlide[] = [
       '切到右侧「Studio 产物」，挑选参考资料即可在后台一键生成可翻转记忆的「概念知识卡」或脉络清晰的「层级思维导图」，生成期间不打断你当前的阅读和写作。',
     imageSrc: '/onboarding/guide-studio-cards.webp',
     imageAlt: 'Studio 概念知识卡与思维导图预览',
-    highlights: ['立体翻卡轻松背诵要点', '展开分支自动适配视野', '后台悄悄生成不打断阅读'],
   },
   {
     id: 'studio-quiz',
@@ -85,7 +79,6 @@ const ONBOARDING_SLIDES: OnboardingSlide[] = [
       '自由选择题量和题型（单选、多选或填空），逐题作答后提交即可即时判分；每道题下方都会给出清晰的解析与原文页码入口，考前复盘一目了然。',
     imageSrc: '/onboarding/guide-studio-quiz.webp',
     imageAlt: 'Studio 问答自测即时判分与解析预览',
-    highlights: ['单选 / 多选 / 填空自由组合', '提交即刻批改判分', '附带解析与原文页码直达'],
   },
 ];
 
@@ -170,7 +163,7 @@ export function OnboardingGuideModal({ open, onOpenChange }: OnboardingGuideModa
     >
       <DialogContent
         hideClose
-        className="max-w-[760px] p-0 overflow-hidden bg-elevated"
+        className="w-[92vw] max-w-[900px] p-0 overflow-hidden bg-elevated"
         style={{ backgroundColor: 'hsl(var(--surface-elevated))' }}
         data-testid="onboarding-guide-modal"
       >
@@ -201,49 +194,38 @@ export function OnboardingGuideModal({ open, onOpenChange }: OnboardingGuideModa
         </div>
 
         {/* Animated Card Stage */}
-        <div className="overflow-hidden px-6 pt-5 pb-4">
+        <div className="overflow-hidden px-5 pt-4 pb-4">
           <div
             key={slide.id}
             data-testid={`onboarding-slide-${slide.id}`}
             className={cn(
-              'space-y-4',
+              'space-y-3.5',
               direction === 'next' ? 'na-guide-slide-next' : 'na-guide-slide-prev'
             )}
           >
-            {/* Visual Screenshot Frame */}
+            {/* Large Edge-to-Edge Visual Screenshot Frame */}
             <div className="relative overflow-hidden rounded-2xl border border-border bg-canvas shadow-subtle">
-              <div className="flex h-[320px] sm:h-[360px] w-full items-center justify-center bg-canvas/80 p-2.5">
+              <div className="flex h-[min(56vh,470px)] min-h-[340px] w-full items-center justify-center bg-canvas/70 p-1.5">
                 <img
                   src={slide.imageSrc}
                   alt={slide.imageAlt}
-                  className="max-h-full max-w-full rounded-xl border border-border/70 object-contain shadow-subtle"
+                  className="h-full w-full rounded-xl object-contain"
                   draggable={false}
                 />
               </div>
-              <span className="absolute left-4 top-4 rounded-full border border-border/80 bg-elevated/95 px-3 py-1 text-[11.5px] font-semibold text-accent shadow-subtle backdrop-blur-sm">
+              <span className="absolute left-3.5 top-3.5 rounded-full border border-border/80 bg-elevated/95 px-3 py-1 text-[11.5px] font-semibold text-accent shadow-subtle backdrop-blur-sm">
                 {slide.tag}
               </span>
             </div>
 
-            {/* Plain-language Title, Description & Highlight Pills */}
-            <div className="space-y-2.5 px-1">
+            {/* Plain-language Title & Description */}
+            <div className="space-y-2 px-1">
               <h3 className="text-[1.12rem] font-bold tracking-tight text-foreground">
                 {slide.title}
               </h3>
               <p className="text-[0.88rem] leading-relaxed text-secondary-foreground">
                 {slide.description}
               </p>
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {slide.highlights.map((chip) => (
-                  <span
-                    key={chip}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas/80 px-3 py-1 text-[0.78rem] font-medium text-foreground/90"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-                    {chip}
-                  </span>
-                ))}
-              </div>
             </div>
           </div>
         </div>

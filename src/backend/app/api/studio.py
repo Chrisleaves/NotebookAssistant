@@ -360,22 +360,35 @@ async def stream_generate_report(
     pricing_overrides = container.workspace.get_pricing_overrides()
 
     async def sse_gen():
-        async for ev, data in generate_report_stream(
-            db=db,
-            notebook_root=nb_root,
-            gateway=container.gateway,
-            title=payload.title,
-            source_ids=source_ids,
-            sections=payload.sections,
-            strict_verify=payload.strict_verify,
-            zero_loss_token_limit=limit,
-            pricing_overrides=pricing_overrides,
-            studio_stream_override=studio_stream_override,
-            critic_override=critic_override,
-        ):
-            if ev == "done":
-                container.workspace.touch_notebook(notebook_id)
-            yield sse_frame(ev, data)
+        try:
+            async for ev, data in generate_report_stream(
+                db=db,
+                notebook_root=nb_root,
+                gateway=container.gateway,
+                title=payload.title,
+                source_ids=source_ids,
+                sections=payload.sections,
+                strict_verify=payload.strict_verify,
+                zero_loss_token_limit=limit,
+                pricing_overrides=pricing_overrides,
+                studio_stream_override=studio_stream_override,
+                critic_override=critic_override,
+            ):
+                if ev == "done":
+                    container.workspace.touch_notebook(notebook_id)
+                yield sse_frame(ev, data)
+        except asyncio.CancelledError:
+            raise
+        except AppError as exc:
+            yield sse_frame(
+                "error",
+                {"code": exc.code.value, "message": exc.message, "retryable": exc.retryable},
+            )
+        except Exception as exc:
+            yield sse_frame(
+                "error",
+                {"code": ErrorCode.INTERNAL_ERROR.value, "message": f"生成中断: {exc}", "retryable": True},
+            )
 
     return _sse_response(sse_gen())
 
@@ -433,23 +446,36 @@ async def stream_generate_deck(
     pricing_overrides = container.workspace.get_pricing_overrides()
 
     async def sse_gen():
-        async for ev, data in generate_deck_stream(
-            db=db,
-            notebook_root=nb_root,
-            gateway=container.gateway,
-            title=payload.title,
-            audience=payload.audience,
-            focus=payload.focus,
-            slide_count=payload.slide_count,
-            theme_preset=payload.theme_preset,
-            source_ids=source_ids,
-            zero_loss_token_limit=limit,
-            pricing_overrides=pricing_overrides,
-            studio_llm_override=studio_llm_override,
-        ):
-            if ev == "done":
-                container.workspace.touch_notebook(notebook_id)
-            yield sse_frame(ev, data)
+        try:
+            async for ev, data in generate_deck_stream(
+                db=db,
+                notebook_root=nb_root,
+                gateway=container.gateway,
+                title=payload.title,
+                audience=payload.audience,
+                focus=payload.focus,
+                slide_count=payload.slide_count,
+                theme_preset=payload.theme_preset,
+                source_ids=source_ids,
+                zero_loss_token_limit=limit,
+                pricing_overrides=pricing_overrides,
+                studio_llm_override=studio_llm_override,
+            ):
+                if ev == "done":
+                    container.workspace.touch_notebook(notebook_id)
+                yield sse_frame(ev, data)
+        except asyncio.CancelledError:
+            raise
+        except AppError as exc:
+            yield sse_frame(
+                "error",
+                {"code": exc.code.value, "message": exc.message, "retryable": exc.retryable},
+            )
+        except Exception as exc:
+            yield sse_frame(
+                "error",
+                {"code": ErrorCode.INTERNAL_ERROR.value, "message": f"生成中断: {exc}", "retryable": True},
+            )
 
     return _sse_response(sse_gen())
 
@@ -650,22 +676,35 @@ async def stream_generate_cards(
     pricing_overrides = container.workspace.get_pricing_overrides()
 
     async def sse_gen():
-        async for ev, data in generate_cards_or_mindmap_stream(
-            db=db,
-            notebook_root=nb_root,
-            gateway=container.gateway,
-            mode=mode_clean,
-            title=payload.title,
-            focus=payload.focus,
-            count=payload.count,
-            question_types=payload.question_types,
-            source_ids=source_ids,
-            zero_loss_token_limit=limit,
-            pricing_overrides=pricing_overrides,
-            studio_llm_override=studio_llm_override,
-        ):
-            if ev == "done":
-                container.workspace.touch_notebook(notebook_id)
-            yield sse_frame(ev, data)
+        try:
+            async for ev, data in generate_cards_or_mindmap_stream(
+                db=db,
+                notebook_root=nb_root,
+                gateway=container.gateway,
+                mode=mode_clean,
+                title=payload.title,
+                focus=payload.focus,
+                count=payload.count,
+                question_types=payload.question_types,
+                source_ids=source_ids,
+                zero_loss_token_limit=limit,
+                pricing_overrides=pricing_overrides,
+                studio_llm_override=studio_llm_override,
+            ):
+                if ev == "done":
+                    container.workspace.touch_notebook(notebook_id)
+                yield sse_frame(ev, data)
+        except asyncio.CancelledError:
+            raise
+        except AppError as exc:
+            yield sse_frame(
+                "error",
+                {"code": exc.code.value, "message": exc.message, "retryable": exc.retryable},
+            )
+        except Exception as exc:
+            yield sse_frame(
+                "error",
+                {"code": ErrorCode.INTERNAL_ERROR.value, "message": f"生成中断: {exc}", "retryable": True},
+            )
 
     return _sse_response(sse_gen())

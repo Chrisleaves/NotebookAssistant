@@ -104,7 +104,7 @@ class ProviderGateway:
                 max_keepalive_connections=16,
                 keepalive_expiry=60.0,
             ),
-            follow_redirects=True,
+            follow_redirects=False,
         )
         self._shared_http_loop = loop
         return self._shared_http_client
@@ -243,7 +243,51 @@ class ProviderGateway:
         shared_http = self._get_shared_http_client()
         if shared_http is not None:
             return shared_http
-        return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+
+    @staticmethod
+    def _validate_base_url_and_key_scope(
+        *,
+        effective_base_url: str,
+        provider: dict[str, Any] | None,
+        has_key_override: bool,
+        provider_id: str,
+    ) -> None:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(effective_base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                "Base URL 必须是合法的 http:// 或 https:// 地址",
+                status_code=400,
+                details={"provider_id": provider_id},
+            )
+        if provider is None or has_key_override:
+            return
+        saved_url = str(provider.get("base_url") or "").strip()
+        if not saved_url:
+            return
+        saved_parsed = urlparse(saved_url)
+        new_host = (parsed.hostname or "").lower()
+        saved_host = (saved_parsed.hostname or "").lower()
+        if not saved_host or (parsed.scheme == saved_parsed.scheme and new_host == saved_host):
+            return
+        # Allow switching regional official subdomains on the same registrable domain (e.g. *.xiaomimimo.com)
+        saved_parts = saved_host.split(".")
+        new_parts = new_host.split(".")
+        same_root_domain = (
+            len(saved_parts) >= 2
+            and len(new_parts) >= 2
+            and saved_parts[-2:] == new_parts[-2:]
+        )
+        if not same_root_domain:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                "修改接口域名时请一并提供对应的 API Key，避免已存密钥发送至新地址",
+                status_code=400,
+                details={"provider_id": provider_id},
+            )
 
     async def _release_openai_client(self, client: Any) -> None:
         cid = id(client)
@@ -280,6 +324,8 @@ class ProviderGateway:
             api_key = cleaned_key_override or self.workspace.secret_store.get_provider_key(
                 provider_id
             )
+            if not api_key and not bool(provider.get("builtin", True)):
+                api_key = "sk-no-key-required"
             if not api_key:
                 raise AppError(
                     ErrorCode.PROVIDER_NOT_CONFIGURED,
@@ -288,6 +334,12 @@ class ProviderGateway:
                     details={"provider_id": provider_id},
                 )
             effective_base_url = cleaned_url_override or str(provider.get("base_url") or "").strip()
+        self._validate_base_url_and_key_scope(
+            effective_base_url=effective_base_url,
+            provider=provider,
+            has_key_override=bool(cleaned_key_override),
+            provider_id=provider_id,
+        )
         candidate_urls = resolve_models_endpoint_urls(effective_base_url)
         if not candidate_urls:
             raise AppError(
@@ -432,6 +484,8 @@ class ProviderGateway:
             api_key = cleaned_key_override or self.workspace.secret_store.get_provider_key(
                 provider_id
             )
+            if not api_key and not bool(provider.get("builtin", True)):
+                api_key = "sk-no-key-required"
             if not api_key:
                 raise AppError(
                     ErrorCode.PROVIDER_NOT_CONFIGURED,
@@ -458,6 +512,12 @@ class ProviderGateway:
                 status_code=400,
                 details={"provider_id": provider_id},
             )
+        self._validate_base_url_and_key_scope(
+            effective_base_url=effective_base_url,
+            provider=provider,
+            has_key_override=bool(cleaned_key_override),
+            provider_id=provider_id,
+        )
 
         client = self.create_async_client(
             base_url=effective_base_url,

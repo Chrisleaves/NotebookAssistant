@@ -180,25 +180,29 @@ def parse_markdown_text(raw_text: str, *, title_fallback: str, document_id: str)
     )
 
 
-def parse_markdown(path: Path, *, document_id: str) -> ParsedDocument:
-    try:
-        raw_text = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
+def read_markdown_text_safe(path: Path) -> str:
+    """Read Markdown text safely across UTF-8 (with/without BOM), GB18030/GBK, and UTF-16."""
+    last_err: Exception | None = None
+    for enc in ("utf-8-sig", "gb18030", "utf-16"):
         try:
-            raw_text = path.read_text(encoding="utf-8-sig")
+            return path.read_text(encoding=enc)
+        except UnicodeDecodeError as exc:
+            last_err = exc
         except Exception as exc:
             raise AppError(
                 ErrorCode.FILE_PARSE_FAILED,
-                f"无法按 UTF-8 读取 Markdown 文件: {path.name}",
+                f"无法读取 Markdown 文件: {path.name}",
                 status_code=422,
                 details={"reason": str(exc), "filename": path.name},
             ) from exc
-    except Exception as exc:
-        raise AppError(
-            ErrorCode.FILE_PARSE_FAILED,
-            f"无法读取 Markdown 文件: {path.name}",
-            status_code=422,
-            details={"reason": str(exc), "filename": path.name},
-        ) from exc
+    raise AppError(
+        ErrorCode.FILE_PARSE_FAILED,
+        f"无法按常见编码 (UTF-8 / GB18030 / UTF-16) 读取 Markdown 文件: {path.name}",
+        status_code=422,
+        details={"reason": str(last_err or "decode_failed"), "filename": path.name},
+    ) from last_err
 
+
+def parse_markdown(path: Path, *, document_id: str) -> ParsedDocument:
+    raw_text = read_markdown_text_safe(path)
     return parse_markdown_text(raw_text, title_fallback=path.stem, document_id=document_id)

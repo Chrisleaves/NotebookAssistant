@@ -383,13 +383,35 @@ class WorkspaceManager:
                     candidate = (PROJECT_ROOT / candidate).resolve()
                 else:
                     candidate = candidate.resolve()
+                if candidate.exists() and not candidate.is_dir():
+                    raise AppError(
+                        ErrorCode.VALIDATION_ERROR,
+                        f"工作区路径不能是已有文件: {ws_str}",
+                        status_code=400,
+                        details={"workspace_root": ws_str},
+                    )
                 if candidate != self.workspace_root:
-                    self.close_all_dbs()
-                    self._settings_cache = None
-                    self._registry_cache = None
-                    self._initialized_root = None
-                self.workspace_root = candidate
-                self.ensure_initialized()
+                    prev_root = self.workspace_root
+                    try:
+                        (candidate / ".app").mkdir(parents=True, exist_ok=True)
+                        self.close_all_dbs()
+                        self._settings_cache = None
+                        self._registry_cache = None
+                        self._initialized_root = None
+                        self.workspace_root = candidate
+                        self.ensure_initialized()
+                    except OSError as exc:
+                        self.workspace_root = prev_root
+                        self._settings_cache = None
+                        self._registry_cache = None
+                        self._initialized_root = None
+                        self.ensure_initialized()
+                        raise AppError(
+                            ErrorCode.VALIDATION_ERROR,
+                            f"无法初始化工作区目录: {exc}",
+                            status_code=400,
+                            details={"workspace_root": ws_str},
+                        ) from exc
                 raw = self.get_settings_raw()
                 raw["workspace_root"] = _display_workspace_path(self.workspace_root)
 

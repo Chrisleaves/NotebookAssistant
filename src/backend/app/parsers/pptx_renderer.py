@@ -322,6 +322,9 @@ If app Is Nothing Then
   WScript.StdErr.WriteLine "COM_CREATE_FAILED"
   WScript.Quit 11
 End If
+Err.Clear
+app.DisplayAlerts = 1
+Err.Clear
 
 Err.Clear
 Set pres = app.Presentations.Open(inPath, -1, 0, 0)
@@ -389,6 +392,7 @@ try {
         }
     }
     if ($app -eq $null) { exit 11 }
+    try { $app.DisplayAlerts = 1 } catch {}
     $pres = $app.Presentations.Open($inPath, -1, 0, 0)
     try {
         $pres.ExportAsFixedFormat($outPath, 2)
@@ -438,6 +442,9 @@ If app Is Nothing Then
   WScript.StdErr.WriteLine "COM_CREATE_FAILED"
   WScript.Quit 11
 End If
+Err.Clear
+app.DisplayAlerts = 1
+Err.Clear
 
 Dim ts, line, parts, inPath, outPath, pres, idx
 Set ts = fso.OpenTextFile(manifestPath, 1, False, -1)

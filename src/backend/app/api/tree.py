@@ -30,7 +30,7 @@ from app.core.security import (
 )
 from app.parsers.base import format_scoped_anchor
 from app.parsers.indexer import index_single_document, run_batch_index_job
-from app.parsers.md_parser import extract_frontmatter_and_body
+from app.parsers.md_parser import extract_frontmatter_and_body, read_markdown_text_safe
 from app.parsers.note_pdf_exporter import compile_note_markdown_to_pdf
 from app.parsers.pptx_parser import (
     cleanup_pptx_media_cache,
@@ -315,6 +315,28 @@ def _pick_non_colliding_path(target_dir: Path, filename: str, incoming_sha: str)
         idx += 1
 
 
+def _require_markdown_note(doc: dict[str, Any] | None, document_id: str) -> dict[str, Any]:
+    if doc is None:
+        raise AppError(
+            ErrorCode.SOURCE_NOT_FOUND,
+            f"未找到笔记: {document_id}",
+            status_code=404,
+            details={"document_id": document_id},
+        )
+    if doc.get("zone") != "notes" or str(doc.get("file_ext") or "").lower() != ".md":
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "目标文档不是可编辑的 Markdown 笔记",
+            status_code=400,
+            details={
+                "document_id": document_id,
+                "zone": doc.get("zone"),
+                "file_ext": doc.get("file_ext"),
+            },
+        )
+    return doc
+
+
 def _build_note_response(nb_root: Path, db, doc: dict[str, Any]) -> dict[str, Any]:
     abs_path = resolve_safe_path(nb_root, doc["rel_path"])
     if not abs_path.exists():
@@ -324,7 +346,7 @@ def _build_note_response(nb_root: Path, db, doc: dict[str, Any]) -> dict[str, An
             status_code=404,
             details={"document_id": doc["id"]},
         )
-    content = abs_path.read_text(encoding="utf-8")
+    content = read_markdown_text_safe(abs_path)
     stat = abs_path.stat()
     frontmatter_dict, _, _ = extract_frontmatter_and_body(content)
     outgoing, backlinks = db.get_note_links(doc["id"])
@@ -1165,14 +1187,7 @@ def get_note(
     container: AppContainer = Depends(get_container),
 ):
     _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
-    doc = db.get_document(document_id)
-    if doc is None:
-        raise AppError(
-            ErrorCode.SOURCE_NOT_FOUND,
-            f"未找到笔记: {document_id}",
-            status_code=404,
-            details={"document_id": document_id},
-        )
+    doc = _require_markdown_note(db.get_document(document_id), document_id)
     return ok(_build_note_response(nb_root, db, doc), request_id=get_request_id(request))
 
 
@@ -1233,14 +1248,7 @@ def update_note(
     container: AppContainer = Depends(get_container),
 ):
     _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
-    doc = db.get_document(document_id)
-    if doc is None:
-        raise AppError(
-            ErrorCode.SOURCE_NOT_FOUND,
-            f"未找到笔记: {document_id}",
-            status_code=404,
-            details={"document_id": document_id},
-        )
+    doc = _require_markdown_note(db.get_document(document_id), document_id)
     abs_path = resolve_safe_path(nb_root, doc["rel_path"])
     if abs_path.exists() and payload.expected_mtime_ns is not None:
         current_mtime = abs_path.stat().st_mtime_ns
@@ -1273,18 +1281,25 @@ def update_note(
 
 _IMAGE_ATTACHMENT_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"}
 _NOTE_ATTACHMENT_FOLDER_NAME = "附件"
+_WIN_RESERVED_STEMS = {
+    "con", "prn", "aux", "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 
 
 def _sanitize_attachment_filename(raw_name: str, content_type: str | None = None) -> str:
     base = Path(raw_name or "attachment").name.strip()
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", Path(base).stem).strip(" ._")
-    ext = Path(base).suffix.lower()
+    raw_ext = Path(base).suffix.lower()
+    ext_clean = re.sub(r"[^a-z0-9.]+", "", raw_ext)[:16].rstrip(".")
+    ext = ext_clean if ext_clean.startswith(".") and len(ext_clean) > 1 else ""
     if not ext and content_type:
         guessed = mimetypes.guess_extension(content_type.split(";", 1)[0].strip())
         if guessed == ".jpe":
             guessed = ".jpg"
         ext = guessed or ""
-    if not stem or stem.lower() in {"image", "blob", "clipboard", "paste"}:
+    if not stem or stem.lower() in {"image", "blob", "clipboard", "paste"} or stem.lower() in _WIN_RESERVED_STEMS:
         stem = f"paste_{uuid.uuid4().hex[:8]}"
     return f"{stem}{ext}"
 
@@ -1397,20 +1412,13 @@ async def export_note_to_pdf(
 ):
     """Export a Markdown note (including pasted images in 附件/) to a PDF saved in the same notes/ folder."""
     _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
-    doc = db.get_document(document_id)
-    if doc is None or doc.get("zone") != "notes":
-        raise AppError(
-            ErrorCode.SOURCE_NOT_FOUND,
-            f"未找到笔记: {document_id}",
-            status_code=404,
-            details={"document_id": document_id},
-        )
+    doc = _require_markdown_note(db.get_document(document_id), document_id)
 
     note_abs = resolve_safe_path(nb_root, doc["rel_path"])
     if payload.content is not None:
         md_text = payload.content
     elif note_abs.is_file():
-        md_text = note_abs.read_text(encoding="utf-8")
+        md_text = read_markdown_text_safe(note_abs)
     else:
         raise AppError(
             ErrorCode.SOURCE_NOT_FOUND,
@@ -1532,7 +1540,7 @@ def rename_node(
     request: Request,
     container: AppContainer = Depends(get_container),
 ):
-    _, nb_root, db = container.workspace.get_notebook_db(notebook_id)
+    entry, nb_root, db = container.workspace.get_notebook_db(notebook_id)
     old_norm = normalize_rel_path(payload.old_rel_path)
     new_norm = normalize_rel_path(payload.new_rel_path)
 
@@ -1543,7 +1551,8 @@ def rename_node(
             status_code=400,
         )
 
-    new_zone = infer_zone(new_norm, allow_root_as_sources=False)
+    is_mounted = entry.get("storage_mode") == "mounted"
+    new_zone = infer_zone(new_norm, allow_root_as_sources=is_mounted)
     old_abs = resolve_safe_path(nb_root, old_norm)
     new_abs = resolve_safe_path(nb_root, new_norm)
 
@@ -1556,13 +1565,29 @@ def rename_node(
         )
     if new_norm == old_norm:
         return ok({"old_rel_path": old_norm, "new_rel_path": new_norm}, request_id=get_request_id(request))
-    if new_norm.startswith(f"{old_norm}/"):
+    same_prefix = (
+        new_norm.lower().startswith(f"{old_norm.lower()}/")
+        if os.name == "nt"
+        else new_norm.startswith(f"{old_norm}/")
+    )
+    if same_prefix:
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
             "不能将目录移动到其自身子目录下",
             status_code=400,
             details={"old_rel_path": old_norm, "new_rel_path": new_norm},
         )
+
+    if old_abs.is_file():
+        old_ext = old_abs.suffix.lower()
+        new_ext = new_abs.suffix.lower()
+        if old_ext in SUPPORTED_SOURCE_EXTS and new_ext != old_ext:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                f"重命名文件时不能更改扩展名（保持 {old_ext}）",
+                status_code=400,
+                details={"old_ext": old_ext, "new_ext": new_ext},
+            )
 
     is_case_only_rename = False
     if new_abs.exists():
@@ -1579,12 +1604,28 @@ def rename_node(
             )
 
     new_abs.parent.mkdir(parents=True, exist_ok=True)
-    if is_case_only_rename:
-        tmp_rename = new_abs.parent / f".rename_tmp_{uuid.uuid4().hex}"
-        shutil.move(str(old_abs), str(tmp_rename))
-        shutil.move(str(tmp_rename), str(new_abs))
-    else:
-        shutil.move(str(old_abs), str(new_abs))
+    try:
+        if is_case_only_rename:
+            tmp_rename = new_abs.parent / f".rename_tmp_{uuid.uuid4().hex}"
+            shutil.move(str(old_abs), str(tmp_rename))
+            try:
+                shutil.move(str(tmp_rename), str(new_abs))
+            except OSError:
+                try:
+                    shutil.move(str(tmp_rename), str(old_abs))
+                except OSError:
+                    pass
+                raise
+        else:
+            shutil.move(str(old_abs), str(new_abs))
+    except OSError as exc:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            f"重命名失败（文件可能正在被占用）: {exc}",
+            status_code=409,
+            retryable=True,
+            details={"old_rel_path": old_norm, "new_rel_path": new_norm},
+        ) from exc
     db.rename_paths(old_norm, new_norm, new_zone=new_zone)
     container.workspace.touch_notebook(notebook_id)
     container.job_bus.publish(

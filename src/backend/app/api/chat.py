@@ -301,6 +301,27 @@ async def chat_stream(
                         except Exception:
                             pass
                 yield _sse_frame(event_name, data)
+        except asyncio.CancelledError:
+            raise
+        except AppError as exc:
+            yield _sse_frame(
+                "error",
+                {
+                    "code": exc.code.value,
+                    "message": exc.message,
+                    "retryable": exc.retryable,
+                    "details": exc.details,
+                },
+            )
+        except Exception as exc:
+            yield _sse_frame(
+                "error",
+                {
+                    "code": ErrorCode.INTERNAL_ERROR.value,
+                    "message": f"问答流式输出中断: {exc}",
+                    "retryable": True,
+                },
+            )
         finally:
             if not completed and title_task is not None and not title_task.done():
                 title_task.cancel()

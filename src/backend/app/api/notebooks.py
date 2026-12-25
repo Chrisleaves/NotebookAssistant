@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
@@ -20,21 +21,6 @@ router = APIRouter(
     tags=["notebooks"],
     dependencies=[Depends(require_auth)],
 )
-
-_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
-
-
-def _pin_bg_task(coro: Any) -> asyncio.Task[Any]:
-    task = asyncio.create_task(coro)
-    _BACKGROUND_TASKS.add(task)
-
-    def _on_done(t: asyncio.Task[Any]) -> None:
-        _BACKGROUND_TASKS.discard(t)
-        if not t.cancelled():
-            t.exception()
-
-    task.add_done_callback(_on_done)
-    return task
 
 
 class CreateNotebookRequest(BaseModel):
@@ -124,7 +110,7 @@ async def create_notebook(
             job = container.job_bus.create_job(
                 card["id"], "mount_scan", message=f"正在索引挂载目录 ({len(to_index)} 份文件)"
             )
-            _pin_bg_task(
+            container.track_background_task(
                 run_batch_index_job(
                     job_id=job.job_id,
                     notebook_id=card["id"],
@@ -193,8 +179,10 @@ def global_search(
         nb_root = container.workspace.resolve_notebook_root(entry)
         if not nb_root.exists():
             continue
-        db = container.workspace.get_db_for_root(nb_root)
-        hits = search_notebook_all(db, q, limit=limit - len(aggregated))
+        with container.workspace.borrow_db_no_evict(nb_root) as db:
+            if db is None:
+                continue
+            hits = search_notebook_all(db, q, limit=limit - len(aggregated))
         for h in hits:
             aggregated.append(
                 {

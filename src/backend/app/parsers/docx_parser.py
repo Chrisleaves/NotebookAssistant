@@ -132,9 +132,10 @@ def parse_docx(path: Path, *, document_id: str) -> ParsedDocument:
             total_tokens += tok
             total_chars += len(text)
             if heading_stack:
+                for _lvl, anc_node in heading_stack:
+                    anc_node.token_count += tok
+                    anc_node.page_end = max(anc_node.page_end, page_no)
                 top_node = heading_stack[-1][1]
-                top_node.token_count += tok
-                top_node.page_end = max(top_node.page_end, page_no)
                 if not top_node.summary:
                     top_node.summary = text[:160]
 
@@ -165,9 +166,9 @@ def parse_docx(path: Path, *, document_id: str) -> ParsedDocument:
             total_tokens += tok
             total_chars += len(md_table)
             if heading_stack:
-                top_node = heading_stack[-1][1]
-                top_node.token_count += tok
-                top_node.page_end = max(top_node.page_end, page_no)
+                for _lvl, anc_node in heading_stack:
+                    anc_node.token_count += tok
+                    anc_node.page_end = max(anc_node.page_end, page_no)
 
             units.append(
                 ParsedUnit(

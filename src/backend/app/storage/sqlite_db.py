@@ -6,11 +6,19 @@ import json
 import sqlite3
 import threading
 import weakref
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
 from app.core.envelope import utc_now_iso
+
+_MAX_IDLE_POOL_CONNS = 6
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE metacharacters using backslash as ESCAPE char."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 EXTRA_INDEXES_SQL = """
 CREATE INDEX IF NOT EXISTS idx_units_doc_idx ON source_units(document_id, unit_index);
@@ -208,14 +216,16 @@ def _close_conns_finalizer(
 
 
 class NotebookDB:
-    """Thread-safe pooled connection wrapper around <notebook_root>/.notebook/index.sqlite."""
+    """Thread-safe bounded checkout/checkin SQLite connection pool around index.sqlite."""
 
     def __init__(self, notebook_root: Path) -> None:
         self.notebook_root = notebook_root.resolve()
         self.db_path = self.notebook_root / ".notebook" / "index.sqlite"
         self._local = threading.local()
         self._conn_lock = threading.Lock()
+        self._idle_conns: deque[sqlite3.Connection] = deque()
         self._all_conns: set[sqlite3.Connection] = set()
+        self._closing = False
         self._indexes_ensured = False
         self._finalizer = weakref.finalize(
             self,
@@ -248,15 +258,8 @@ class NotebookDB:
             # Database has not had SCHEMA_SQL executed yet
             self._indexes_ensured = False
 
-    def _get_conn(self) -> sqlite3.Connection:
+    def _open_new_conn(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        existing: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if existing is not None:
-            with self._conn_lock:
-                if existing in self._all_conns:
-                    return existing
-            self._local.conn = None
-
         conn = sqlite3.connect(
             str(self.db_path),
             timeout=5.0,
@@ -265,76 +268,128 @@ class NotebookDB:
         )
         conn.row_factory = sqlite3.Row
         _apply_pragmas(conn)
-        with self._conn_lock:
-            self._all_conns.add(conn)
-        self._local.conn = conn
         return conn
 
-    def close_all(self) -> None:
-        """Run PRAGMA optimize and close all pooled SQLite connections across threads."""
+    def _close_single_conn(self, conn: sqlite3.Connection) -> None:
+        try:
+            if not conn.in_transaction:
+                conn.execute("PRAGMA optimize;")
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    def _acquire_conn(self) -> sqlite3.Connection:
+        depth = int(getattr(self._local, "depth", 0))
+        existing: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if depth > 0 and existing is not None:
+            self._local.depth = depth + 1
+            return existing
+
+        conn: sqlite3.Connection | None = None
         with self._conn_lock:
-            snapshot = list(self._all_conns)
-            self._all_conns.clear()
-        self._local = threading.local()
-        for conn in snapshot:
-            try:
-                if not conn.in_transaction:
-                    conn.execute("PRAGMA optimize;")
-            except Exception:
-                pass
-            try:
-                conn.close()
-            except Exception:
-                pass
+            while self._idle_conns:
+                cand = self._idle_conns.pop()
+                if cand in self._all_conns:
+                    conn = cand
+                    break
+
+        if conn is None:
+            conn = self._open_new_conn()
+            with self._conn_lock:
+                self._all_conns.add(conn)
+
+        self._local.conn = conn
+        self._local.depth = 1
+        return conn
+
+    def _release_conn(self, conn: sqlite3.Connection) -> None:
+        depth = int(getattr(self._local, "depth", 1)) - 1
+        if depth > 0:
+            self._local.depth = depth
+            return
+
+        self._local.depth = 0
+        self._local.conn = None
+        should_close = False
+        with self._conn_lock:
+            if self._closing or len(self._idle_conns) >= _MAX_IDLE_POOL_CONNS:
+                self._all_conns.discard(conn)
+                should_close = True
+            elif conn in self._all_conns:
+                self._idle_conns.append(conn)
+            else:
+                should_close = True
+
+        if should_close:
+            self._close_single_conn(conn)
+
+    def close_all(self) -> None:
+        """Close all idle connections immediately; checked-out queries close safely on release."""
+        with self._conn_lock:
+            self._closing = True
+            idle_snapshot = list(self._idle_conns)
+            self._idle_conns.clear()
+            for conn in idle_snapshot:
+                self._all_conns.discard(conn)
+        for conn in idle_snapshot:
+            self._close_single_conn(conn)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = self._get_conn()
+        conn = self._acquire_conn()
         try:
             yield conn
         except Exception:
-            if conn.in_transaction:
-                try:
-                    conn.execute("ROLLBACK")
-                except Exception:
-                    pass
-            raise
-
-    @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
-        conn = self._get_conn()
-        nested = bool(conn.in_transaction)
-        sp_name = ""
-        if nested:
-            depth = getattr(self._local, "tx_depth", 0) + 1
-            self._local.tx_depth = depth
-            sp_name = f"na_sp_{depth}"
-            conn.execute(f"SAVEPOINT {sp_name}")
-        else:
-            self._local.tx_depth = 0
-            conn.execute("BEGIN IMMEDIATE")
-        try:
-            yield conn
-            if nested:
-                conn.execute(f"RELEASE SAVEPOINT {sp_name}")
-            elif conn.in_transaction:
-                conn.execute("COMMIT")
-        except Exception:
-            if nested:
-                try:
-                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
-                    conn.execute(f"RELEASE SAVEPOINT {sp_name}")
-                except Exception:
-                    pass
-            elif conn.in_transaction:
+            if conn.in_transaction and int(getattr(self._local, "depth", 1)) <= 1:
                 try:
                     conn.execute("ROLLBACK")
                 except Exception:
                     pass
             raise
         finally:
+            self._release_conn(conn)
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        conn = self._acquire_conn()
+        nested = bool(conn.in_transaction)
+        sp_name = ""
+        try:
             if nested:
-                self._local.tx_depth = max(0, getattr(self._local, "tx_depth", 1) - 1)
+                depth = getattr(self._local, "tx_depth", 0) + 1
+                self._local.tx_depth = depth
+                sp_name = f"na_sp_{depth}"
+                conn.execute(f"SAVEPOINT {sp_name}")
+            else:
+                self._local.tx_depth = 0
+                conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                if nested:
+                    conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                elif conn.in_transaction:
+                    conn.execute("COMMIT")
+            except Exception:
+                if nested:
+                    try:
+                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+                        conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+                    except Exception:
+                        pass
+                elif conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                raise
+            finally:
+                if nested:
+                    self._local.tx_depth = max(0, getattr(self._local, "tx_depth", 1) - 1)
+        finally:
+            self._release_conn(conn)
 
     # ------------------------------------------------------------------
     # Stats & Scope helpers
@@ -605,10 +660,10 @@ class NotebookDB:
 
     def get_document_shas_by_prefix(self, rel_path: str) -> list[str]:
         """Collect distinct SHA-256 hashes for rel_path or folder prefix rel_path/."""
-        prefix_like = f"{rel_path}/%"
+        prefix_like = f"{_escape_like(rel_path)}/%"
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT sha256 FROM documents WHERE (rel_path = ? OR rel_path LIKE ?) AND sha256 != ''",
+                "SELECT DISTINCT sha256 FROM documents WHERE (rel_path = ? OR rel_path LIKE ? ESCAPE '\\') AND sha256 != ''",
                 (rel_path, prefix_like),
             ).fetchall()
         return [str(r["sha256"]) for r in rows if r["sha256"]]
@@ -632,10 +687,10 @@ class NotebookDB:
 
     def delete_documents_by_prefix(self, rel_path: str) -> list[str]:
         """Delete exact rel_path or all child documents under folder prefix rel_path/."""
-        prefix_like = f"{rel_path}/%"
+        prefix_like = f"{_escape_like(rel_path)}/%"
         with self.transaction() as conn:
             rows = conn.execute(
-                "SELECT id FROM documents WHERE rel_path = ? OR rel_path LIKE ?",
+                "SELECT id FROM documents WHERE rel_path = ? OR rel_path LIKE ? ESCAPE '\\'",
                 (rel_path, prefix_like),
             ).fetchall()
             doc_ids = [r["id"] for r in rows]
@@ -645,18 +700,22 @@ class NotebookDB:
                 conn.execute(f"DELETE FROM documents WHERE id IN ({placeholders})", doc_ids)
                 self._resolve_wikilinks_in_conn(conn)
             conn.execute(
-                "DELETE FROM studio_artifacts WHERE rel_path = ? OR rel_path LIKE ?",
+                "DELETE FROM studio_artifacts WHERE rel_path = ? OR rel_path LIKE ? ESCAPE '\\'",
+                (rel_path, prefix_like),
+            )
+            conn.execute(
+                "UPDATE studio_artifacts SET export_rel_path = NULL WHERE export_rel_path = ? OR export_rel_path LIKE ? ESCAPE '\\'",
                 (rel_path, prefix_like),
             )
         return doc_ids
 
     def rename_paths(self, old_rel_path: str, new_rel_path: str, *, new_zone: str) -> None:
         now = utc_now_iso()
-        old_prefix = f"{old_rel_path}/"
+        old_prefix_like = f"{_escape_like(old_rel_path)}/%"
         with self.transaction() as conn:
             rows = conn.execute(
-                "SELECT id, rel_path FROM documents WHERE rel_path = ? OR rel_path LIKE ?",
-                (old_rel_path, f"{old_prefix}%"),
+                "SELECT id, rel_path FROM documents WHERE rel_path = ? OR rel_path LIKE ? ESCAPE '\\'",
+                (old_rel_path, old_prefix_like),
             ).fetchall()
             for r in rows:
                 cur_path = r["rel_path"]
@@ -675,19 +734,30 @@ class NotebookDB:
                     (updated_path, new_zone, new_name, new_ext, now, r["id"]),
                 )
             art_rows = conn.execute(
-                "SELECT id, rel_path FROM studio_artifacts WHERE rel_path = ? OR rel_path LIKE ?",
-                (old_rel_path, f"{old_prefix}%"),
+                "SELECT id, rel_path, export_rel_path FROM studio_artifacts WHERE rel_path = ? OR rel_path LIKE ? ESCAPE '\\' OR export_rel_path = ? OR export_rel_path LIKE ? ESCAPE '\\'",
+                (old_rel_path, old_prefix_like, old_rel_path, old_prefix_like),
             ).fetchall()
             for ar in art_rows:
                 cur_ap = ar["rel_path"]
                 updated_ap = (
                     new_rel_path
                     if cur_ap == old_rel_path
-                    else new_rel_path + cur_ap[len(old_rel_path):]
+                    else (
+                        new_rel_path + cur_ap[len(old_rel_path):]
+                        if cur_ap.startswith(f"{old_rel_path}/")
+                        else cur_ap
+                    )
                 )
+                cur_exp = ar["export_rel_path"]
+                updated_exp = cur_exp
+                if cur_exp:
+                    if cur_exp == old_rel_path:
+                        updated_exp = new_rel_path
+                    elif cur_exp.startswith(f"{old_rel_path}/"):
+                        updated_exp = new_rel_path + cur_exp[len(old_rel_path):]
                 conn.execute(
-                    "UPDATE studio_artifacts SET rel_path = ?, updated_at = ? WHERE id = ?",
-                    (updated_ap, now, ar["id"]),
+                    "UPDATE studio_artifacts SET rel_path = ?, export_rel_path = ?, updated_at = ? WHERE id = ?",
+                    (updated_ap, updated_exp, now, ar["id"]),
                 )
             self._resolve_wikilinks_in_conn(conn)
 
@@ -743,6 +813,21 @@ class NotebookDB:
                 (document_id,),
             ).fetchall()
         return [self._unit_row_to_dict(r) for r in rows]
+
+    def list_unit_metadata(self, document_id: str) -> list[dict[str, Any]]:
+        """Return lightweight unit metadata + 120-char prefix for low-RAM balanced sampling."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, document_id, unit_index, unit_type, page_no,
+                       heading_path, token_count, SUBSTR(content, 1, 120) AS content
+                FROM source_units
+                WHERE document_id = ?
+                ORDER BY unit_index ASC
+                """,
+                (document_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def list_tree_nodes(self, document_id: str) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -1201,6 +1286,7 @@ class NotebookDB:
         model_id: str,
         document_ids: list[str] | None = None,
         force: bool = False,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         """Return source_units in sources/notes needing embeddings for model_id."""
         params: list[Any] = []
@@ -1212,6 +1298,10 @@ class NotebookDB:
             where_clauses.append(f"u.document_id IN ({placeholders})")
             params.extend(document_ids)
 
+        limit_sql = ""
+        if limit is not None and limit > 0:
+            limit_sql = f" LIMIT {int(limit)}"
+
         if force:
             sql = f"""
                 SELECT u.*, d.name AS document_name, d.file_ext AS document_file_ext,
@@ -1219,7 +1309,7 @@ class NotebookDB:
                 FROM source_units u
                 JOIN documents d ON d.id = u.document_id
                 WHERE {' AND '.join(where_clauses)}
-                ORDER BY u.document_id ASC, u.unit_index ASC
+                ORDER BY u.document_id ASC, u.unit_index ASC{limit_sql}
             """
         else:
             sql = f"""
@@ -1229,7 +1319,7 @@ class NotebookDB:
                 JOIN documents d ON d.id = u.document_id
                 LEFT JOIN unit_embeddings e ON e.unit_id = u.id AND e.model_id = ?
                 WHERE e.unit_id IS NULL AND {' AND '.join(where_clauses)}
-                ORDER BY u.document_id ASC, u.unit_index ASC
+                ORDER BY u.document_id ASC, u.unit_index ASC{limit_sql}
             """
             params = [model_id, *params]
 

@@ -86,6 +86,15 @@ function collectBranchIds(node: MindmapNode, out: string[] = []): string[] {
   return out;
 }
 
+function findAncestorBranchIds(root: MindmapNode, targetId: string): string[] | null {
+  if (root.id === targetId) return [];
+  for (const ch of root.children) {
+    const sub = findAncestorBranchIds(ch, targetId);
+    if (sub !== null) return [root.id, ...sub];
+  }
+  return null;
+}
+
 function estimateNodeSize(node: MindmapNode, depth: number): { width: number; height: number } {
   const baseWidth = depth === 0 ? 228 : depth === 1 ? 220 : 244;
   const charsPerLine = depth === 0 ? 12 : 14;
@@ -250,6 +259,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [showOutline, setShowOutline] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const pendingFocusNodeIdRef = useRef<string | null>(null);
 
   const draggingRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
     null
@@ -464,11 +475,51 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     fitToStage(true);
   };
 
+  const handleSelectOutlineNode = (nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    if (mindmap?.root) {
+      const ancestors = findAncestorBranchIds(mindmap.root, nodeId);
+      if (ancestors && ancestors.length > 0) {
+        setCollapsedMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const aid of ancestors) {
+            if (next[aid]) {
+              next[aid] = false;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+    }
+    pendingFocusNodeIdRef.current = nodeId;
+  };
+
+  useEffect(() => {
+    const focusId = pendingFocusNodeIdRef.current;
+    if (!focusId || !layout) return;
+    const target = layout.nodes.find((n) => n.node.id === focusId);
+    if (!target) return;
+    pendingFocusNodeIdRef.current = null;
+    const stageEl = stageRef.current;
+    if (!stageEl || stageEl.clientWidth <= 40 || stageEl.clientHeight <= 40) return;
+    const curZoom = Math.max(0.75, zoomRef.current);
+    const centerX = target.x + target.width / 2;
+    const centerY = target.y + target.height / 2;
+    setSmoothViewport(true);
+    setZoom(curZoom);
+    setPan({
+      x: Math.round(stageEl.clientWidth / 2 - centerX * curZoom),
+      y: Math.round(stageEl.clientHeight / 2 - centerY * curZoom),
+    });
+  }, [layout, selectedNodeId]);
+
   const renderOutlineNode = (node: MindmapNode, depth = 0) => (
     <div key={node.id} style={{ paddingLeft: `${depth * 12}px` }} className="space-y-1">
       <button
         type="button"
-        onClick={() => setSelectedNodeId(node.id)}
+        onClick={() => handleSelectOutlineNode(node.id)}
         className={cn(
           'flex w-full items-center justify-between gap-1.5 rounded px-2 py-1 text-left text-[12.5px] transition-colors cursor-pointer',
           selectedNode?.id === node.id
@@ -492,6 +543,21 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         正在加载交互式思维导图...
+      </div>
+    );
+  }
+
+  if (!mindmap && detailQuery.isError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <AlertCircle className="h-6 w-6 text-warning" aria-hidden="true" />
+        <div className="text-[14px] font-medium text-foreground">{t('common.loadFailed')}</div>
+        <p className="max-w-sm text-[12.5px] text-muted-foreground">
+          {(detailQuery.error as Error | null)?.message || '无法加载思维导图内容'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void detailQuery.refetch()}>
+          {t('common.retry')}
+        </Button>
       </div>
     );
   }
@@ -651,6 +717,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
             if (e.button !== 0) return;
             if ((e.target as HTMLElement).closest('button, [data-mindmap-node="true"]')) return;
             setSmoothViewport(false);
+            setIsPanning(true);
             draggingRef.current = {
               startX: e.clientX,
               startY: e.clientY,
@@ -682,6 +749,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           }}
           onMouseUp={() => {
             draggingRef.current = null;
+            setIsPanning(false);
             if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
               cancelAnimationFrame(panRafRef.current);
               panRafRef.current = null;
@@ -693,6 +761,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
           }}
           onMouseLeave={() => {
             draggingRef.current = null;
+            setIsPanning(false);
             if (panRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
               cancelAnimationFrame(panRafRef.current);
               panRafRef.current = null;
@@ -719,7 +788,7 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                 transition: smoothViewport
                   ? 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)'
                   : 'none',
-                willChange: 'transform',
+                willChange: isPanning || smoothViewport ? 'transform' : undefined,
               }}
             >
               {/* Bezier Connector Layer */}

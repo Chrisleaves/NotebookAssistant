@@ -94,6 +94,7 @@ def build_packed_context_from_units(
     selected_units: list[dict[str, Any]],
     grounding_mode: str,
     include_scanned_page_placeholders: bool = False,
+    attached_scanned_pages: set[tuple[str, int]] | None = None,
     page_headings: dict[tuple[str, int], str] | None = None,
     doc_outlines: dict[str, str] | None = None,
 ) -> PackedContext:
@@ -197,6 +198,11 @@ def build_packed_context_from_units(
             file_ext = str(doc.get("file_ext") or "")
             for raw_p in doc.get("scanned_pages") or []:
                 page_no = max(1, int(raw_p))
+                if (
+                    attached_scanned_pages is not None
+                    and (doc_id, page_no) not in attached_scanned_pages
+                ):
+                    continue
                 scoped_anchor = format_page_anchor(ord_num, page_no, file_ext)
                 if scoped_anchor in exposed_anchors:
                     continue
@@ -265,6 +271,7 @@ def pack_scoped_context(
     zero_loss_token_limit: int = 48000,
     pre_ranked_hits: list[dict[str, Any]] | None = None,
     include_scanned_page_placeholders: bool = False,
+    attached_scanned_pages: set[tuple[str, int]] | None = None,
 ) -> PackedContext:
     """Pack only units belonging to scoped_source_ids into a page-aggregated prompt context."""
     doc_map = db.get_documents_by_ids(scoped_source_ids)
@@ -336,6 +343,7 @@ def pack_scoped_context(
         selected_units=selected_units,
         grounding_mode=mode,
         include_scanned_page_placeholders=include_scanned_page_placeholders,
+        attached_scanned_pages=attached_scanned_pages,
         page_headings=page_headings,
         doc_outlines=doc_outlines,
     )

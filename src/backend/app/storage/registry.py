@@ -7,8 +7,9 @@ import json
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from app.config import DEFAULT_WORKSPACE_DIR, PROJECT_ROOT
 from app.core.envelope import AppError, ErrorCode, generate_id, utc_now_iso
@@ -259,6 +260,24 @@ class WorkspaceManager:
     def _get_db_for_root(self, nb_root: Path) -> NotebookDB:
         return self.get_db_for_root(nb_root)
 
+    @contextmanager
+    def borrow_db_no_evict(self, nb_root: Path) -> Iterator[NotebookDB | None]:
+        """Use cached NotebookDB if already open; otherwise open a short-lived DB without evicting LRU."""
+        resolved = nb_root.resolve()
+        with self._lock:
+            cached = self._db_cache.get(resolved)
+        if cached is not None:
+            yield cached
+            return
+        temp_db = NotebookDB(resolved)
+        if not temp_db.db_path.exists():
+            yield None
+            return
+        try:
+            yield temp_db
+        finally:
+            temp_db.close_all()
+
     def close_notebook_db(self, nb_root: Path) -> None:
         """Close and evict pooled SQLite connections for a single notebook root."""
         resolved = nb_root.resolve()
@@ -354,90 +373,91 @@ class WorkspaceManager:
         }
 
     def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
-        raw = self.get_settings_raw()
-
-        if "workspace_root" in patch and patch["workspace_root"]:
-            ws_str = str(patch["workspace_root"]).strip()
-            candidate = Path(ws_str)
-            if not candidate.is_absolute():
-                candidate = (PROJECT_ROOT / candidate).resolve()
-            else:
-                candidate = candidate.resolve()
-            if candidate != self.workspace_root:
-                self.close_all_dbs()
-                self._settings_cache = None
-                self._registry_cache = None
-                self._initialized_root = None
-            self.workspace_root = candidate
-            self.ensure_initialized()
+        with self._lock:
             raw = self.get_settings_raw()
-            raw["workspace_root"] = _display_workspace_path(self.workspace_root)
 
-        if "theme" in patch and patch["theme"] is not None:
-            raw["theme"] = patch["theme"]
+            if "workspace_root" in patch and patch["workspace_root"]:
+                ws_str = str(patch["workspace_root"]).strip()
+                candidate = Path(ws_str)
+                if not candidate.is_absolute():
+                    candidate = (PROJECT_ROOT / candidate).resolve()
+                else:
+                    candidate = candidate.resolve()
+                if candidate != self.workspace_root:
+                    self.close_all_dbs()
+                    self._settings_cache = None
+                    self._registry_cache = None
+                    self._initialized_root = None
+                self.workspace_root = candidate
+                self.ensure_initialized()
+                raw = self.get_settings_raw()
+                raw["workspace_root"] = _display_workspace_path(self.workspace_root)
 
-        if "font_scale" in patch and patch["font_scale"] is not None:
-            fs = str(patch["font_scale"]).strip()
-            if fs not in VALID_FONT_SCALES:
-                raise AppError(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"无效的字号档位 font_scale: {fs}（仅支持 standard / comfortable / large）",
-                    status_code=400,
-                )
-            raw["font_scale"] = fs
+            if "theme" in patch and patch["theme"] is not None:
+                raw["theme"] = patch["theme"]
 
-        if "font_family" in patch and patch["font_family"] is not None:
-            ff = str(patch["font_family"]).strip()
-            if ff not in VALID_FONT_FAMILIES:
-                raise AppError(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"无效的界面字体 font_family: {ff}",
-                    status_code=400,
-                )
-            raw["font_family"] = ff
-
-        if "language" in patch and patch["language"] is not None:
-            lang = str(patch["language"]).strip()
-            if lang not in VALID_LANGUAGES:
-                raise AppError(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"无效的界面语言 language: {lang}（仅支持 zh-CN / zh-TW / en / ja）",
-                    status_code=400,
-                )
-            raw["language"] = lang
-
-        if "grounding_defaults" in patch and patch["grounding_defaults"] is not None:
-            raw["grounding_defaults"].update(patch["grounding_defaults"])
-
-        if "model_slots" in patch and patch["model_slots"] is not None:
-            raw["model_slots"].update(patch["model_slots"])
-
-        if "providers" in patch and patch["providers"] is not None:
-            existing_by_id = {p["id"]: p for p in raw["providers"]}
-            updated_providers: list[dict[str, Any]] = []
-            for p in patch["providers"]:
-                if "api_key" in p:
+            if "font_scale" in patch and patch["font_scale"] is not None:
+                fs = str(patch["font_scale"]).strip()
+                if fs not in VALID_FONT_SCALES:
                     raise AppError(
                         ErrorCode.VALIDATION_ERROR,
-                        "禁止通过 /settings 接口明文传输 api_key，请使用 /providers/{id}/secret",
+                        f"无效的字号档位 font_scale: {fs}（仅支持 standard / comfortable / large）",
                         status_code=400,
                     )
-                pid = p["id"]
-                prev = existing_by_id.get(pid, {})
-                updated_providers.append(
-                    {
-                        "id": pid,
-                        "name": p["name"],
-                        "protocol": p.get("protocol", "openai_compatible"),
-                        "base_url": p["base_url"].rstrip("/"),
-                        "models": list(p.get("models") or []),
-                        "masked_key": prev.get("masked_key"),
-                        "builtin": bool(prev.get("builtin", p.get("builtin", False))),
-                    }
-                )
-            raw["providers"] = updated_providers
+                raw["font_scale"] = fs
 
-        self._write_settings(raw)
+            if "font_family" in patch and patch["font_family"] is not None:
+                ff = str(patch["font_family"]).strip()
+                if ff not in VALID_FONT_FAMILIES:
+                    raise AppError(
+                        ErrorCode.VALIDATION_ERROR,
+                        f"无效的界面字体 font_family: {ff}",
+                        status_code=400,
+                    )
+                raw["font_family"] = ff
+
+            if "language" in patch and patch["language"] is not None:
+                lang = str(patch["language"]).strip()
+                if lang not in VALID_LANGUAGES:
+                    raise AppError(
+                        ErrorCode.VALIDATION_ERROR,
+                        f"无效的界面语言 language: {lang}（仅支持 zh-CN / zh-TW / en / ja）",
+                        status_code=400,
+                    )
+                raw["language"] = lang
+
+            if "grounding_defaults" in patch and patch["grounding_defaults"] is not None:
+                raw["grounding_defaults"].update(patch["grounding_defaults"])
+
+            if "model_slots" in patch and patch["model_slots"] is not None:
+                raw["model_slots"].update(patch["model_slots"])
+
+            if "providers" in patch and patch["providers"] is not None:
+                existing_by_id = {p["id"]: p for p in raw["providers"]}
+                updated_providers: list[dict[str, Any]] = []
+                for p in patch["providers"]:
+                    if "api_key" in p:
+                        raise AppError(
+                            ErrorCode.VALIDATION_ERROR,
+                            "禁止通过 /settings 接口明文传输 api_key，请使用 /providers/{id}/secret",
+                            status_code=400,
+                        )
+                    pid = p["id"]
+                    prev = existing_by_id.get(pid, {})
+                    updated_providers.append(
+                        {
+                            "id": pid,
+                            "name": p["name"],
+                            "protocol": p.get("protocol", "openai_compatible"),
+                            "base_url": p["base_url"].rstrip("/"),
+                            "models": list(p.get("models") or []),
+                            "masked_key": prev.get("masked_key"),
+                            "builtin": bool(prev.get("builtin", p.get("builtin", False))),
+                        }
+                    )
+                raw["providers"] = updated_providers
+
+            self._write_settings(raw)
         return self.get_settings_view()
 
     def get_provider(self, provider_id: str) -> dict[str, Any] | None:
@@ -448,36 +468,28 @@ class WorkspaceManager:
         return None
 
     def update_provider_models(self, provider_id: str, models: list[str]) -> list[str]:
-        raw = self.get_settings_raw()
-        provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
-        if provider is None:
-            raise AppError(
-                ErrorCode.PROVIDER_NOT_CONFIGURED,
-                f"未找到模型厂商配置: {provider_id}",
-                status_code=400,
-                details={"provider_id": provider_id},
-            )
-        deduped: list[str] = []
-        seen: set[str] = set()
-        for m in models:
-            cleaned = str(m).strip()
-            if cleaned and cleaned not in seen:
-                seen.add(cleaned)
-                deduped.append(cleaned)
-        provider["models"] = deduped
-        self._write_settings(raw)
-        return deduped
+        with self._lock:
+            raw = self.get_settings_raw()
+            provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
+            if provider is None:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"未找到模型厂商配置: {provider_id}",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            deduped: list[str] = []
+            seen: set[str] = set()
+            for m in models:
+                cleaned = str(m).strip()
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    deduped.append(cleaned)
+            provider["models"] = deduped
+            self._write_settings(raw)
+            return deduped
 
     def set_provider_secret(self, provider_id: str, api_key: str) -> dict[str, Any]:
-        raw = self.get_settings_raw()
-        provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
-        if provider is None:
-            raise AppError(
-                ErrorCode.PROVIDER_NOT_CONFIGURED,
-                f"未找到模型厂商配置: {provider_id}",
-                status_code=400,
-                details={"provider_id": provider_id},
-            )
         cleaned = api_key.strip()
         if not cleaned:
             raise AppError(
@@ -486,9 +498,19 @@ class WorkspaceManager:
                 status_code=400,
                 details={"provider_id": provider_id},
             )
-        masked = self.secret_store.set_provider_key(provider_id, cleaned)
-        provider["masked_key"] = masked
-        self._write_settings(raw)
+        with self._lock:
+            raw = self.get_settings_raw()
+            provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
+            if provider is None:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"未找到模型厂商配置: {provider_id}",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            masked = self.secret_store.set_provider_key(provider_id, cleaned)
+            provider["masked_key"] = masked
+            self._write_settings(raw)
         return {
             "provider_id": provider_id,
             "has_api_key": True,
@@ -496,18 +518,19 @@ class WorkspaceManager:
         }
 
     def delete_provider_secret(self, provider_id: str) -> dict[str, Any]:
-        raw = self.get_settings_raw()
-        provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
-        if provider is None:
-            raise AppError(
-                ErrorCode.PROVIDER_NOT_CONFIGURED,
-                f"未找到模型厂商配置: {provider_id}",
-                status_code=400,
-                details={"provider_id": provider_id},
-            )
-        self.secret_store.delete_provider_key(provider_id)
-        provider["masked_key"] = None
-        self._write_settings(raw)
+        with self._lock:
+            raw = self.get_settings_raw()
+            provider = next((p for p in raw["providers"] if p["id"] == provider_id), None)
+            if provider is None:
+                raise AppError(
+                    ErrorCode.PROVIDER_NOT_CONFIGURED,
+                    f"未找到模型厂商配置: {provider_id}",
+                    status_code=400,
+                    details={"provider_id": provider_id},
+                )
+            self.secret_store.delete_provider_key(provider_id)
+            provider["masked_key"] = None
+            self._write_settings(raw)
         return {
             "provider_id": provider_id,
             "has_api_key": False,
@@ -657,87 +680,88 @@ class WorkspaceManager:
             raise AppError(ErrorCode.VALIDATION_ERROR, "Notebook 标题不能为空", status_code=400)
         cover_image = _sanitize_cover_image(cover_image)
 
-        registry = self._read_registry()
-        existing_nbs = registry.get("notebooks", [])
+        with self._lock:
+            registry = self._read_registry()
+            existing_nbs = registry.get("notebooks", [])
 
-        for existing in existing_nbs:
-            if existing["title"].strip().lower() == cleaned_title.lower():
-                raise AppError(
-                    ErrorCode.NOTEBOOK_ALREADY_EXISTS,
-                    f"已存在同名 Notebook: {cleaned_title}",
-                    status_code=409,
-                    details={"title": cleaned_title},
-                )
-
-        nb_id = generate_id("nb")
-        now = utc_now_iso()
-
-        if mount_path:
-            mount_dir = Path(mount_path).expanduser().resolve()
-            if not mount_dir.exists() or not mount_dir.is_dir():
-                raise AppError(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"挂载目录不存在或不是文件夹: {mount_path}",
-                    status_code=400,
-                    details={"mount_path": mount_path},
-                )
             for existing in existing_nbs:
-                if self.resolve_notebook_root(existing) == mount_dir:
+                if existing["title"].strip().lower() == cleaned_title.lower():
                     raise AppError(
                         ErrorCode.NOTEBOOK_ALREADY_EXISTS,
-                        f"该本地目录已挂载为 Notebook: {existing['title']}",
+                        f"已存在同名 Notebook: {cleaned_title}",
                         status_code=409,
-                        details={"mount_path": mount_dir.as_posix()},
+                        details={"title": cleaned_title},
                     )
-            storage_mode = "mounted"
-            root_path_str = mount_dir.as_posix()
-            nb_root = mount_dir
-        else:
-            storage_mode = "managed"
-            root_path_str = f"notebooks/{nb_id}"
-            nb_root = (self.workspace_root / root_path_str).resolve()
-            for sub in (
-                "sources",
-                "notes",
-                "studio/reports",
-                "studio/decks",
-                "studio/cards",
-            ):
-                (nb_root / sub).mkdir(parents=True, exist_ok=True)
 
-        # Initialize .notebook metadata & cache dirs
-        (nb_root / ".notebook" / "cache" / "vision_pages").mkdir(parents=True, exist_ok=True)
-        (nb_root / ".notebook" / "cache" / "exports_tmp").mkdir(parents=True, exist_ok=True)
-        atomic_write_json(
-            nb_root / ".notebook" / "meta.json",
-            {
-                "notebook_id": nb_id,
-                "schema_version": 1,
-                "last_opened_at": now,
-            },
-        )
+            nb_id = generate_id("nb")
+            now = utc_now_iso()
 
-        db = self._get_db_for_root(nb_root)
-        db.initialize()
+            if mount_path:
+                mount_dir = Path(mount_path).expanduser().resolve()
+                if not mount_dir.exists() or not mount_dir.is_dir():
+                    raise AppError(
+                        ErrorCode.VALIDATION_ERROR,
+                        f"挂载目录不存在或不是文件夹: {mount_path}",
+                        status_code=400,
+                        details={"mount_path": mount_path},
+                    )
+                for existing in existing_nbs:
+                    if self.resolve_notebook_root(existing) == mount_dir:
+                        raise AppError(
+                            ErrorCode.NOTEBOOK_ALREADY_EXISTS,
+                            f"该本地目录已挂载为 Notebook: {existing['title']}",
+                            status_code=409,
+                            details={"mount_path": mount_dir.as_posix()},
+                        )
+                storage_mode = "mounted"
+                root_path_str = mount_dir.as_posix()
+                nb_root = mount_dir
+            else:
+                storage_mode = "managed"
+                root_path_str = f"notebooks/{nb_id}"
+                nb_root = (self.workspace_root / root_path_str).resolve()
+                for sub in (
+                    "sources",
+                    "notes",
+                    "studio/reports",
+                    "studio/decks",
+                    "studio/cards",
+                ):
+                    (nb_root / sub).mkdir(parents=True, exist_ok=True)
 
-        entry = {
-            "id": nb_id,
-            "title": cleaned_title,
-            "description": description,
-            "icon": icon,
-            "accent_color": accent_color,
-            "cover_image": cover_image,
-            "tags": list(tags or []),
-            "pinned": False,
-            "archived": False,
-            "storage_mode": storage_mode,
-            "root_path": root_path_str,
-            "created_at": now,
-            "updated_at": now,
-        }
-        existing_nbs.append(entry)
-        registry["notebooks"] = existing_nbs
-        self._write_registry(registry)
+            # Initialize .notebook metadata & cache dirs
+            (nb_root / ".notebook" / "cache" / "vision_pages").mkdir(parents=True, exist_ok=True)
+            (nb_root / ".notebook" / "cache" / "exports_tmp").mkdir(parents=True, exist_ok=True)
+            atomic_write_json(
+                nb_root / ".notebook" / "meta.json",
+                {
+                    "notebook_id": nb_id,
+                    "schema_version": 1,
+                    "last_opened_at": now,
+                },
+            )
+
+            db = self._get_db_for_root(nb_root)
+            db.initialize()
+
+            entry = {
+                "id": nb_id,
+                "title": cleaned_title,
+                "description": description,
+                "icon": icon,
+                "accent_color": accent_color,
+                "cover_image": cover_image,
+                "tags": list(tags or []),
+                "pinned": False,
+                "archived": False,
+                "storage_mode": storage_mode,
+                "root_path": root_path_str,
+                "created_at": now,
+                "updated_at": now,
+            }
+            existing_nbs.append(entry)
+            registry["notebooks"] = existing_nbs
+            self._write_registry(registry)
 
         return self._enrich_notebook_card(entry), nb_root, db
 
@@ -772,62 +796,66 @@ class WorkspaceManager:
         return card
 
     def update_notebook(self, notebook_id: str, patch: dict[str, Any]) -> dict[str, Any]:
-        registry = self._read_registry()
-        notebooks = registry.get("notebooks", [])
-        target = next((n for n in notebooks if n["id"] == notebook_id), None)
-        if target is None:
-            raise AppError(
-                ErrorCode.NOTEBOOK_NOT_FOUND,
-                f"未找到 Notebook: {notebook_id}",
-                status_code=404,
-                details={"notebook_id": notebook_id},
-            )
+        with self._lock:
+            registry = self._read_registry()
+            notebooks = registry.get("notebooks", [])
+            target = next((n for n in notebooks if n["id"] == notebook_id), None)
+            if target is None:
+                raise AppError(
+                    ErrorCode.NOTEBOOK_NOT_FOUND,
+                    f"未找到 Notebook: {notebook_id}",
+                    status_code=404,
+                    details={"notebook_id": notebook_id},
+                )
 
-        if "title" in patch and patch["title"] is not None:
-            new_title = str(patch["title"]).strip()
-            if not new_title:
-                raise AppError(ErrorCode.VALIDATION_ERROR, "Notebook 标题不能为空", status_code=400)
-            for other in notebooks:
-                if other["id"] != notebook_id and other["title"].strip().lower() == new_title.lower():
-                    raise AppError(
-                        ErrorCode.NOTEBOOK_ALREADY_EXISTS,
-                        f"已存在同名 Notebook: {new_title}",
-                        status_code=409,
-                    )
-            target["title"] = new_title
+            if "title" in patch and patch["title"] is not None:
+                new_title = str(patch["title"]).strip()
+                if not new_title:
+                    raise AppError(ErrorCode.VALIDATION_ERROR, "Notebook 标题不能为空", status_code=400)
+                for other in notebooks:
+                    if other["id"] != notebook_id and other["title"].strip().lower() == new_title.lower():
+                        raise AppError(
+                            ErrorCode.NOTEBOOK_ALREADY_EXISTS,
+                            f"已存在同名 Notebook: {new_title}",
+                            status_code=409,
+                        )
+                target["title"] = new_title
 
-        for field in ("description", "icon", "accent_color", "tags", "pinned", "archived"):
-            if field in patch and patch[field] is not None:
-                target[field] = patch[field]
-        if "cover_image" in patch:
-            target["cover_image"] = _sanitize_cover_image(patch["cover_image"])
+            for field in ("description", "icon", "accent_color", "tags", "pinned", "archived"):
+                if field in patch and patch[field] is not None:
+                    target[field] = patch[field]
+            if "cover_image" in patch:
+                target["cover_image"] = _sanitize_cover_image(patch["cover_image"])
 
-        target["updated_at"] = utc_now_iso()
-        self._write_registry(registry)
+            target["updated_at"] = utc_now_iso()
+            self._write_registry(registry)
         return self._enrich_notebook_card(target)
 
     def touch_notebook(self, notebook_id: str) -> None:
-        registry = self._read_registry()
-        for nb in registry.get("notebooks", []):
-            if nb["id"] == notebook_id:
-                nb["updated_at"] = utc_now_iso()
-                self._write_registry(registry)
-                return
+        with self._lock:
+            registry = self._read_registry()
+            for nb in registry.get("notebooks", []):
+                if nb["id"] == notebook_id:
+                    nb["updated_at"] = utc_now_iso()
+                    self._write_registry(registry)
+                    return
 
     def delete_notebook(self, notebook_id: str, *, delete_files: bool = False) -> dict[str, Any]:
-        registry = self._read_registry()
-        notebooks = registry.get("notebooks", [])
-        target = next((n for n in notebooks if n["id"] == notebook_id), None)
-        if target is None:
-            raise AppError(
-                ErrorCode.NOTEBOOK_NOT_FOUND,
-                f"未找到 Notebook: {notebook_id}",
-                status_code=404,
-                details={"notebook_id": notebook_id},
-            )
+        with self._lock:
+            registry = self._read_registry()
+            notebooks = registry.get("notebooks", [])
+            target = next((n for n in notebooks if n["id"] == notebook_id), None)
+            if target is None:
+                raise AppError(
+                    ErrorCode.NOTEBOOK_NOT_FOUND,
+                    f"未找到 Notebook: {notebook_id}",
+                    status_code=404,
+                    details={"notebook_id": notebook_id},
+                )
 
-        registry["notebooks"] = [n for n in notebooks if n["id"] != notebook_id]
-        self._write_registry(registry)
+            registry["notebooks"] = [n for n in notebooks if n["id"] != notebook_id]
+            self._write_registry(registry)
+            self._last_opened_write_ts.pop(notebook_id, None)
 
         files_deleted = False
         nb_root = self.resolve_notebook_root(target)

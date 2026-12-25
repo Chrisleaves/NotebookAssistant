@@ -229,7 +229,7 @@ export const ChatComposer = React.memo(function ChatComposer({
               data-testid="chat-model-switcher-menu"
               data-state={menuOpen ? 'open' : 'closed'}
               className={cn(
-                'absolute bottom-full left-0 z-40 mb-1.5 w-64 max-w-[calc(100vw-2rem)] origin-bottom-left overflow-hidden rounded-xl border border-border bg-elevated/98 shadow-popover backdrop-blur-md transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'absolute bottom-full left-0 z-40 mb-1.5 w-[min(16rem,calc(100vw-2rem))] max-w-full origin-bottom-left overflow-hidden rounded-xl border border-border bg-elevated/98 shadow-popover backdrop-blur-md transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
                 menuOpen
                   ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
                   : 'opacity-0 translate-y-2 scale-[0.96] pointer-events-none'

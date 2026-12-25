@@ -212,9 +212,9 @@ export const FONT_FAMILY_OPTIONS: readonly FontFamilyOption[] = [
       en: 'Warm Notes Aa',
       ja: 'やさしい手記 Aa',
     },
-    cssStack: "'LXGW WenKai', 'Kaiti SC', 'KaiTi', 'STKaiti', Georgia, serif",
+    cssStack: "'LXGW WenKai TC', 'LXGW WenKai', 'Kaiti SC', 'KaiTi', 'STKaiti', Georgia, serif",
     googleFontsUrl:
-      'https://fonts.googleapis.com/css2?family=LXGW+WenKai:wght@400;700&display=swap',
+      'https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&display=swap',
     isGoogleFont: true,
   },
   {
@@ -287,14 +287,14 @@ export function getFontFamilyOption(id: FontFamilyId): FontFamilyOption {
   return FONT_MAP[id] ?? FONT_MAP[DEFAULT_FONT_FAMILY];
 }
 
-function injectStylesheetOnce(linkId: string, href: string): void {
+function injectStylesheetOnce(linkId: string, href: string, kind: 'active' | 'preview' = 'active'): void {
   if (typeof document === 'undefined') return;
   if (document.getElementById(linkId)) return;
   const link = document.createElement('link');
   link.id = linkId;
   link.rel = 'stylesheet';
   link.href = href;
-  link.crossOrigin = 'anonymous';
+  link.dataset.naGfontKind = kind;
   document.head.appendChild(link);
 }
 
@@ -306,29 +306,53 @@ export function ensureGoogleFontLoaded(id: FontFamilyId, language: LanguageCode 
   if (typeof document === 'undefined') return;
   const opt = getFontFamilyOption(id);
   if (opt.googleFontsUrl) {
-    injectStylesheetOnce(`na-gfont-${opt.id}`, opt.googleFontsUrl);
+    injectStylesheetOnce(`na-gfont-${opt.id}`, opt.googleFontsUrl, 'active');
   }
   const localeUrl = opt.googleFontsByLocale?.[language];
   if (localeUrl) {
-    injectStylesheetOnce(`na-gfont-${opt.id}-${language}`, localeUrl);
+    injectStylesheetOnce(`na-gfont-${opt.id}-${language}`, localeUrl, 'active');
   }
 }
 
 /**
- * Preload Google Fonts stylesheets for the Settings preview grid when modal opens.
+ * Preload tiny character-subset Google Fonts stylesheets for the Settings preview grid,
+ * returning a cleanup callback that removes preview-only <link> nodes on modal close.
  */
-export function preloadGoogleFontPreviews(language: LanguageCode = 'zh-CN'): void {
-  if (typeof document === 'undefined') return;
+export function preloadGoogleFontPreviews(language: LanguageCode = 'zh-CN'): () => void {
+  if (typeof document === 'undefined') return () => {};
+  const injectedIds: string[] = [];
   for (const opt of FONT_FAMILY_OPTIONS) {
-    if (opt.googleFontsUrl) {
-      ensureGoogleFontLoaded(opt.id, language);
+    const baseHref = opt.googleFontsByLocale?.[language] ?? opt.googleFontsUrl;
+    if (!baseHref) continue;
+    const rawSample = `${opt.labels[language] ?? ''}${opt.samples[language] ?? ''}`;
+    const uniqueChars = Array.from(new Set(rawSample.replace(/\s+/g, ''))).join('');
+    const previewHref = uniqueChars
+      ? `${baseHref}${baseHref.includes('?') ? '&' : '?'}text=${encodeURIComponent(uniqueChars)}`
+      : baseHref;
+    const linkId = `na-gfont-preview-${opt.id}-${language}`;
+    if (!document.getElementById(linkId)) {
+      injectStylesheetOnce(linkId, previewHref, 'preview');
+      injectedIds.push(linkId);
     }
   }
+  return () => {
+    for (const id of injectedIds) {
+      document.getElementById(id)?.remove();
+    }
+  };
 }
 
 export function applyFontFamilyToDom(fontFamily: FontFamilyId, language: LanguageCode = 'zh-CN'): void {
   if (typeof document === 'undefined') return;
   const opt = getFontFamilyOption(fontFamily);
+  // Evict previously active Google Font stylesheets so switching CJK fonts does not accumulate 20-60 MB in RAM
+  const keepIds = new Set<string>([`na-gfont-${opt.id}`, `na-gfont-${opt.id}-${language}`]);
+  const existingLinks = document.querySelectorAll<HTMLLinkElement>('link[data-na-gfont-kind="active"]');
+  existingLinks.forEach((el) => {
+    if (!keepIds.has(el.id)) {
+      el.remove();
+    }
+  });
   ensureGoogleFontLoaded(opt.id, language);
   document.documentElement.setAttribute('data-font-family', opt.id);
   document.documentElement.style.setProperty('--font-sans', opt.cssStack);

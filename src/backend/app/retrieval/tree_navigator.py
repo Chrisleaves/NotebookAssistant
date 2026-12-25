@@ -278,17 +278,22 @@ async def navigate_scoped_trees(
         used_tokens += u_tok
         return True
 
-    def _add_page_units_prioritized(page_units: list[dict[str, Any]]) -> None:
+    def _add_page_units_prioritized(
+        page_units: list[dict[str, Any]],
+        *,
+        body_cap: int | None = None,
+    ) -> None:
         """Add slide/body units before verbose speaker notes so notes never starve multi-doc slides."""
         body = [u for u in page_units if u.get("unit_type") != "slide_notes"]
         notes = [u for u in page_units if u.get("unit_type") == "slide_notes"]
         for u in body:
-            _add_unit(u)
+            _add_unit(u, max_budget=body_cap)
         # In multi-doc mode, keep 35% of budget reserved for body coverage across all scoped docs
         notes_cap = int(token_budget * 0.65) if len(docs) > 1 else token_budget
         for u in notes:
             _add_unit(u, max_budget=notes_cap)
 
+    initial_body_cap = int(token_budget * 0.80) if len(docs) > 1 else token_budget
     max_reads = min(12, max(4, len(docs)))
 
     # Step 1: Serialize scoped document chapter trees & perform initial FTS5 probe
@@ -426,7 +431,7 @@ async def navigate_scoped_trees(
                     p_end,
                     source_ordinal=doc_ordinal[req.document_id],
                 )
-                _add_page_units_prioritized(page_units)
+                _add_page_units_prioritized(page_units, body_cap=initial_body_cap)
                 for u in page_units:
                     if u.get("unit_type") != "slide_notes" and len(round_snippets) < 12:
                         round_snippets.append(
@@ -493,7 +498,7 @@ async def navigate_scoped_trees(
                 p_end,
                 source_ordinal=doc_ordinal[doc_id],
             )
-            _add_page_units_prioritized(page_units)
+            _add_page_units_prioritized(page_units, body_cap=initial_body_cap)
             selected_ranges.append(
                 {
                     "document_id": doc_id,
@@ -517,7 +522,7 @@ async def navigate_scoped_trees(
         body_hits = [h for h in fts_hits if h.get("unit_type") != "slide_notes"]
         note_hits = [h for h in fts_hits if h.get("unit_type") == "slide_notes"]
         for hit in body_hits:
-            _add_unit(hit)
+            _add_unit(hit, max_budget=initial_body_cap)
             hit_pages_by_doc.setdefault(hit["document_id"], set()).add(int(hit["page_no"]))
         notes_cap = int(token_budget * 0.65) if len(docs) > 1 else token_budget
         for hit in note_hits:
@@ -528,7 +533,7 @@ async def navigate_scoped_trees(
                 page_units = read_scoped_source_pages(
                     db, valid_ids, doc_id, p, p, source_ordinal=doc_ordinal[doc_id]
                 )
-                _add_page_units_prioritized(page_units)
+                _add_page_units_prioritized(page_units, body_cap=initial_body_cap)
 
     # Multi-document balanced coverage pass:
     # Ensure every scoped document with text gets core non-boilerplate body coverage
@@ -561,16 +566,15 @@ async def navigate_scoped_trees(
                 if used_tokens >= token_budget:
                     break
                 doc_id = d["id"]
-                all_doc_units = db.list_units(doc_id)
-                body_units = [u for u in all_doc_units if u.get("unit_type") != "slide_notes"]
-                if not body_units:
-                    body_units = all_doc_units
-                non_boiler = [u for u in body_units if not _is_boilerplate_unit(u)]
-                candidates = non_boiler if non_boiler else body_units
+                all_doc_meta = db.list_unit_metadata(doc_id)
+                body_meta = [u for u in all_doc_meta if u.get("unit_type") != "slide_notes"]
+                if not body_meta:
+                    body_meta = all_doc_meta
+                non_boiler = [u for u in body_meta if not _is_boilerplate_unit(u)]
+                candidates = non_boiler if non_boiler else body_meta
                 if not candidates:
                     continue
 
-                # Sample evenly across the document: opening slides + evenly spaced core slides
                 total_c = len(candidates)
                 selected_indices: list[int] = []
                 for i in range(min(3, total_c)):
@@ -583,24 +587,40 @@ async def navigate_scoped_trees(
                         if idx_int not in selected_indices:
                             selected_indices.append(idx_int)
                         pos += step
-                    # Fill remaining slides in order if budget allows (e.g., compact slide decks)
                     for i in range(total_c):
                         if i not in selected_indices:
                             selected_indices.append(i)
 
-                doc_added_tok = 0
-                doc_added_any = False
+                planned_ids: list[str] = []
+                doc_planned_tok = 0
                 for idx_c in selected_indices:
-                    u = candidates[idx_c]
-                    if u["id"] in picked_units:
+                    meta_u = candidates[idx_c]
+                    if meta_u["id"] in picked_units:
                         continue
-                    u_tok = int(u.get("token_count") or 0)
-                    if doc_added_any and doc_added_tok + u_tok > per_doc_budget:
+                    u_tok = int(meta_u.get("token_count") or 0)
+                    if planned_ids and doc_planned_tok + u_tok > per_doc_budget:
                         continue
-                    if not _add_unit(u):
+                    if used_tokens + doc_planned_tok + u_tok > token_budget and (
+                        picked_units or planned_ids
+                    ):
+                        if token_budget - (used_tokens + doc_planned_tok) < 64:
+                            break
+                        continue
+                    planned_ids.append(meta_u["id"])
+                    doc_planned_tok += u_tok
+
+                if not planned_ids:
+                    continue
+                hydrated_map = db.list_units_by_ids(planned_ids)
+                doc_added_any = False
+                for uid in planned_ids:
+                    full_u = hydrated_map.get(uid)
+                    if full_u is None:
+                        continue
+                    if _add_unit(full_u):
+                        doc_added_any = True
+                    elif token_budget - used_tokens < 64:
                         break
-                    doc_added_tok += u_tok
-                    doc_added_any = True
                 if doc_added_any:
                     balanced_count += 1
 

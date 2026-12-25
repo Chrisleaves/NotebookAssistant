@@ -181,7 +181,7 @@ export const TreeNodeRow = memo(function TreeNodeRow({
                 className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent"
                 title={
                   file.file_ext === '.pptx'
-                    ? '正在解析并由内置引擎预渲染幻灯片...'
+                    ? '正在解析并渲染幻灯片预览...'
                     : '正在解析索引...'
                 }
               >

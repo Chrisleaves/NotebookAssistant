@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,6 +23,7 @@ class JobRecord:
     result: dict[str, Any] | None = None
     created_at: str = field(default_factory=utc_now_iso)
     updated_at: str = field(default_factory=utc_now_iso)
+    updated_mono: float = field(default_factory=time.monotonic)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +52,7 @@ class JobEventBus:
     """Tracks background jobs and broadcasts SSE events scoped by notebook_id (thread-safe)."""
 
     MAX_STORED_JOBS = 256
+    STALE_RUNNING_TTL_SEC = 24 * 3600.0
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -59,13 +62,16 @@ class JobEventBus:
         ] = defaultdict(dict)
 
     def _prune_completed_locked(self) -> None:
-        """Evict oldest finished jobs when total entries exceed MAX_STORED_JOBS."""
+        """Evict oldest finished jobs (and stale running jobs >24h) when exceeding MAX_STORED_JOBS."""
         if len(self._jobs) <= self.MAX_STORED_JOBS:
             return
         to_remove: list[str] = []
         excess = len(self._jobs) - self.MAX_STORED_JOBS
+        now_mono = time.monotonic()
         for jid, rec in self._jobs.items():
-            if rec.status not in ("queued", "running"):
+            if rec.status not in ("queued", "running") or (
+                now_mono - rec.updated_mono > self.STALE_RUNNING_TTL_SEC
+            ):
                 to_remove.append(jid)
                 if len(to_remove) >= excess:
                     break
@@ -108,6 +114,7 @@ class JobEventBus:
             if result is not None:
                 record.result = result
             record.updated_at = utc_now_iso()
+            record.updated_mono = time.monotonic()
             self._prune_completed_locked()
             return record
 

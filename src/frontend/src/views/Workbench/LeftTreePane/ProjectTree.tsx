@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -100,6 +100,8 @@ export const ProjectTree = memo(function ProjectTree({
   >(null);
   const [promptValue, setPromptValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<TreeNode | null>(null);
+  const [dialogSubmitting, setDialogSubmitting] = useState(false);
+  const scopeSeqRef = useRef(0);
 
   const allSourceFiles = useMemo(
     () => (tree ? collectSourceFiles(tree.zones.sources) : []),
@@ -120,11 +122,9 @@ export const ProjectTree = memo(function ProjectTree({
     void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
   }, [queryClient, notebookId]);
 
-  const scopeMutation = useMutation({
-    mutationFn: (ids: string[]) => updateSourceScope(notebookId, ids),
-    onSuccess: (res) => {
-      setScope(res.selected_source_ids, res.total_tokens, res.recommended_mode);
-      const selectedSet = new Set(res.selected_source_ids);
+  const applySelectedIdsToTreeCache = useCallback(
+    (selectedIds: string[], summaryPatch?: { total_tokens: number; recommended_mode: 'zero_loss' | 'tree_hybrid' }) => {
+      const selectedSet = new Set(selectedIds);
       queryClient.setQueryData<NotebookTreeResponse>(['tree', notebookId], (prev) => {
         if (!prev) return prev;
         const mapNodes = (nodes: TreeNode[]): TreeNode[] =>
@@ -141,15 +141,47 @@ export const ProjectTree = memo(function ProjectTree({
           },
           scope_summary: {
             ...prev.scope_summary,
-            selected_count: res.selected_source_ids.length,
-            total_tokens: res.total_tokens,
-            recommended_mode: res.recommended_mode,
+            selected_count: selectedIds.length,
+            ...(summaryPatch ?? {}),
           },
         };
       });
+    },
+    [queryClient, notebookId]
+  );
+
+  const scopeMutation = useMutation({
+    mutationFn: ({ ids }: { ids: string[]; seq: number }) => updateSourceScope(notebookId, ids),
+    onMutate: ({ ids }) => {
+      const prevSelected = useScopeStore.getState().selectedSourceIds;
+      const prevTokens = useScopeStore.getState().totalTokens;
+      const prevMode = useScopeStore.getState().recommendedMode;
+      const estTokens = allSourceFiles
+        .filter((f) => ids.includes(f.id))
+        .reduce((acc, f) => acc + (f.token_count || 0), 0);
+      setScope(ids, estTokens, prevMode);
+      applySelectedIdsToTreeCache(ids);
+      return { prevSelected, prevTokens, prevMode };
+    },
+    onSuccess: (res, vars) => {
+      if (vars.seq !== scopeSeqRef.current) return;
+      setScope(res.selected_source_ids, res.total_tokens, res.recommended_mode);
+      applySelectedIdsToTreeCache(res.selected_source_ids, {
+        total_tokens: res.total_tokens,
+        recommended_mode: res.recommended_mode,
+      });
       void queryClient.invalidateQueries({ queryKey: ['notebooks'] });
     },
-    onError: (err: Error) => pushToast('更新来源作用域失败', 'error', err.message),
+    onError: (err: Error, vars, ctx) => {
+      if (vars.seq === scopeSeqRef.current && ctx) {
+        setScope(ctx.prevSelected, ctx.prevTokens, ctx.prevMode);
+        applySelectedIdsToTreeCache(ctx.prevSelected, {
+          total_tokens: ctx.prevTokens,
+          recommended_mode: ctx.prevMode,
+        });
+      }
+      pushToast('更新来源作用域失败', 'error', err.message);
+    },
   });
 
   const handleToggleScope = useCallback(
@@ -158,7 +190,8 @@ export const ProjectTree = memo(function ProjectTree({
       const next = checked
         ? Array.from(new Set([...currentSelected, file.id]))
         : currentSelected.filter((id) => id !== file.id);
-      scopeMutation.mutate(next);
+      const seq = ++scopeSeqRef.current;
+      scopeMutation.mutate({ ids: next, seq });
     },
     [scopeMutation]
   );
@@ -166,7 +199,8 @@ export const ProjectTree = memo(function ProjectTree({
   const handleToggleAllSources = () => {
     const allIds = allSourceFiles.map((f) => f.id);
     const allSelected = allIds.length > 0 && allIds.every((id) => selectedSourceIds.includes(id));
-    scopeMutation.mutate(allSelected ? [] : allIds);
+    const seq = ++scopeSeqRef.current;
+    scopeMutation.mutate({ ids: allSelected ? [] : allIds, seq });
   };
 
   const handleImportClick = async (targetDir = 'sources') => {
@@ -281,8 +315,9 @@ export const ProjectTree = memo(function ProjectTree({
   const handlePromptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = promptValue.trim();
-    if (!promptModal || !raw) return;
+    if (!promptModal || !raw || dialogSubmitting) return;
 
+    setDialogSubmitting(true);
     try {
       if (promptModal.kind === 'note') {
         const cleanName = raw.endsWith('.md') ? raw : `${raw}.md`;
@@ -322,11 +357,14 @@ export const ProjectTree = memo(function ProjectTree({
       setPromptValue('');
     } catch (err) {
       pushToast('操作失败', 'error', (err as Error).message);
+    } finally {
+      setDialogSubmitting(false);
     }
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || dialogSubmitting) return;
+    setDialogSubmitting(true);
     try {
       const res = await deleteTreeNode(notebookId, deleteTarget.rel_path, false);
       const removedIds = Array.isArray(res?.removed_document_ids)
@@ -344,6 +382,8 @@ export const ProjectTree = memo(function ProjectTree({
       setDeleteTarget(null);
     } catch (err) {
       pushToast('删除失败', 'error', (err as Error).message);
+    } finally {
+      setDialogSubmitting(false);
     }
   };
 
@@ -666,10 +706,12 @@ export const ProjectTree = memo(function ProjectTree({
               }
             />
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setPromptModal(null)}>
+              <Button type="button" variant="ghost" disabled={dialogSubmitting} onClick={() => setPromptModal(null)}>
                 取消
               </Button>
-              <Button type="submit">确认</Button>
+              <Button type="submit" disabled={dialogSubmitting || !promptValue.trim()}>
+                确认
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -685,10 +727,10 @@ export const ProjectTree = memo(function ProjectTree({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            <Button variant="ghost" disabled={dialogSubmitting} onClick={() => setDeleteTarget(null)}>
               取消
             </Button>
-            <Button variant="destructive" onClick={() => void handleConfirmDelete()}>
+            <Button variant="destructive" disabled={dialogSubmitting} onClick={() => void handleConfirmDelete()}>
               确认移入回收站
             </Button>
           </DialogFooter>

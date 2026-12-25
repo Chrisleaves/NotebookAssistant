@@ -5,10 +5,11 @@ mod commands;
 mod sidecar;
 mod watcher;
 
+use tauri::Manager;
 use watcher::WatcherRegistry;
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(WatcherRegistry::default())
         .invoke_handler(tauri::generate_handler![
@@ -20,6 +21,12 @@ fn main() {
             commands::watch_notebook_dir,
             commands::unwatch_notebook_dir,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running NotebookAssistant Tauri shell");
+        .build(tauri::generate_context!())
+        .expect("error while building NotebookAssistant Tauri shell");
+
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            app_handle.state::<WatcherRegistry>().unwatch_all();
+        }
+    });
 }

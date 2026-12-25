@@ -6,6 +6,7 @@ import { globalSearch } from '@/api/endpoints/notebooks';
 import type { GlobalSearchItem } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
 import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
@@ -37,10 +38,12 @@ export function InlineGlobalSearch({
   const { setSearchOpen, openNotebook, setPendingOpenDoc } = useAppStore.getState();
   const { openDocumentTab, jumpToCitation, resetForNotebook } = useWorkbenchStore.getState();
   const resetChatForNotebook = useChatStore.getState().resetForNotebook;
+  const resetScopeForNotebook = useScopeStore.getState().reset;
   const resetStudioForNotebook = useStudioStore.getState().resetForNotebook;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -96,16 +99,28 @@ export function InlineGlobalSearch({
     queryKey: ['global-search', debounced],
     queryFn: ({ signal }) => globalSearch(debounced, 24, signal),
     enabled: open,
+    gcTime: 15_000,
   });
 
   const items = searchQuery.data?.items ?? [];
 
+  useEffect(() => {
+    if (!open || items.length === 0) return;
+    const el = itemRefs.current[selectedIdx];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open, selectedIdx, items.length]);
+
   const handleSelect = (item: GlobalSearchItem) => {
     const fileExt = getExtension(item.title) || '.md';
+    const inferredStudioType =
+      item.zone === 'studio' ? inferStudioTypeFromPath(item.rel_path, fileExt) ?? undefined : undefined;
     if (activeNotebookId !== item.notebook_id) {
       if (!useAppStore.getState().transitionHostMounted) {
         resetForNotebook();
         resetChatForNotebook();
+        resetScopeForNotebook();
         resetStudioForNotebook();
       }
       setPendingOpenDoc({
@@ -125,6 +140,7 @@ export function InlineGlobalSearch({
         zone: item.zone,
         fileExt,
         relPath: item.rel_path,
+        studioType: inferredStudioType,
       });
       if (item.page_no && item.page_no > 0) {
         jumpToCitation({
@@ -238,6 +254,17 @@ export function InlineGlobalSearch({
                 <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
                 正在检索本地索引...
               </div>
+            ) : searchQuery.isError && items.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-7 text-center text-[0.84rem] text-muted-foreground">
+                <span>{(searchQuery.error as Error | null)?.message || '全局检索请求失败'}</span>
+                <button
+                  type="button"
+                  onClick={() => void searchQuery.refetch()}
+                  className="rounded-md border border-border bg-canvas px-2.5 py-1 text-[0.8rem] font-medium text-foreground hover:bg-muted cursor-pointer"
+                >
+                  重试
+                </button>
+              </div>
             ) : items.length === 0 ? (
               <div className="py-8 text-center text-[0.86rem] text-muted-foreground">
                 {debounced.trim() ? '未找到匹配的文档或笔记' : '输入关键词快速匹配全部笔记本来源与笔记'}
@@ -249,6 +276,9 @@ export function InlineGlobalSearch({
                   return (
                     <li key={`${item.notebook_id}-${item.document_id}`} role="option" aria-selected={active}>
                       <button
+                        ref={(el) => {
+                          itemRefs.current[idx] = el;
+                        }}
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onMouseEnter={() => setSelectedIdx(idx)}

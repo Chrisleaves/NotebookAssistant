@@ -6,6 +6,7 @@ export type RobotMascotMode = 'idle' | 'thinking' | 'happy-scholar';
 interface BlueRobotMascotProps {
   mode?: RobotMascotMode;
   size?: number;
+  animate?: boolean;
   className?: string;
 }
 
@@ -27,6 +28,7 @@ const P = {
 export const BlueRobotMascot = React.memo(function BlueRobotMascot({
   mode = 'idle',
   size = 40,
+  animate = true,
   className,
 }: BlueRobotMascotProps) {
   const [thinkFrame, setThinkFrame] = useState(0);
@@ -74,7 +76,7 @@ export const BlueRobotMascot = React.memo(function BlueRobotMascot({
         'shrink-0 select-none overflow-visible',
         mode === 'thinking'
           ? 'pixel-cat-think'
-          : mode === 'idle'
+          : mode === 'idle' && animate
             ? 'pixel-cat-idle'
             : undefined,
         className
@@ -172,7 +174,7 @@ export const BlueRobotMascot = React.memo(function BlueRobotMascot({
           <rect x="15" y="11" width="1" height="1" fill={P.eye} />
         </g>
       ) : mode === 'idle' ? (
-        <g className="pixel-cat-blink">
+        <g className={animate ? 'pixel-cat-blink' : undefined}>
           <rect x="5" y="10" width="2" height="2" fill={P.eye} />
           <rect x="13" y="10" width="2" height="2" fill={P.eye} />
         </g>

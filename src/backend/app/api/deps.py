@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from fastapi import Depends, Request
 
@@ -22,6 +24,25 @@ class AppContainer:
     workspace: WorkspaceManager
     job_bus: JobEventBus
     gateway: ProviderGateway
+    background_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+
+    def track_background_task(self, coro: Any) -> asyncio.Task[Any]:
+        task = asyncio.create_task(coro)
+        self.background_tasks.add(task)
+        task.add_done_callback(self.background_tasks.discard)
+        return task
+
+    async def shutdown_background_tasks(self, timeout: float = 3.0) -> None:
+        pending = [t for t in list(self.background_tasks) if not t.done()]
+        if not pending:
+            return
+        for t in pending:
+            t.cancel()
+        try:
+            await asyncio.wait(pending, timeout=timeout)
+        except Exception:
+            pass
+        self.background_tasks.clear()
 
 
 def get_container(request: Request) -> AppContainer:

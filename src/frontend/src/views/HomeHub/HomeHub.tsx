@@ -12,6 +12,7 @@ import { useAppStore, type OpenNotebookTransitionMeta } from '@/stores/useAppSto
 import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { NotebookGrid } from '@/views/HomeHub/NotebookGrid';
@@ -38,6 +39,7 @@ export function HomeHub() {
   const openNotebook = useAppStore((s) => s.openNotebook);
   const resetWorkbench = useWorkbenchStore.getState().resetForNotebook;
   const resetChat = useChatStore.getState().resetForNotebook;
+  const resetScope = useScopeStore.getState().reset;
   const resetStudio = useStudioStore.getState().resetForNotebook;
 
   const [filterText, setFilterText] = useState('');
@@ -82,6 +84,7 @@ export function HomeHub() {
   const handleOpenNotebook = (notebookId: string, meta?: OpenNotebookTransitionMeta) => {
     resetWorkbench();
     resetChat();
+    resetScope();
     resetStudio();
     openNotebook(notebookId, meta);
   };
@@ -240,30 +243,44 @@ export function HomeHub() {
           </div>
 
           {/* Grid */}
-          <NotebookGrid
-            notebooks={filteredItems}
-            loading={notebooksQuery.isLoading}
-            showArchived={showArchived}
-            onOpen={handleOpenNotebook}
-            onCreate={() => {
-              setEditingNotebook(null);
-              setModalOpen(true);
-            }}
-            onTogglePin={(nb) =>
-              updateMutation.mutate({ id: nb.id, payload: { pinned: !nb.pinned } })
-            }
-            onEdit={(nb) => {
-              setEditingNotebook(nb);
-              setModalOpen(true);
-            }}
-            onToggleArchive={(nb) => {
-              updateMutation.mutate({ id: nb.id, payload: { archived: !nb.archived } });
-            }}
-            onDelete={(nb) => {
-              setDeleteFiles(false);
-              setDeletingNotebook(nb);
-            }}
-          />
+          {notebooksQuery.isError && !notebooksQuery.data ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-border bg-elevated px-6 py-12 text-center shadow-card">
+              <div className="text-[15px] font-semibold text-foreground">
+                {t('common.loadFailed')}
+              </div>
+              <p className="max-w-md text-[13px] text-muted-foreground">
+                {(notebooksQuery.error as Error | null)?.message || '无法加载笔记本列表，请检查本地引擎状态'}
+              </p>
+              <Button size="sm" variant="outline" onClick={() => void notebooksQuery.refetch()}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : (
+            <NotebookGrid
+              notebooks={filteredItems}
+              loading={notebooksQuery.isLoading}
+              showArchived={showArchived}
+              onOpen={handleOpenNotebook}
+              onCreate={() => {
+                setEditingNotebook(null);
+                setModalOpen(true);
+              }}
+              onTogglePin={(nb) =>
+                updateMutation.mutate({ id: nb.id, payload: { pinned: !nb.pinned } })
+              }
+              onEdit={(nb) => {
+                setEditingNotebook(nb);
+                setModalOpen(true);
+              }}
+              onToggleArchive={(nb) => {
+                updateMutation.mutate({ id: nb.id, payload: { archived: !nb.archived } });
+              }}
+              onDelete={(nb) => {
+                setDeleteFiles(false);
+                setDeletingNotebook(nb);
+              }}
+            />
+          )}
         </div>
       </main>
 

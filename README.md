@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是清爽的双链笔记与多格式文档库；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与五大 Studio 知识创作工具。
 
-[![Version](https://img.shields.io/badge/version-v0.0.14-47728A.svg)](#后续计划)
+[![Version](https://img.shields.io/badge/version-v0.1.0-47728A.svg)](#后续计划)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#本地运行指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)
@@ -157,7 +157,7 @@ npm run dev
 
 ## 后续计划
 
-- [x] **核心功能与体验打磨（`v0.0.1` ~ `v0.0.14`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染（PowerPoint → WPS → LibreOffice）、多章节均衡溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、右滑通知动效与本体瘦身（移除内置 LibreOffice 直减 323 MB）。
+- [x] **核心功能与稳定性里程碑（`v0.0.1` ~ `v0.1.0`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染（PowerPoint → WPS → LibreOffice）、多章节均衡溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、右滑通知动效、本体瘦身（移除内置 LibreOffice 直减 323 MB），并在 **`v0.1.0`** 完成全栈稳定性、交互精修与内存生命周期深度治理（SQLite 有界连接池、PPTX 防死锁、PyMuPDF 缓存释放、PDF/字体按需内存回收、分屏无卸载切换、Markdown 防双保存与冲突重载、Rust 单槽防竞态目录监听）。
 - [ ] **独立 Windows 安装包交付**：封装独立后端运行环境，推出免配置一键安装的 Windows `.exe` 安装程序。
 
 ---

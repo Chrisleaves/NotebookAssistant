@@ -236,15 +236,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     // Evict completed non-streaming Studio drafts from RAM once their tab is closed
     if (closing?.zone === 'studio') {
       const studio = useStudioStore.getState();
-      if (studio.activeJob?.tabId !== tabId) {
-        const rep = studio.reportDrafts[tabId];
-        if (rep && rep.phase !== 'streaming') studio.removeReportDraft(tabId);
-        const deck = studio.deckStreams[tabId];
-        if (deck && deck.status !== 'streaming') studio.removeDeckStream(tabId);
-        const cards = studio.cardsStreams[tabId];
-        if (cards && cards.status !== 'streaming') studio.removeCardsStream(tabId);
-        const mm = studio.mindmapStreams[tabId];
-        if (mm && mm.status !== 'streaming') studio.removeMindmapStream(tabId);
+      const keysToEvict = new Set<string>([tabId]);
+      if (closing.artifactId) keysToEvict.add(closing.artifactId);
+      for (const key of keysToEvict) {
+        if (studio.activeJob?.tabId === key) continue;
+        const rep = studio.reportDrafts[key];
+        if (rep && rep.phase !== 'streaming') studio.removeReportDraft(key);
+        const deck = studio.deckStreams[key];
+        if (deck && deck.status !== 'streaming') studio.removeDeckStream(key);
+        const cards = studio.cardsStreams[key];
+        if (cards && cards.status !== 'streaming') studio.removeCardsStream(key);
+        const mm = studio.mindmapStreams[key];
+        if (mm && mm.status !== 'streaming') studio.removeMindmapStream(key);
       }
     }
   },

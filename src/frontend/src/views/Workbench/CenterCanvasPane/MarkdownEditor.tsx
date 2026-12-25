@@ -119,6 +119,8 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
   const contentRef = useRef(content);
   contentRef.current = content;
   const loadedDocIdRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
+  const forceAcceptRemoteRef = useRef(false);
 
   const noteQuery = useQuery({
     queryKey: ['note', notebookId, documentId],
@@ -127,10 +129,11 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
 
   useEffect(() => {
     if (!noteQuery.data) return;
-    // Only overwrite local editor buffer on initial document load or when user has no unsaved in-flight edits
+    // Only overwrite local editor buffer on initial load, explicit conflict reload, or when clean
     const isFreshLoad = loadedDocIdRef.current !== documentId;
-    if (isFreshLoad || contentRef.current === savedContent) {
+    if (isFreshLoad || forceAcceptRemoteRef.current || contentRef.current === savedContent) {
       loadedDocIdRef.current = documentId;
+      forceAcceptRemoteRef.current = false;
       setContent(noteQuery.data.content);
       setSavedContent(noteQuery.data.content);
       setMtimeNs(noteQuery.data.mtime_ns);
@@ -171,14 +174,19 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
       }
       pushToast('保存笔记失败', 'error', (err as Error).message);
     },
+    onSettled: () => {
+      savingRef.current = false;
+    },
   });
 
   const handleSave = useCallback(
     (force = false) => {
-      if (saveMutation.isPending) return;
+      if (savingRef.current || saveMutation.isPending) return;
+      if (!force && contentRef.current === savedContent) return;
+      savingRef.current = true;
       saveMutation.mutate({ nextContent: contentRef.current, force });
     },
-    [saveMutation]
+    [saveMutation, savedContent]
   );
 
   const handleSaveRef = useRef(handleSave);
@@ -280,17 +288,23 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
     }
   }, [content]);
 
-  // Global Ctrl+S fallback when focus is in Preview pane
+  // Global Ctrl+S fallback when focus is in Preview pane (respects CodeMirror defaultPrevented & pane focus)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        const rootEl = containerRef.current;
+        const active = document.activeElement;
+        if (rootEl && active && active !== document.body && !rootEl.contains(active)) {
+          return;
+        }
         e.preventDefault();
         handleSave(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSave]);
+  }, [handleSave, containerRef]);
 
   const handleOpenLinkedNote = (targetDocId: string | null, label: string) => {
     if (!targetDocId) {
@@ -324,6 +338,21 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         加载 Markdown 笔记...
+      </div>
+    );
+  }
+
+  if (noteQuery.isError && !noteQuery.data) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <AlertTriangle className="h-6 w-6 text-warning" aria-hidden="true" />
+        <div className="text-[14px] font-medium text-foreground">笔记加载失败</div>
+        <p className="max-w-sm text-[12.5px] text-muted-foreground">
+          {(noteQuery.error as Error | null)?.message || '无法读取本地 Markdown 文件'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void noteQuery.refetch()}>
+          重试
+        </Button>
       </div>
     );
   }
@@ -412,7 +441,22 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
             <Button
               size="xs"
               variant="outline"
-              onClick={() => void noteQuery.refetch()}
+              onClick={async () => {
+                forceAcceptRemoteRef.current = true;
+                try {
+                  const res = await noteQuery.refetch();
+                  if (res.data) {
+                    loadedDocIdRef.current = documentId;
+                    setContent(res.data.content);
+                    setSavedContent(res.data.content);
+                    setMtimeNs(res.data.mtime_ns);
+                    setTabDirty(documentId, false);
+                    setConflictDetected(false);
+                  }
+                } finally {
+                  forceAcceptRemoteRef.current = false;
+                }
+              }}
             >
               加载外部最新版
             </Button>

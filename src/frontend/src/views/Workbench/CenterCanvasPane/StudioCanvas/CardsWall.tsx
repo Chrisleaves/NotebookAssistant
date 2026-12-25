@@ -195,8 +195,16 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
   useEffect(() => {
     if (allItems.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA'].includes(target.tagName)) return;
+      if (
+        target &&
+        (target.isContentEditable ||
+          ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) ||
+          Boolean(target.closest('[role="dialog"], [contenteditable="true"]')))
+      ) {
+        return;
+      }
       if (isQuizMode) {
         if (e.key === 'ArrowRight') {
           e.preventDefault();
@@ -318,6 +326,21 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         正在加载 Studio 产物...
+      </div>
+    );
+  }
+
+  if (!cardsData && detailQuery.isError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <AlertCircle className="h-6 w-6 text-warning" aria-hidden="true" />
+        <div className="text-[14px] font-medium text-foreground">{t('common.loadFailed')}</div>
+        <p className="max-w-sm text-[12.5px] text-muted-foreground">
+          {(detailQuery.error as Error | null)?.message || '无法加载知识卡片/问答内容'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void detailQuery.refetch()}>
+          {t('common.retry')}
+        </Button>
       </div>
     );
   }

@@ -248,3 +248,7 @@ def parse_pdf(path: Path, *, document_id: str) -> ParsedDocument:
         ) from exc
     finally:
         doc.close()
+        try:
+            pymupdf.TOOLS.store_shrink(100)
+        except Exception:
+            pass

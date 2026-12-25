@@ -10,6 +10,7 @@ import logging
 import re
 import shutil
 import threading
+import weakref
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -38,16 +39,29 @@ _WHITESPACE_RE = re.compile(r"\s+")
 # Standalone hex color swatches occasionally left off-canvas / in slide masters (e.g. "#3BABA6", "#2C71B6")
 _ISOLATED_HEX_COLOR_RE = re.compile(r"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
 _SLIDE_NUMBER_NOISE_RE = re.compile(r"^(?:\d{1,3}(?:\s*/\s*\d{1,3})?|第\s*\d+\s*页|page\s*\d+)$", re.IGNORECASE)
+class _WeakRLock:
+    __slots__ = ("_lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+
+    def __enter__(self) -> bool:
+        return self._lock.acquire()
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._lock.release()
+
+
 _MEDIA_LOCKS_GUARD = threading.Lock()
-_MEDIA_LOCKS: dict[str, threading.RLock] = {}
+_MEDIA_LOCKS: weakref.WeakValueDictionary[str, _WeakRLock] = weakref.WeakValueDictionary()
 
 
-def _get_media_lock(media_dir: Path) -> threading.RLock:
+def _get_media_lock(media_dir: Path) -> _WeakRLock:
     key = str(media_dir.resolve())
     with _MEDIA_LOCKS_GUARD:
         lock = _MEDIA_LOCKS.get(key)
         if lock is None:
-            lock = threading.RLock()
+            lock = _WeakRLock()
             _MEDIA_LOCKS[key] = lock
         return lock
 
@@ -447,7 +461,7 @@ def parse_pptx(
                     img_seq += 1
                     filename = f"slide_{slide_no}_img_{img_seq}.png"
                     try:
-                        atomic_write_bytes(media_output_dir / filename, png_bytes)
+                        atomic_write_bytes(media_output_dir / filename, png_bytes, sync=False)
                     except OSError as exc:
                         logger.warning(
                             "Skipped locked PPTX media image %s on slide %d of %s: %s",
@@ -561,7 +575,16 @@ def parse_pptx(
                         "document_id": document_id,
                         "images": [m.to_dict() for m in media_images],
                     },
+                    sync=False,
                 )
+                # Prune obsolete cached PNGs left behind by earlier versions of this deck
+                active_files = {m.filename for m in media_images}
+                for stale_png in media_output_dir.glob("slide_*.png"):
+                    if stale_png.name not in active_files:
+                        try:
+                            stale_png.unlink(missing_ok=True)
+                        except OSError:
+                            pass
             except OSError as exc:
                 logger.warning("Failed to write PPTX media manifest for %s: %s", path.name, exc)
 

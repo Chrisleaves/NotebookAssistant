@@ -31,7 +31,7 @@ from app.retrieval.context_packer import (
 )
 from app.retrieval.router import choose_grounding_mode
 from app.retrieval.tree_navigator import navigate_scoped_trees, serialize_doc_tree
-from app.storage.atomic_io import atomic_write_text
+from app.storage.atomic_io import atomic_write_text, os_replace_with_retry
 from app.storage.sqlite_db import NotebookDB
 from app.studio.common import (
     StudioLlmOverrideFn,
@@ -263,6 +263,8 @@ async def generate_report_stream(
         },
     )
 
+    nav_prompt_tokens = 0
+    nav_completion_tokens = 0
     if mode == "zero_loss":
         packed = pack_scoped_context(
             db=db,
@@ -281,6 +283,8 @@ async def generate_report_stream(
             target=target,
             use_llm=(studio_stream_override is None),
         )
+        nav_prompt_tokens = nav_res.prompt_tokens
+        nav_completion_tokens = nav_res.completion_tokens
         packed = build_packed_context_from_units(
             docs=docs,
             selected_units=nav_res.units,
@@ -314,8 +318,8 @@ async def generate_report_stream(
     if not strict_verify:
         yield ("token", {"delta": header_md})
 
-    total_prompt_tokens = 0
-    total_completion_tokens = 0
+    total_prompt_tokens = nav_prompt_tokens
+    total_completion_tokens = nav_completion_tokens
 
     try:
         for idx, sec in enumerate(sections, start=1):
@@ -446,6 +450,21 @@ async def generate_report_stream(
             final_md = f"# {report_title}\n\n{final_md}"
         citations = critic_res.citations
         critic_report = critic_res.report
+        if critic_res.prompt_tokens > 0 or critic_res.completion_tokens > 0:
+            critic_cost = estimate_cost_usd(
+                critic_res.model_id or target.model,
+                critic_res.prompt_tokens,
+                critic_res.completion_tokens,
+                pricing_overrides=pricing_overrides,
+            )
+            db.log_token_usage(
+                task_type="critic",
+                provider_id=critic_res.provider_id or target.provider_id,
+                model_id=critic_res.model_id or target.model,
+                prompt_tokens=critic_res.prompt_tokens,
+                completion_tokens=critic_res.completion_tokens,
+                estimated_cost_usd=critic_cost,
+            )
         yield ("token", {"delta": final_md})
 
     # Append formal reference section to persisted Markdown document
@@ -801,6 +820,10 @@ def _compile_markdown_to_pdf(md_text: str, output_tmp_path: Path) -> None:
     finally:
         writer.close()
         del writer
+        try:
+            pymupdf.TOOLS.store_shrink(100)
+        except Exception:
+            pass
 
 
 async def export_report_artifact(
@@ -841,7 +864,7 @@ async def export_report_artifact(
         else:
             await asyncio.to_thread(_compile_markdown_to_pdf, md_text, tmp_file)
         target_abs.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp_file, target_abs)
+        os_replace_with_retry(tmp_file, target_abs)
     except AppError:
         raise
     except Exception as exc:

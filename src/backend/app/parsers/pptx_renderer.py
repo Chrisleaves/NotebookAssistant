@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,8 +39,29 @@ RenderEngine = Literal["powerpoint", "wps", "libreoffice", "fallback"]
 _DEFAULT_TIMEOUT_SEC = 45.0
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+class _WeakLock:
+    """Weak-referenceable lock wrapper so idle per-document lock entries auto-GC."""
+
+    __slots__ = ("_lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        return self._lock.acquire(blocking, timeout) if timeout >= 0 else self._lock.acquire(blocking)
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def __enter__(self) -> bool:
+        return self._lock.acquire()
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._lock.release()
+
+
 _RENDER_LOCKS_GUARD = threading.Lock()
-_RENDER_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_RENDER_LOCKS: weakref.WeakValueDictionary[tuple[str, str], _WeakLock] = weakref.WeakValueDictionary()
 # Serialize host Office/WPS COM calls so concurrent requests never fight over one COM server
 _COM_RENDER_LOCK = threading.Lock()
 # Allow 2-3 parallel headless LibreOffice conversions when falling back to host LibreOffice
@@ -57,12 +79,12 @@ class PptxRenderResult:
     missing_engine: bool = False
 
 
-def _get_doc_lock(notebook_root: Path, document_id: str) -> threading.Lock:
+def _get_doc_lock(notebook_root: Path, document_id: str) -> _WeakLock:
     key = (str(notebook_root.resolve()), document_id)
     with _RENDER_LOCKS_GUARD:
         lock = _RENDER_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = _WeakLock()
             _RENDER_LOCKS[key] = lock
         return lock
 
@@ -95,6 +117,11 @@ def _validate_pdf_file(pdf_path: Path) -> int:
     except Exception as exc:
         logger.debug("Invalid rendered PDF candidate %s: %s", pdf_path, exc)
         return 0
+    finally:
+        try:
+            pymupdf.TOOLS.store_shrink(100)
+        except Exception:
+            pass
 
 
 def get_cached_pptx_pdf(
@@ -494,7 +521,7 @@ def _run_batch_com_via_cscript(
                 [cscript, "//nologo", "//B", str(vbs_path)],
                 env=env,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
                 creationflags=_CREATE_NO_WINDOW,
             )
 
@@ -532,10 +559,18 @@ def _run_batch_com_via_cscript(
             logger.debug("Batch COM render error for %s: %s", prog_ids, exc)
             if proc is not None and proc.poll() is None:
                 _kill_process_tree(proc.pid)
+            if not had_existing:
+                new_pids = _list_windows_pids(process_image) - pre_pids
+                _kill_windows_pids(new_pids)
             return False
         finally:
             if timer is not None:
                 timer.cancel()
+            if proc is not None and proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
@@ -829,6 +864,7 @@ def ensure_pptx_rendered_pdf(
     sha256: str | None = None,
     timeout_sec: float = _DEFAULT_TIMEOUT_SEC,
     allow_native: bool = True,
+    skip_engines: set[str] | None = None,
 ) -> PptxRenderResult:
     """Ensure a high-fidelity slides.pdf exists in SHA-256 cache for a .pptx file.
 
@@ -840,6 +876,7 @@ def ensure_pptx_rendered_pdf(
 
     digest = sha256 or sha256_file(pptx_path)
     lock = _get_doc_lock(notebook_root, document_id)
+    skipped = skip_engines or set()
 
     with lock:
         cached = get_cached_pptx_pdf(notebook_root, document_id, expected_sha256=digest)
@@ -853,7 +890,7 @@ def ensure_pptx_rendered_pdf(
         render_dir.mkdir(parents=True, exist_ok=True)
 
         attempts: list[tuple[RenderEngine, Callable[[Path], bool]]] = []
-        if detect_powerpoint_com():
+        if "powerpoint" not in skipped and detect_powerpoint_com():
             attempts.append(
                 (
                     "powerpoint",
@@ -862,7 +899,7 @@ def ensure_pptx_rendered_pdf(
                     ),
                 )
             )
-        wps_prog = detect_wps_com()
+        wps_prog = None if "wps" in skipped else detect_wps_com()
         if wps_prog:
             attempts.append(
                 (
@@ -872,7 +909,7 @@ def ensure_pptx_rendered_pdf(
                     ),
                 )
             )
-        soffice = detect_libreoffice_exe()
+        soffice = None if "libreoffice" in skipped else detect_libreoffice_exe()
         if soffice is not None:
             attempts.append(
                 (
@@ -889,7 +926,7 @@ def ensure_pptx_rendered_pdf(
                 engine="fallback",
                 cached=False,
                 sha256=digest,
-                missing_engine=True,
+                missing_engine=(len(skipped) == 0),
             )
 
         for engine_name, runner in attempts:
@@ -996,6 +1033,7 @@ def render_batch_pptx_pdfs(
             com_candidates.append(("wps", [wps_prog], "wpp.exe"))
 
     remaining = list(pending)
+    failed_com_engines: set[str] = set()
     for engine_name, prog_ids, proc_img in com_candidates:
         if len(remaining) < 2:
             break
@@ -1008,32 +1046,43 @@ def render_batch_pptx_pdfs(
 
         committed_indices: set[int] = set()
 
-        def _try_commit_staged(idx: int) -> bool:
+        def _try_commit_staged(idx: int, *, blocking: bool = True) -> bool:
             if idx < 0 or idx >= len(staged) or idx in committed_indices:
                 return False
             doc_id, pptx_path, digest, rdir, tmp_pdf = staged[idx]
+            lock = _get_doc_lock(notebook_root, doc_id)
+            # Never block on doc_lock while holding _COM_RENDER_LOCK (prevents AB-BA deadlock with /preview)
+            if not lock.acquire(blocking=blocking):
+                return False
             try:
-                lock = _get_doc_lock(notebook_root, doc_id)
-                with lock:
-                    committed = _commit_rendered_pdf(
-                        render_dir=rdir,
-                        document_id=doc_id,
-                        digest=digest,
-                        engine_name=engine_name,
-                        tmp_pdf=tmp_pdf,
-                    )
-                if committed is not None:
+                existing = get_cached_pptx_pdf(notebook_root, doc_id, expected_sha256=digest)
+                if existing is not None:
                     committed_indices.add(idx)
-                    logger.info(
-                        "Batch-rendered PPTX '%s' (%d slides) via %s",
-                        pptx_path.name,
-                        committed.page_count,
-                        engine_name,
-                    )
-                    _emit(doc_id, committed)
+                    _emit(doc_id, existing)
                     return True
+                committed = _commit_rendered_pdf(
+                    render_dir=rdir,
+                    document_id=doc_id,
+                    digest=digest,
+                    engine_name=engine_name,
+                    tmp_pdf=tmp_pdf,
+                )
             except Exception as exc:
                 logger.debug("Failed committing batch-rendered PPTX %s: %s", pptx_path.name, exc)
+                committed = None
+            finally:
+                lock.release()
+
+            if committed is not None:
+                committed_indices.add(idx)
+                logger.info(
+                    "Batch-rendered PPTX '%s' (%d slides) via %s",
+                    pptx_path.name,
+                    committed.page_count,
+                    engine_name,
+                )
+                _emit(doc_id, committed)
+                return True
             return False
 
         _run_batch_com_via_cscript(
@@ -1041,26 +1090,38 @@ def render_batch_pptx_pdfs(
             proc_img,
             [(p, t) for _, p, _, _, t in staged],
             timeout_sec=_DEFAULT_TIMEOUT_SEC,
-            on_index_done=_try_commit_staged,
+            on_index_done=lambda i: _try_commit_staged(i, blocking=False),
         )
 
+        # Now that _COM_RENDER_LOCK is released, safely commit any remaining rendered PDFs with blocking doc_lock
         still_pending: list[tuple[str, Path, str]] = []
         for idx, (doc_id, pptx_path, digest, _rdir, tmp_pdf) in enumerate(staged):
-            if idx not in committed_indices and not _try_commit_staged(idx):
+            if idx not in committed_indices and not _try_commit_staged(idx, blocking=True):
                 still_pending.append((doc_id, pptx_path, digest))
             try:
                 tmp_pdf.unlink(missing_ok=True)
             except OSError:
                 pass
+        if not committed_indices:
+            failed_com_engines.add(engine_name)
         remaining = still_pending
 
     # Fast path B: Remaining files (single PPTX, COM fallback, or parallel host LibreOffice)
     if remaining:
-        max_workers = _LO_CONCURRENCY if (not has_ppt and not wps_prog and has_lo) else 1
+        com_still_viable = (
+            (has_ppt and "powerpoint" not in failed_com_engines)
+            or (bool(wps_prog) and "wps" not in failed_com_engines)
+        )
+        max_workers = _LO_CONCURRENCY if (not com_still_viable and has_lo) else 1
         if max_workers <= 1 or len(remaining) == 1:
             for doc_id, pptx_path, digest in remaining:
                 res = ensure_pptx_rendered_pdf(
-                    notebook_root, doc_id, pptx_path, sha256=digest, allow_native=True
+                    notebook_root,
+                    doc_id,
+                    pptx_path,
+                    sha256=digest,
+                    allow_native=True,
+                    skip_engines=failed_com_engines,
                 )
                 _emit(doc_id, res)
         else:
@@ -1073,6 +1134,7 @@ def render_batch_pptx_pdfs(
                         pptx_path,
                         sha256=digest,
                         allow_native=True,
+                        skip_engines=failed_com_engines,
                     ): doc_id
                     for doc_id, pptx_path, digest in remaining
                 }

@@ -181,6 +181,9 @@ export function ModelSettingsModal() {
         providers: stripSecretFields(nextProviders),
         model_slots: nextSlots,
       });
+      // Immediately sync Step 1 into cache so partial failure in Step 2 never leaves stale provider list
+      queryClient.setQueryData(['settings'], updated);
+      setSlotsDraft(structuredClone(updated.model_slots));
 
       // Step 2: Store API key in Windows Credential Manager if entered
       if (apiKeyToSave) {
@@ -268,7 +271,7 @@ export function ModelSettingsModal() {
           <DialogHeader className="mb-0">
             <DialogTitle className="flex items-center gap-2 text-sm">
               <Cpu className="h-4 w-4 text-accent" strokeWidth={1.6} aria-hidden="true" />
-              AI设置
+              {t('aiSettings.title')}
             </DialogTitle>
             <DialogDescription>
               {t('aiSettings.desc')}
@@ -310,11 +313,23 @@ export function ModelSettingsModal() {
           </div>
 
           <AnimatedModalBody
-            contentKey={`${activeTab}-${viewState.mode}-${!settings || !slotsDraft ? 'loading' : 'ready'}`}
+            contentKey={`${activeTab}-${viewState.mode}-${settingsQuery.isError && !settings ? 'error' : !settings || !slotsDraft ? 'loading' : 'ready'}`}
             maxHeightVh={0.66}
             innerClassName="px-5 py-4"
           >
-            {!settings || !slotsDraft ? (
+            {settingsQuery.isError && !settings ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+                <div className="text-[14px] font-medium text-foreground">
+                  {t('common.loadFailed')}
+                </div>
+                <p className="max-w-sm text-[12.5px] text-muted-foreground">
+                  {(settingsQuery.error as Error | null)?.message || '无法加载 AI 设置'}
+                </p>
+                <Button size="sm" variant="outline" onClick={() => void settingsQuery.refetch()}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : !settings || !slotsDraft ? (
               <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 正在加载大模型配置...

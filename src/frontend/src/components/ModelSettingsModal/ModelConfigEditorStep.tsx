@@ -151,7 +151,7 @@ export function ModelConfigEditorStep({
       return;
     }
     const rawKey = apiKeyInput.trim();
-    if (!rawKey && !initialConfig.has_api_key) {
+    if (!rawKey && !initialConfig.has_api_key && vendorKey !== 'custom') {
       pushToast('请先填入 API Key 再拉取可用模型', 'warning');
       return;
     }
@@ -243,7 +243,7 @@ export function ModelConfigEditorStep({
       pushToast('请先填写有效的 Base URL', 'warning');
       return;
     }
-    if (!rawKey && !initialConfig.has_api_key) {
+    if (!rawKey && !initialConfig.has_api_key && vendorKey !== 'custom') {
       pushToast('请先输入 API Key 再执行连通性测试', 'warning');
       return;
     }

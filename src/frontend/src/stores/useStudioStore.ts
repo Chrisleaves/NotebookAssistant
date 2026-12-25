@@ -412,17 +412,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const prev = s.reportDrafts[tabId];
       const nextDrafts = { ...s.reportDrafts };
       if (prev) {
-        const finished: ReportDraftState = {
-          ...prev,
-          tabId: artifactId,
-          phase: 'ready',
-          progress: 1,
-          stageDetail: '深度报告已生成并落盘',
-          artifactId,
-          relPath,
-        };
         delete nextDrafts[tabId];
-        nextDrafts[artifactId] = finished;
+        // Background jobs have no open tab; viewers hydrate from React Query so drop draft from RAM immediately
+        if (!tabId.startsWith('bg_')) {
+          nextDrafts[artifactId] = {
+            ...prev,
+            tabId: artifactId,
+            phase: 'ready',
+            progress: 1,
+            stageDetail: '深度报告已生成并落盘',
+            artifactId,
+            relPath,
+          };
+        }
       }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
@@ -435,6 +437,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const prev = s.reportDrafts[tabId];
       if (!prev) {
         return { activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob };
+      }
+      if (tabId.startsWith('bg_')) {
+        const nextDrafts = { ...s.reportDrafts };
+        delete nextDrafts[tabId];
+        return {
+          activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
+          reportDrafts: nextDrafts,
+        };
       }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
@@ -567,17 +577,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const prev = s.deckStreams[tabId];
       const nextStreams = { ...s.deckStreams };
       if (prev) {
-        const doneState: DeckStreamState = {
-          ...prev,
-          tabId: artifactId,
-          status: 'ready',
-          stageDetail: '演示文稿已生成并保存，可点击任意页微调或导出 .pptx',
-          artifactId,
-          relPath,
-          deck: fullDeck ?? prev.deck,
-        };
         delete nextStreams[tabId];
-        nextStreams[artifactId] = doneState;
+        if (!tabId.startsWith('bg_')) {
+          nextStreams[artifactId] = {
+            ...prev,
+            tabId: artifactId,
+            status: 'ready',
+            stageDetail: '演示文稿已生成并保存，可点击任意页微调或导出 .pptx',
+            artifactId,
+            relPath,
+            deck: fullDeck ?? prev.deck,
+          };
+        }
       }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
@@ -588,6 +599,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   failDeckStream: (tabId, message) =>
     set((s) => {
       const prev = s.deckStreams[tabId];
+      if (tabId.startsWith('bg_')) {
+        const nextStreams = { ...s.deckStreams };
+        delete nextStreams[tabId];
+        return {
+          activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
+          deckStreams: nextStreams,
+        };
+      }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
         deckStreams: prev
@@ -689,14 +708,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const nextStreams = { ...s.cardsStreams };
       if (prev) {
         delete nextStreams[tabId];
-        nextStreams[artifactId] = {
-          ...prev,
-          tabId: artifactId,
-          status: 'ready',
-          stageDetail: '知识卡片已生成并落盘',
-          artifactId,
-          relPath,
-        };
+        if (!tabId.startsWith('bg_')) {
+          nextStreams[artifactId] = {
+            ...prev,
+            tabId: artifactId,
+            status: 'ready',
+            stageDetail: '知识卡片已生成并落盘',
+            artifactId,
+            relPath,
+          };
+        }
       }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
@@ -707,6 +728,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   failCardsStream: (tabId, message) =>
     set((s) => {
       const prev = s.cardsStreams[tabId];
+      if (tabId.startsWith('bg_')) {
+        const nextStreams = { ...s.cardsStreams };
+        delete nextStreams[tabId];
+        return {
+          activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
+          cardsStreams: nextStreams,
+        };
+      }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
         cardsStreams: prev
@@ -813,14 +842,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const nextStreams = { ...s.mindmapStreams };
       if (prev) {
         delete nextStreams[tabId];
-        nextStreams[artifactId] = {
-          ...prev,
-          tabId: artifactId,
-          status: 'ready',
-          stageDetail: '思维导图已生成并落盘',
-          artifactId,
-          relPath,
-        };
+        if (!tabId.startsWith('bg_')) {
+          nextStreams[artifactId] = {
+            ...prev,
+            tabId: artifactId,
+            status: 'ready',
+            stageDetail: '思维导图已生成并落盘',
+            artifactId,
+            relPath,
+          };
+        }
       }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
@@ -831,6 +862,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   failMindmapStream: (tabId, message) =>
     set((s) => {
       const prev = s.mindmapStreams[tabId];
+      if (tabId.startsWith('bg_')) {
+        const nextStreams = { ...s.mindmapStreams };
+        delete nextStreams[tabId];
+        return {
+          activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
+          mindmapStreams: nextStreams,
+        };
+      }
       return {
         activeJob: s.activeJob?.tabId === tabId ? null : s.activeJob,
         mindmapStreams: prev
@@ -852,7 +891,26 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   abortActiveJob: () => {
     const job = get().activeJob;
     job?.abortController.abort();
-    set({ activeJob: null });
+    set((s) => {
+      if (!job || !job.tabId.startsWith('bg_')) {
+        return { activeJob: null };
+      }
+      const nextReport = { ...s.reportDrafts };
+      const nextDeck = { ...s.deckStreams };
+      const nextCards = { ...s.cardsStreams };
+      const nextMindmap = { ...s.mindmapStreams };
+      delete nextReport[job.tabId];
+      delete nextDeck[job.tabId];
+      delete nextCards[job.tabId];
+      delete nextMindmap[job.tabId];
+      return {
+        activeJob: null,
+        reportDrafts: nextReport,
+        deckStreams: nextDeck,
+        cardsStreams: nextCards,
+        mindmapStreams: nextMindmap,
+      };
+    });
   },
 
   resetForNotebook: () => {

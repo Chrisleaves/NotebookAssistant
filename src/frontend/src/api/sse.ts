@@ -5,14 +5,37 @@ export interface ParsedSseFrame {
   data: string;
 }
 
+const MAX_SSE_BUFFER_CHARS = 8 * 1024 * 1024;
+
 /**
  * 标准 SSE 流分帧解析器（支持任意 chunk 边界切分、CRLF/LF 换行与多行 data）
  */
 export class SseParser {
   private buffer = '';
+  private trailingCR = false;
 
   feed(chunk: string): ParsedSseFrame[] {
-    this.buffer = (this.buffer + chunk).replace(/\r\n/g, '\n');
+    if (!chunk) return [];
+    let piece = chunk;
+    if (this.trailingCR) {
+      this.trailingCR = false;
+      piece = piece.startsWith('\n') ? piece : `\n${piece}`;
+    }
+    if (piece.endsWith('\r')) {
+      this.trailingCR = true;
+      piece = piece.slice(0, -1);
+    }
+    const normalized = piece.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    this.buffer += normalized;
+    if (this.buffer.length > MAX_SSE_BUFFER_CHARS) {
+      this.buffer = '';
+      throw new ApiError({
+        status: 500,
+        code: 'INTERNAL_ERROR',
+        message: '事件流单帧超过安全大小上限，已自动中止保护内存',
+        retryable: true,
+      });
+    }
     const frames: ParsedSseFrame[] = [];
 
     let delimiterIdx = this.buffer.indexOf('\n\n');
@@ -28,6 +51,7 @@ export class SseParser {
   }
 
   flush(): ParsedSseFrame[] {
+    this.trailingCR = false;
     if (!this.buffer.trim()) {
       this.buffer = '';
       return [];
@@ -144,6 +168,7 @@ export async function streamSse(options: StreamSseOptions): Promise<void> {
     }
   };
 
+  let completed = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -156,7 +181,15 @@ export async function streamSse(options: StreamSseOptions): Promise<void> {
       emitFrames(parser.feed(trailing));
     }
     emitFrames(parser.flush());
+    completed = true;
   } finally {
+    if (!completed) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore stream cancellation error during abort/teardown
+      }
+    }
     reader.releaseLock();
   }
 }

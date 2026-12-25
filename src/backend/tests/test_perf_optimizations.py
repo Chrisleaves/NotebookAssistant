@@ -276,3 +276,112 @@ class TestPreviewModesAndSelectiveGzip:
 
         # Explicitly verify gzip compression threshold produces smaller payload
         assert len(gzip.compress(payload_data, compresslevel=5)) < len(payload_data)
+
+
+class TestV010StabilityAndMemoryRegressions:
+    def test_sqlite_pool_bounded_across_ephemeral_worker_threads(self, tmp_path: Path):
+        from concurrent.futures import ThreadPoolExecutor
+
+        nb_root = tmp_path / "nb_threads"
+        nb_root.mkdir()
+        db = NotebookDB(nb_root)
+        db.initialize()
+
+        def _query_once(_idx: int) -> int:
+            with db.connect() as conn:
+                return int(conn.execute("SELECT 1").fetchone()[0])
+
+        # Simulate 25 distinct ephemeral worker threads cycling through queries
+        for _ in range(25):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                assert pool.submit(_query_once, _).result() == 1
+
+        # Pool must stay strictly bounded (<= _MAX_IDLE_CONNS = 6), never 25 leaked handles
+        assert len(db._all_conns) <= 6
+        db.close_all()
+        assert len(db._all_conns) == 0
+
+    def test_sql_like_wildcards_escaped_on_delete_and_rename_syncs_studio_export_path(self, tmp_path: Path):
+        nb_root = tmp_path / "nb_like"
+        nb_root.mkdir()
+        db = NotebookDB(nb_root)
+        db.initialize()
+
+        for did, rel_path in (
+            ("doc_under", "sources/a_b/file1.md"),
+            ("doc_other", "sources/axb/file2.md"),
+        ):
+            db.upsert_document_placeholder(
+                doc_id=did,
+                rel_path=rel_path,
+                zone="sources",
+                name=Path(rel_path).name,
+                file_ext=".md",
+                sha256=f"sha_{did}",
+                size_bytes=10,
+                mtime_ns=1,
+                index_status="ready",
+            )
+
+        db.upsert_studio_artifact(
+            artifact_id="art_1",
+            artifact_type="report",
+            title="Report",
+            rel_path="studio/reports/a_b/r.md",
+            export_rel_path="studio/reports/a_b/r.docx",
+            source_ids=["doc_under"],
+            meta={},
+        )
+
+        # Deleting sources/a_b must NOT touch sources/axb (_ wildcard must be escaped)
+        removed = db.delete_documents_by_prefix("sources/a_b")
+        assert removed == ["doc_under"]
+        assert db.get_document("doc_other") is not None
+
+        # Renaming studio/reports/a_b must update both rel_path and export_rel_path
+        db.rename_paths("studio/reports/a_b", "studio/reports/renamed", new_zone="studio")
+        art = db.get_studio_artifact("art_1")
+        assert art is not None
+        assert art["rel_path"] == "studio/reports/renamed/r.md"
+        assert art["export_rel_path"] == "studio/reports/renamed/r.docx"
+        db.close_all()
+
+    def test_context_packer_only_exposes_attached_scanned_pages(self):
+        from app.retrieval.context_packer import build_packed_context_from_units
+
+        doc = {
+            "id": "doc_scan",
+            "name": "scan.pdf",
+            "rel_path": "sources/scan.pdf",
+            "file_ext": ".pdf",
+            "page_count": 3,
+            "token_count": 0,
+            "scanned_pages": [1, 2, 3],
+        }
+        packed = build_packed_context_from_units(
+            docs=[doc],
+            selected_units=[],
+            grounding_mode="zero_loss",
+            include_scanned_page_placeholders=True,
+            attached_scanned_pages={("doc_scan", 2)},
+        )
+        # Only page 2 was actually attached as an image -> only page 2 exposed
+        assert list(packed.exposed_anchors.keys()) == ["S1-P2"]
+        assert packed.exposed_anchors["S1-P2"].page_no == 2
+
+    def test_borrow_db_no_evict_preserves_lru_active_notebook(self, tmp_path: Path):
+        ws = WorkspaceManager(tmp_path / "ws_lru", MemorySecretStore())
+        cards = [ws.create_notebook(title=f"NB{i}")[0] for i in range(5)]
+        # Pin NB0..NB3 in active LRU (size 4)
+        for c in cards[:4]:
+            ws.get_notebook_db(c["id"])
+        before_keys = list(ws._db_cache.keys())
+        assert len(before_keys) == 4
+
+        # Borrowing NB4 without eviction must NOT evict NB0 from LRU
+        nb4_root = ws.resolve_notebook_root(ws.list_notebook_entries()[4])
+        with ws.borrow_db_no_evict(nb4_root) as borrowed:
+            assert borrowed is not None
+            assert borrowed.get_stats()["source_count"] == 0
+        assert list(ws._db_cache.keys()) == before_keys
+        ws.close_all_dbs()

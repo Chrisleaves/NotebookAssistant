@@ -23,6 +23,7 @@ import {
   resolveNotebookCover,
 } from '@/views/HomeHub/notebookIcons';
 import { openInExplorer } from '@/api/tauriBridge';
+import { pushToast } from '@/components/ui/toast';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -115,9 +116,20 @@ export function NotebookCard({
         <Pencil className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
         {t('home.cardEdit')}
       </Item>
-      <Item onSelect={() => void openInExplorer(notebook.root_path)}>
+      <Item
+        onSelect={async () => {
+          const opened = await openInExplorer(notebook.root_path).catch(() => false);
+          if (!opened) {
+            pushToast(
+              '浏览器预览模式无法直接唤起资源管理器',
+              'info',
+              notebook.root_path
+            );
+          }
+        }}
+      >
         <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-        {t('common.open')}
+        {t('home.cardOpenFolder')}
       </Item>
       <Sep />
       <Item onSelect={() => onToggleArchive(notebook)}>
@@ -179,9 +191,9 @@ export function NotebookCard({
               )}
             />
 
-            {/* Top Controls Row: Frosted Icon + Pin & More Menu */}
+            {/* Top Controls Row: Solid Translucent Icon + Pin & More Menu (no per-card backdrop-blur layer bloat) */}
             <div className="relative z-10 flex items-center justify-between gap-2">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-white/85 text-accent shadow-subtle backdrop-blur-sm transition-transform duration-200 group-hover:scale-[1.04] dark:bg-elevated/85">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-white/92 text-accent shadow-subtle transition-transform duration-200 group-hover:scale-[1.04] dark:bg-elevated/92">
                 <Icon className="h-[18px] w-[18px]" strokeWidth={1.85} aria-hidden="true" />
               </div>
 
@@ -189,7 +201,7 @@ export function NotebookCard({
                 {notebook.pinned && (
                   <span
                     title="已置顶"
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border/70 bg-white/85 text-accent shadow-subtle backdrop-blur-sm dark:bg-elevated/85"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border/70 bg-white/92 text-accent shadow-subtle dark:bg-elevated/92"
                   >
                     <Pin className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                   </span>
@@ -201,7 +213,7 @@ export function NotebookCard({
                       aria-label={`${notebook.title} 更多操作`}
                       onClick={(e) => e.stopPropagation()}
                       onKeyDown={(e) => e.stopPropagation()}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/60 text-secondary-foreground backdrop-blur-sm transition-colors hover:bg-white/95 hover:text-foreground dark:bg-elevated/55 dark:hover:bg-elevated/95 cursor-pointer"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/80 text-secondary-foreground transition-colors hover:bg-white hover:text-foreground dark:bg-elevated/80 dark:hover:bg-elevated cursor-pointer"
                     >
                       <MoreHorizontal className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
                     </button>

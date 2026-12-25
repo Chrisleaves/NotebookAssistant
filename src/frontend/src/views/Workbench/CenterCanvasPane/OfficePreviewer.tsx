@@ -48,7 +48,7 @@ export function OfficePreviewer({
     queryKey: ['preview', notebookId, documentId],
     queryFn: () =>
       fetchSourcePreview(notebookId, documentId, isPpt ? { unitsMode: 'page_summary' } : undefined),
-    gcTime: 120_000,
+    gcTime: 30_000,
   });
 
   const retryRenderMutation = useMutation({
@@ -97,12 +97,15 @@ export function OfficePreviewer({
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = preview.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15_000);
+      try {
+        a.href = blobUrl;
+        a.download = preview.name;
+        document.body.appendChild(a);
+        a.click();
+      } finally {
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2_000);
+      }
       pushToast('已下载原文件，桌面端将直接调用默认软件打开', 'info', preview.name);
     } catch (err) {
       pushToast('获取原文件失败', 'error', (err as Error).message);
@@ -126,6 +129,7 @@ export function OfficePreviewer({
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+    useWorkbenchStore.getState().clearTargetCitation();
     const timer = window.setTimeout(() => setHighlightedUnitId(null), 3200);
     return () => window.clearTimeout(timer);
   }, [targetCitation, documentId, isPpt, preview]);
@@ -135,6 +139,21 @@ export function OfficePreviewer({
       <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center text-[0.9rem] text-muted-foreground">
         <Loader2 className="h-5 w-5 animate-spin text-accent" aria-hidden="true" />
         <span>{isPpt ? '正在加载幻灯片预览...' : '正在加载结构化文档预览...'}</span>
+      </div>
+    );
+  }
+
+  if (previewQuery.isError && !preview) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <AlertTriangle className="h-6 w-6 text-warning" aria-hidden="true" />
+        <div className="text-[15px] font-semibold text-foreground">{t('common.loadFailed')}</div>
+        <p className="max-w-sm text-[13px] text-muted-foreground">
+          {(previewQuery.error as Error | null)?.message || '无法加载文档预览内容'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void previewQuery.refetch()}>
+          {t('common.retry')}
+        </Button>
       </div>
     );
   }

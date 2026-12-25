@@ -159,24 +159,40 @@ export async function watchNotebookDir(
     return () => {};
   }
 
-  await invokeTauri<void>('watch_notebook_dir', {
+  const watchId = await invokeTauri<number>('watch_notebook_dir', {
     notebook_id: notebookId,
     root_path: rootPath,
   });
 
   let unlisten: (() => void) | undefined;
   if (onChange) {
-    const { listen } = await import('@tauri-apps/api/event');
-    unlisten = await listen<{ notebook_id: string; paths: string[] }>('fs-changed', (evt) => {
-      if (evt.payload.notebook_id === notebookId) {
-        onChange(evt.payload);
+    try {
+      const { listen } = await import('@tauri-apps/api/event');
+      unlisten = await listen<{ notebook_id: string; paths: string[] }>('fs-changed', (evt) => {
+        if (evt.payload.notebook_id === notebookId) {
+          onChange(evt.payload);
+        }
+      });
+    } catch (err) {
+      if (watchId) {
+        void invokeTauri<void>('unwatch_notebook_dir', {
+          notebook_id: notebookId,
+          watch_id: watchId,
+        }).catch(() => {});
       }
-    });
+      throw err;
+    }
   }
 
+  let disposed = false;
   return () => {
+    if (disposed) return;
+    disposed = true;
     unlisten?.();
-    void invokeTauri<void>('unwatch_notebook_dir', { notebook_id: notebookId }).catch(() => {});
+    void invokeTauri<void>('unwatch_notebook_dir', {
+      notebook_id: notebookId,
+      watch_id: watchId || undefined,
+    }).catch(() => {});
   };
 }
 

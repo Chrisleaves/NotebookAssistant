@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -27,29 +28,42 @@ from app.storage.sqlite_db import NotebookDB
 
 logger = logging.getLogger(__name__)
 
+class _WeakLock:
+    __slots__ = ("_lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> bool:
+        return self._lock.acquire()
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._lock.release()
+
+
 _DOC_INDEX_LOCKS_GUARD = threading.Lock()
-_DOC_INDEX_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_DOC_INDEX_LOCKS: weakref.WeakValueDictionary[tuple[str, str], _WeakLock] = weakref.WeakValueDictionary()
 _NB_DB_WRITE_LOCKS_GUARD = threading.Lock()
-_NB_DB_WRITE_LOCKS: dict[str, threading.Lock] = {}
+_NB_DB_WRITE_LOCKS: weakref.WeakValueDictionary[str, _WeakLock] = weakref.WeakValueDictionary()
 _PARALLEL_PARSE_CONCURRENCY = 4
 
 
-def _get_doc_index_lock(notebook_root: Path, document_id: str) -> threading.Lock:
+def _get_doc_index_lock(notebook_root: Path, document_id: str) -> _WeakLock:
     key = (str(notebook_root.resolve()), document_id)
     with _DOC_INDEX_LOCKS_GUARD:
         lock = _DOC_INDEX_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = _WeakLock()
             _DOC_INDEX_LOCKS[key] = lock
         return lock
 
 
-def _get_nb_db_write_lock(notebook_root: Path) -> threading.Lock:
+def _get_nb_db_write_lock(notebook_root: Path) -> _WeakLock:
     key = str(notebook_root.resolve())
     with _NB_DB_WRITE_LOCKS_GUARD:
         lock = _NB_DB_WRITE_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = _WeakLock()
             _NB_DB_WRITE_LOCKS[key] = lock
         return lock
 
@@ -280,64 +294,35 @@ async def run_batch_index_job(
     total = max(1, len(items))
     succeeded: list[str] = []
     failed: list[dict[str, str]] = []
+    pptx_queue: list[tuple[str, str, Path, str, dict[str, Any]]] = []
+    rendered_set: set[str] = set()
+    job_finalized = False
     should_prerender_pptx = allow_pptx_prerender or pptx_render_override is not None
     use_two_stage = len(items) >= 2 and should_prerender_pptx and any(
         Path(rp).suffix.lower() == ".pptx" for _, rp in items
     )
 
-    if len(items) <= 1:
-        for idx, (doc_id, rel_path) in enumerate(items, start=1):
-            job_bus.update_job(
-                job_id,
-                status="running",
-                progress=(idx - 1) / total,
-                message=f"正在解析 ({idx}/{total}): {Path(rel_path).name}",
-            )
-            job_bus.publish(
-                notebook_id,
-                "index_progress",
-                {
-                    "job_id": job_id,
-                    "document_id": doc_id,
-                    "rel_path": rel_path,
-                    "progress": round((idx - 1) / total, 4),
-                },
-            )
-            try:
-                await asyncio.to_thread(
-                    index_single_document,
-                    db=db,
-                    notebook_id=notebook_id,
-                    notebook_root=notebook_root,
-                    document_id=doc_id,
-                    rel_path=rel_path,
-                    job_bus=job_bus,
-                    allow_pptx_prerender=allow_pptx_prerender,
-                    pptx_render_override=pptx_render_override,
-                    defer_pptx_render=False,
+    try:
+        if len(items) <= 1:
+            for idx, (doc_id, rel_path) in enumerate(items, start=1):
+                job_bus.update_job(
+                    job_id,
+                    status="running",
+                    progress=(idx - 1) / total,
+                    message=f"正在解析 ({idx}/{total}): {Path(rel_path).name}",
                 )
-                succeeded.append(doc_id)
-            except Exception as exc:
-                failed.append({"document_id": doc_id, "rel_path": rel_path, "error": str(exc)})
-    else:
-        # Stage 1: Parse text & structure in parallel across up to 4 worker threads
-        parse_weight = 0.45 if use_two_stage else 1.0
-        sem = asyncio.Semaphore(min(_PARALLEL_PARSE_CONCURRENCY, len(items)))
-        parsed_done = 0
-        pptx_queue: list[tuple[str, str, Path, str, dict[str, Any]]] = []
-
-        job_bus.update_job(
-            job_id,
-            status="running",
-            progress=0.02,
-            message=f"正在并行解析 {len(items)} 份文档文本与目录结构...",
-        )
-
-        async def _parse_one(doc_id: str, rel_path: str) -> None:
-            nonlocal parsed_done
-            async with sem:
+                job_bus.publish(
+                    notebook_id,
+                    "index_progress",
+                    {
+                        "job_id": job_id,
+                        "document_id": doc_id,
+                        "rel_path": rel_path,
+                        "progress": round((idx - 1) / total, 4),
+                    },
+                )
                 try:
-                    doc_info = await asyncio.to_thread(
+                    await asyncio.to_thread(
                         index_single_document,
                         db=db,
                         notebook_id=notebook_id,
@@ -347,115 +332,178 @@ async def run_batch_index_job(
                         job_bus=job_bus,
                         allow_pptx_prerender=allow_pptx_prerender,
                         pptx_render_override=pptx_render_override,
-                        defer_pptx_render=use_two_stage,
+                        defer_pptx_render=False,
                     )
                     succeeded.append(doc_id)
-                    if use_two_stage and Path(rel_path).suffix.lower() == ".pptx":
-                        abs_p = (notebook_root / rel_path).resolve()
-                        digest = str(doc_info.get("sha256") or "") or sha256_file(abs_p)
-                        pptx_queue.append((doc_id, rel_path, abs_p, digest, doc_info))
                 except Exception as exc:
                     failed.append({"document_id": doc_id, "rel_path": rel_path, "error": str(exc)})
-                finally:
-                    parsed_done += 1
-                    prog = round((parsed_done / total) * parse_weight, 4)
-                    job_bus.update_job(
-                        job_id,
-                        status="running",
-                        progress=prog,
-                        message=f"已解析文本 ({parsed_done}/{total}): {Path(rel_path).name}",
-                    )
-
-        await asyncio.gather(*(_parse_one(did, rp) for did, rp in items))
-
-        # Stage 2: High-speed batch PPTX rendering (1 shared Office/WPS COM instance or parallel LibreOffice)
-        if pptx_queue:
-            db_lock = _get_nb_db_write_lock(notebook_root)
-            meta_by_doc = {
-                did: (rp, info) for did, rp, _abs_p, _dig, info in pptx_queue
-            }
-            rendered_set: set[str] = set()
-            render_total = len(pptx_queue)
-            render_lock = threading.Lock()
+        else:
+            # Stage 1: Parse text & structure in parallel across up to 4 worker threads
+            parse_weight = 0.45 if use_two_stage else 1.0
+            sem = asyncio.Semaphore(min(_PARALLEL_PARSE_CONCURRENCY, len(items)))
+            parsed_done = 0
 
             job_bus.update_job(
                 job_id,
                 status="running",
-                progress=parse_weight,
-                message=f"正在批量渲染 {render_total} 份幻灯片预览...",
+                progress=0.02,
+                message=f"正在并行解析 {len(items)} 份文档文本与目录结构...",
             )
 
-            def _mark_pptx_done(did: str, res: PptxRenderResult) -> None:
-                with render_lock:
-                    if did in rendered_set:
-                        return
-                    rendered_set.add(did)
-                    done_cnt = len(rendered_set)
-                rp, info = meta_by_doc[did]
-                with db_lock:
-                    db.update_document_status(did, "ready", None)
-                prog = round(parse_weight + (done_cnt / render_total) * (1.0 - parse_weight), 4)
+            async def _parse_one(doc_id: str, rel_path: str) -> None:
+                nonlocal parsed_done
+                async with sem:
+                    try:
+                        doc_info = await asyncio.to_thread(
+                            index_single_document,
+                            db=db,
+                            notebook_id=notebook_id,
+                            notebook_root=notebook_root,
+                            document_id=doc_id,
+                            rel_path=rel_path,
+                            job_bus=job_bus,
+                            allow_pptx_prerender=allow_pptx_prerender,
+                            pptx_render_override=pptx_render_override,
+                            defer_pptx_render=use_two_stage,
+                        )
+                        succeeded.append(doc_id)
+                        if use_two_stage and Path(rel_path).suffix.lower() == ".pptx":
+                            abs_p = (notebook_root / rel_path).resolve()
+                            digest = str(doc_info.get("sha256") or "") or sha256_file(abs_p)
+                            pptx_queue.append((doc_id, rel_path, abs_p, digest, doc_info))
+                    except Exception as exc:
+                        failed.append({"document_id": doc_id, "rel_path": rel_path, "error": str(exc)})
+                    finally:
+                        parsed_done += 1
+                        prog = round((parsed_done / total) * parse_weight, 4)
+                        job_bus.update_job(
+                            job_id,
+                            status="running",
+                            progress=prog,
+                            message=f"已解析文本 ({parsed_done}/{total}): {Path(rel_path).name}",
+                        )
+
+            await asyncio.gather(*(_parse_one(did, rp) for did, rp in items))
+
+            # Stage 2: High-speed batch PPTX rendering (1 shared Office/WPS COM instance or parallel LibreOffice)
+            if pptx_queue:
+                db_lock = _get_nb_db_write_lock(notebook_root)
+                meta_by_doc = {
+                    did: (rp, info) for did, rp, _abs_p, _dig, info in pptx_queue
+                }
+                render_total = len(pptx_queue)
+                render_lock = threading.Lock()
+
                 job_bus.update_job(
                     job_id,
                     status="running",
-                    progress=prog,
-                    message=f"已渲染幻灯片 ({done_cnt}/{render_total}): {Path(rp).name}",
-                )
-                job_bus.publish(
-                    notebook_id,
-                    "index_completed",
-                    {
-                        "document_id": did,
-                        "rel_path": rp,
-                        "index_status": "ready",
-                        "page_count": int(info.get("page_count") or res.page_count or 0),
-                        "token_count": int(info.get("token_count") or 0),
-                        "scanned_pages": info.get("scanned_pages") or [],
-                    },
+                    progress=parse_weight,
+                    message=f"正在批量渲染 {render_total} 份幻灯片预览...",
                 )
 
+                def _mark_pptx_done(did: str, res: PptxRenderResult) -> None:
+                    with render_lock:
+                        if did in rendered_set:
+                            return
+                        rendered_set.add(did)
+                        done_cnt = len(rendered_set)
+                    rp, info = meta_by_doc[did]
+                    with db_lock:
+                        db.update_document_status(did, "ready", None)
+                    prog = round(parse_weight + (done_cnt / render_total) * (1.0 - parse_weight), 4)
+                    job_bus.update_job(
+                        job_id,
+                        status="running",
+                        progress=prog,
+                        message=f"已渲染幻灯片 ({done_cnt}/{render_total}): {Path(rp).name}",
+                    )
+                    job_bus.publish(
+                        notebook_id,
+                        "index_completed",
+                        {
+                            "document_id": did,
+                            "rel_path": rp,
+                            "index_status": "ready",
+                            "page_count": int(info.get("page_count") or res.page_count or 0),
+                            "token_count": int(info.get("token_count") or 0),
+                            "scanned_pages": info.get("scanned_pages") or [],
+                        },
+                    )
+
+                try:
+                    await asyncio.to_thread(
+                        render_batch_pptx_pdfs,
+                        notebook_root,
+                        [(did, abs_p, dig) for did, _rp, abs_p, dig, _info in pptx_queue],
+                        allow_native=allow_pptx_prerender,
+                        pptx_render_override=pptx_render_override,
+                        on_item_done=_mark_pptx_done,
+                    )
+                except Exception as exc:
+                    logger.warning("Batch PPTX render stage encountered error: %s", exc)
+                finally:
+                    # Safety net: guarantee no PPTX remains stuck in 'indexing'
+                    for did, _rp, _abs_p, dig, _info in pptx_queue:
+                        if did not in rendered_set:
+                            _mark_pptx_done(
+                                did,
+                                PptxRenderResult(pdf_path=None, engine="fallback", sha256=dig),
+                            )
+
+        # Optional cloud embedding sync (zero calls if embedding slot is not configured; never fails indexing)
+        if succeeded and gateway is not None and gateway.try_resolve_embedding_target() is not None:
             try:
-                await asyncio.to_thread(
-                    render_batch_pptx_pdfs,
-                    notebook_root,
-                    [(did, abs_p, dig) for did, _rp, abs_p, dig, _info in pptx_queue],
-                    allow_native=allow_pptx_prerender,
-                    pptx_render_override=pptx_render_override,
-                    on_item_done=_mark_pptx_done,
+                await sync_notebook_embeddings(
+                    db=db,
+                    gateway=gateway,
+                    notebook_id=notebook_id,
+                    document_ids=succeeded,
+                    force=False,
+                    pricing_overrides=pricing_overrides,
+                    job_bus=job_bus,
+                    embed_override=embed_override,
+                    require_configured=False,
                 )
             except Exception as exc:
-                logger.warning("Batch PPTX render stage encountered error: %s", exc)
-            finally:
-                # Safety net: guarantee no PPTX remains stuck in 'indexing'
-                for did, _rp, _abs_p, dig, _info in pptx_queue:
-                    if did not in rendered_set:
-                        _mark_pptx_done(
-                            did,
-                            PptxRenderResult(pdf_path=None, engine="fallback", sha256=dig),
+                logger.warning("Post-index cloud embedding sync skipped due to error: %s", exc)
+
+        final_status = "completed" if (succeeded or not failed) else "failed"
+        job_bus.update_job(
+            job_id,
+            status=final_status,
+            progress=1.0,
+            message=f"完成索引 {len(succeeded)}/{len(items)} 份文件",
+            result={"succeeded": succeeded, "failed": failed},
+        )
+        job_finalized = True
+    finally:
+        # Outer safety net on cancellation / unexpected failure: never leave PPTXs 'indexing' or job 'running'
+        if pptx_queue:
+            db_lock = _get_nb_db_write_lock(notebook_root)
+            for did, rp, _abs_p, _dig, info in pptx_queue:
+                if did not in rendered_set:
+                    try:
+                        with db_lock:
+                            db.update_document_status(did, "ready", None)
+                        job_bus.publish(
+                            notebook_id,
+                            "index_completed",
+                            {
+                                "document_id": did,
+                                "rel_path": rp,
+                                "index_status": "ready",
+                                "page_count": int(info.get("page_count") or 0),
+                                "token_count": int(info.get("token_count") or 0),
+                                "scanned_pages": info.get("scanned_pages") or [],
+                            },
                         )
-
-    # Optional cloud embedding sync (zero calls if embedding slot is not configured; never fails indexing)
-    if succeeded and gateway is not None and gateway.try_resolve_embedding_target() is not None:
-        try:
-            await sync_notebook_embeddings(
-                db=db,
-                gateway=gateway,
-                notebook_id=notebook_id,
-                document_ids=succeeded,
-                force=False,
-                pricing_overrides=pricing_overrides,
-                job_bus=job_bus,
-                embed_override=embed_override,
-                require_configured=False,
+                    except Exception:
+                        pass
+        if not job_finalized:
+            job_bus.update_job(
+                job_id,
+                status="failed",
+                progress=1.0,
+                message=f"索引任务中断（已完成 {len(succeeded)}/{len(items)}）",
+                result={"succeeded": succeeded, "failed": failed},
             )
-        except Exception as exc:
-            logger.warning("Post-index cloud embedding sync skipped due to error: %s", exc)
-
-    final_status = "completed" if (succeeded or not failed) else "failed"
-    job_bus.update_job(
-        job_id,
-        status=final_status,
-        progress=1.0,
-        message=f"完成索引 {len(succeeded)}/{len(items)} 份文件",
-        result={"succeeded": succeeded, "failed": failed},
-    )

@@ -130,18 +130,9 @@ def usage_summary(
     since_dt = datetime.now(timezone.utc) - timedelta(days=days)
     since_iso = since_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
-    dbs: list[NotebookDB] = []
-    if notebook_id:
-        _, _, db = container.workspace.get_notebook_db(notebook_id)
-        dbs.append(db)
-    else:
-        for entry in container.workspace.list_notebook_entries(archived=False):
-            nb_root = container.workspace.resolve_notebook_root(entry)
-            if nb_root.exists():
-                dbs.append(container.workspace.get_db_for_root(nb_root))
-
     by_provider_map: dict[str, dict[str, Any]] = {}
-    for db in dbs:
+
+    def _merge_usage(db: NotebookDB) -> None:
         for row in db.query_usage_since(since_iso):
             pid = row["provider_id"]
             if pid not in by_provider_map:
@@ -156,6 +147,18 @@ def usage_summary(
             by_provider_map[pid]["estimated_cost_usd"] = round(
                 by_provider_map[pid]["estimated_cost_usd"] + row["estimated_cost_usd"], 6
             )
+
+    if notebook_id:
+        _, _, db = container.workspace.get_notebook_db(notebook_id)
+        _merge_usage(db)
+    else:
+        for entry in container.workspace.list_notebook_entries(archived=False):
+            nb_root = container.workspace.resolve_notebook_root(entry)
+            if not nb_root.exists():
+                continue
+            with container.workspace.borrow_db_no_evict(nb_root) as db:
+                if db is not None:
+                    _merge_usage(db)
 
     by_provider = sorted(by_provider_map.values(), key=lambda x: x["provider_id"])
     total_prompt = sum(x["prompt_tokens"] for x in by_provider)

@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -75,6 +75,7 @@ export function ReportCanvas({
   } = useStudioStore.getState();
 
   const { ref: containerRef, width: containerWidth } = useContainerWidth(760);
+  const articleRef = useRef<HTMLElement | null>(null);
   const [tocToggle, setTocToggle] = useState<boolean | null>(null);
   const showToc = tocToggle ?? containerWidth >= 700;
   const [exportedPath, setExportedPath] = useState<{ rel: string; abs: string } | null>(null);
@@ -487,6 +488,33 @@ export function ReportCanvas({
     );
   }
 
+  if (!draft && detailQuery.isError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <AlertCircle className="h-6 w-6 text-warning" aria-hidden="true" />
+        <div className="text-[14px] font-medium text-foreground">报告加载失败</div>
+        <p className="max-w-sm text-[12.5px] text-muted-foreground">
+          {(detailQuery.error as Error | null)?.message || '无法加载深度研读报告'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void detailQuery.refetch()}>
+          重试
+        </Button>
+      </div>
+    );
+  }
+
+  const handleTocClick = (headingIdx: number, headingText: string) => {
+    const root = articleRef.current;
+    if (!root) return;
+    const domHeadings = Array.from(root.querySelectorAll('h1, h2, h3'));
+    const target =
+      domHeadings[headingIdx] ||
+      domHeadings.find((el) => (el.textContent || '').trim() === headingText);
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div ref={containerRef} className="flex h-full flex-col bg-canvas">
       {/* Toolbar */}
@@ -636,24 +664,29 @@ export function ReportCanvas({
             </div>
             <nav className="space-y-1">
               {headings.map((h, i) => (
-                <div
+                <button
                   key={`${h.text}-${i}`}
-                  style={{ paddingLeft: `${(h.level - 1) * 10}px` }}
+                  type="button"
+                  onClick={() => handleTocClick(i, h.text)}
+                  style={{ paddingLeft: `${(h.level - 1) * 10 + 6}px` }}
                   className={cn(
-                    'truncate rounded px-1.5 py-1 text-[12.5px] text-secondary-foreground',
+                    'block w-full truncate rounded pr-1.5 py-1 text-left text-[12.5px] text-secondary-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer',
                     h.level === 1 && 'font-semibold text-foreground'
                   )}
                   title={h.text}
                 >
                   {h.text}
-                </div>
+                </button>
               ))}
             </nav>
           </aside>
         )}
 
         <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <article className="mx-auto max-w-3xl rounded-xl border border-border bg-elevated px-5 py-5 sm:px-8 sm:py-7 shadow-subtle space-y-5">
+          <article
+            ref={articleRef}
+            className="mx-auto max-w-3xl rounded-xl border border-border bg-elevated px-5 py-5 sm:px-8 sm:py-7 shadow-subtle space-y-5"
+          >
             {markdownContent ? (
               <GroundedMarkdown content={markdownContent} citations={allCitations} />
             ) : (

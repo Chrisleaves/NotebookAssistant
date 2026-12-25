@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import type { CitationObject } from '@/api/types';
 import { useI18n } from '@/i18n';
@@ -22,8 +22,32 @@ export const CitationPopover = React.memo(function CitationPopover({
   const { t } = useI18n();
   const jumpToCitation = useWorkbenchStore((s) => s.jumpToCitation);
   const [open, setOpen] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const cancelClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const handleOpenHover = useCallback(() => {
+    cancelClose();
+    setOpen(true);
+  }, [cancelClose]);
+
+  const handleScheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setOpen(false);
+    }, 150);
+  }, [cancelClose]);
+
+  useEffect(() => cancelClose, [cancelClose]);
 
   const handleJump = () => {
+    cancelClose();
     jumpToCitation(citation);
     setOpen(false);
   };
@@ -44,8 +68,8 @@ export const CitationPopover = React.memo(function CitationPopover({
             e.preventDefault();
             handleJump();
           }}
-          onMouseEnter={() => setOpen(true)}
-          onMouseLeave={() => setOpen(false)}
+          onMouseEnter={handleOpenHover}
+          onMouseLeave={handleScheduleClose}
           aria-label={`引用 [${citation.index}] ${citation.document_name} 第 ${citation.page_no} 页，点击跳转至该页`}
           className="citation-badge-btn tabular-nums"
         >
@@ -55,8 +79,8 @@ export const CitationPopover = React.memo(function CitationPopover({
       <PopoverContent
         side="top"
         align="start"
-        onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
+        onMouseEnter={handleOpenHover}
+        onMouseLeave={handleScheduleClose}
         className="w-80 p-3.5 space-y-2.5"
       >
         <div className="flex items-start justify-between gap-2">

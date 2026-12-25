@@ -13,6 +13,9 @@ import {
 } from '@/api/tauriBridge';
 import type { TreeFileNode, TreeNode } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
+import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
+import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
@@ -202,11 +205,15 @@ export function Workbench({ notebookId }: WorkbenchProps) {
 
   // Auto-open first PDF source on fresh notebook entry for immediate orientation
   useEffect(() => {
-    const transition = useAppStore.getState().notebookTransition;
+    const appState = useAppStore.getState();
+    const transition = appState.notebookTransition;
     if (transition && transition.direction === 'enter' && transition.notebookId !== notebookId) {
       return;
     }
-    if (!treeQuery.data || tabs.length > 0) return;
+    if (appState.pendingOpenDoc && appState.pendingOpenDoc.notebookId === notebookId) {
+      return;
+    }
+    if (!treeQuery.data || useWorkbenchStore.getState().tabs.length > 0) return;
     const preferredPdf = availableSources.find((f) => f.file_ext === '.pdf');
     const fallback = preferredPdf || availableNotes[0] || availableSources[0];
     if (fallback) {
@@ -387,14 +394,22 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     };
   }, [enqueueInvalidation]);
 
-  // Evict heavy notebook-scoped queries when switching away or returning to HomeHub
+  // Evict heavy notebook-scoped queries and abort orphaned streams when switching away or returning to HomeHub
   useEffect(() => {
     return () => {
+      useChatStore.getState().abortStream();
+      useStudioStore.getState().abortActiveJob();
+      useScopeStore.getState().reset();
       queryClient.removeQueries({ queryKey: ['preview', notebookId] });
       queryClient.removeQueries({ queryKey: ['note', notebookId] });
       queryClient.removeQueries({ queryKey: ['messages', notebookId] });
       queryClient.removeQueries({ queryKey: ['studio-artifact', notebookId] });
+      queryClient.removeQueries({ queryKey: ['studio-artifacts', notebookId] });
+      queryClient.removeQueries({ queryKey: ['studio-templates', notebookId] });
       queryClient.removeQueries({ queryKey: ['graph', notebookId] });
+      queryClient.removeQueries({ queryKey: ['tree', notebookId] });
+      queryClient.removeQueries({ queryKey: ['sessions', notebookId] });
+      queryClient.removeQueries({ queryKey: ['notebook', notebookId] });
     };
   }, [notebookId, queryClient]);
 
@@ -418,30 +433,63 @@ export function Workbench({ notebookId }: WorkbenchProps) {
     let dispose: (() => void) | undefined;
     void watchNotebookDir(notebookId, watchTarget, () => {
       enqueueInvalidation.schedule({ tree: true, notebook: true, toast: true });
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        dispose = fn;
-      }
-    });
+    })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          dispose = fn;
+        }
+      })
+      .catch(() => {
+        // Non-fatal in browser mode or unavailable path
+      });
     return () => {
       cancelled = true;
       dispose?.();
     };
   }, [notebookId, notebookQuery.data?.root_path, settingsQuery.data?.workspace_root, enqueueInvalidation]);
 
-  // Real-time per-notebook SSE events (vision_needed nagging intentionally removed)
+  // Real-time per-notebook SSE events with capped exponential backoff, clean-EOF reconnect, and hidden-tab pause
   useEffect(() => {
-    const controller = new AbortController();
+    let activeController: AbortController | null = null;
     let reconnectTimer: number | undefined;
     let cancelled = false;
+    let attempt = 0;
+
+    const clearTimer = () => {
+      if (reconnectTimer !== undefined) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      clearTimer();
+      const delay = Math.min(30_000, 1000 * Math.pow(2, attempt));
+      attempt = Math.min(attempt + 1, 5);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        if (!cancelled && (typeof document === 'undefined' || !document.hidden)) {
+          void connect();
+        }
+      }, delay);
+    };
 
     const connect = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
       try {
         await subscribeNotebookEvents(
           notebookId,
           (evt) => {
+            attempt = 0;
             if (evt.event === 'index_completed') {
               suppressWatcherToastUntilRef.current = Date.now() + 2000;
               enqueueInvalidation.schedule({
@@ -467,21 +515,44 @@ export function Workbench({ notebookId }: WorkbenchProps) {
           },
           controller.signal
         );
+        // Server closed SSE cleanly (e.g. idle timeout or restart) — reconnect with backoff
+        if (!cancelled && !controller.signal.aborted) {
+          scheduleReconnect();
+        }
       } catch (err) {
-        if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (cancelled || controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
           return;
         }
-        reconnectTimer = window.setTimeout(() => {
-          if (!cancelled) void connect();
-        }, 3000);
+        scheduleReconnect();
       }
     };
+
+    const handleVisibilityChange = () => {
+      if (cancelled) return;
+      if (document.hidden) {
+        clearTimer();
+        activeController?.abort();
+        activeController = null;
+      } else {
+        attempt = 0;
+        clearTimer();
+        void connect();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     void connect();
     return () => {
       cancelled = true;
-      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
-      controller.abort();
+      clearTimer();
+      activeController?.abort();
+      activeController = null;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [notebookId, enqueueInvalidation]);
 

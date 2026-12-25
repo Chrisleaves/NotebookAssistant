@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-export const APP_DISPLAY_VERSION = 'v0.0.14';
+export const APP_DISPLAY_VERSION = 'v0.1.0';
 
 export function BrandVersionMenu() {
   const { t } = useI18n();

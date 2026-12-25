@@ -59,9 +59,8 @@ export function AppSettingsModal() {
   const [draft, setDraft] = useState<AppSettingsDraft | null>(null);
 
   useEffect(() => {
-    if (appSettingsOpen) {
-      preloadGoogleFontPreviews(language);
-    }
+    if (!appSettingsOpen) return;
+    return preloadGoogleFontPreviews(language);
   }, [appSettingsOpen, language]);
 
   const settingsQuery = useQuery({
@@ -197,11 +196,23 @@ export function AppSettingsModal() {
         </div>
 
         <AnimatedModalBody
-          contentKey={!draft ? 'loading' : 'ready'}
+          contentKey={settingsQuery.isError && !draft ? 'error' : !draft ? 'loading' : 'ready'}
           maxHeightVh={0.72}
           innerClassName="px-6 py-5"
         >
-          {!draft ? (
+          {settingsQuery.isError && !draft ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+              <div className="text-[14px] font-medium text-foreground">
+                {t('common.loadFailed')}
+              </div>
+              <p className="max-w-sm text-[12.5px] text-muted-foreground">
+                {(settingsQuery.error as Error | null)?.message || '无法加载应用设置'}
+              </p>
+              <Button size="sm" variant="outline" onClick={() => void settingsQuery.refetch()}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : !draft ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[13.5px] text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               {t('settings.loading')}

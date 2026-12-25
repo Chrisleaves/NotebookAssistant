@@ -487,6 +487,8 @@ export function GraphView({ notebookId }: GraphViewProps) {
   );
 
   const didInitialFitRef = useRef(false);
+  const fitToViewportRef = useRef(fitToViewport);
+  fitToViewportRef.current = fitToViewport;
 
   // Sync graph topology into live physics engine with gentle pre-warm + live bloom
   useEffect(() => {
@@ -512,11 +514,11 @@ export function GraphView({ notebookId }: GraphViewProps) {
 
     if (!didInitialFitRef.current && Object.keys(snap).length > 0) {
       didInitialFitRef.current = true;
-      fitToViewport(snap);
+      fitToViewportRef.current(snap);
     }
 
     reheatPhysics(isFresh ? 0.9 : 0.45);
-  }, [allNodes, allEdges, fitToViewport, reheatPhysics]);
+  }, [allNodes, allEdges, reheatPhysics]);
 
   useEffect(() => {
     didInitialFitRef.current = false;
@@ -653,11 +655,18 @@ export function GraphView({ notebookId }: GraphViewProps) {
     reheatPhysics(0.95);
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setZoom((z) => Number(Math.min(2.6, Math.max(0.35, z * factor)).toFixed(2)));
-  };
+  // Native non-passive wheel zoom listener so preventDefault works cleanly without Chromium passive warnings
+  useEffect(() => {
+    const wrapEl = svgWrapRef.current;
+    if (!wrapEl) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      setZoom((z) => Number(Math.min(2.6, Math.max(0.35, z * factor)).toFixed(2)));
+    };
+    wrapEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => wrapEl.removeEventListener('wheel', onWheel);
+  }, [visibleNodes.length]);
 
   const pointerClickHandledRef = useRef(false);
   const lastNodeDraggedRef = useRef(false);
@@ -1033,6 +1042,16 @@ export function GraphView({ notebookId }: GraphViewProps) {
             <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
             {t('graph.loading')}
           </div>
+        ) : graphQuery.isError && !graphQuery.data ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+            <div className="text-[1rem] font-semibold text-foreground">{t('common.loadFailed')}</div>
+            <p className="max-w-sm text-[0.85rem] text-muted-foreground">
+              {(graphQuery.error as Error | null)?.message || '无法加载知识关系图谱'}
+            </p>
+            <Button size="sm" variant="outline" onClick={() => void graphQuery.refetch()}>
+              {t('common.retry')}
+            </Button>
+          </div>
         ) : visibleNodes.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-border bg-elevated text-accent shadow-subtle">
@@ -1051,7 +1070,6 @@ export function GraphView({ notebookId }: GraphViewProps) {
               'h-full w-full touch-none',
               isDragging ? 'cursor-grabbing' : 'cursor-grab'
             )}
-            onWheel={handleWheel}
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={(e) => finishDrag(e)}

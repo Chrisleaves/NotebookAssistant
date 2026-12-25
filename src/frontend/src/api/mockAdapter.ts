@@ -2203,6 +2203,26 @@ export const mockAdapter = {
   },
 
   async deleteNotebook(notebookId: string): Promise<{ deleted: boolean }> {
+    const zones = treesMap.get(notebookId);
+    if (zones) {
+      const files = [
+        ...collectFiles(zones.sources),
+        ...collectFiles(zones.notes),
+        ...collectFiles(zones.studio),
+      ];
+      for (const f of files) {
+        const preview = previewsMap.get(f.id);
+        if (preview?.customUrl?.startsWith('blob:') && typeof URL !== 'undefined') {
+          try {
+            URL.revokeObjectURL(preview.customUrl);
+          } catch {
+            // Ignore in non-DOM test env
+          }
+        }
+        previewsMap.delete(f.id);
+        notesMap.delete(f.id);
+      }
+    }
     notebooksMap.delete(notebookId);
     treesMap.delete(notebookId);
     sessionsByNotebook.delete(notebookId);
@@ -2665,6 +2685,25 @@ export const mockAdapter = {
     const zones = treesMap.get(notebookId);
     if (!zones) {
       throw new ApiError({ status: 404, code: 'NOTEBOOK_NOT_FOUND', message: '笔记本不存在' });
+    }
+    const allBefore = [
+      ...collectFiles(zones.sources),
+      ...collectFiles(zones.notes),
+      ...collectFiles(zones.studio),
+    ];
+    for (const f of allBefore) {
+      if (f.rel_path === relPath || f.rel_path.startsWith(`${relPath}/`)) {
+        const preview = previewsMap.get(f.id);
+        if (preview?.customUrl?.startsWith('blob:') && typeof URL !== 'undefined') {
+          try {
+            URL.revokeObjectURL(preview.customUrl);
+          } catch {
+            // Ignore in non-DOM test env
+          }
+        }
+        previewsMap.delete(f.id);
+        notesMap.delete(f.id);
+      }
     }
     removeNodeByRelPath(zones.sources, relPath);
     removeNodeByRelPath(zones.notes, relPath);

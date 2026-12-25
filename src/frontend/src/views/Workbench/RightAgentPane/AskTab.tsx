@@ -228,7 +228,7 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
         {vendorKey ? (
           <VendorBrandLogo vendorKey={vendorKey} size="sm" className="h-6 w-6 rounded-md" />
         ) : (
-          <BlueRobotMascot mode="idle" size={24} />
+          <BlueRobotMascot mode="idle" size={24} animate={false} />
         )}
         <span
           data-testid="assistant-model-name"
@@ -352,10 +352,11 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   userDetachedRef: React.MutableRefObject<boolean>;
 }) {
-  const { streamingDraft, streamStage } = useChatStore(
+  const { streamingDraft, streamStage, isStreaming } = useChatStore(
     useShallow((s) => ({
       streamingDraft: s.streamingDraft,
       streamStage: s.streamStage,
+      isStreaming: s.isStreaming,
     }))
   );
 
@@ -390,7 +391,7 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
   return (
     <AssistantMessageBubble
       msg={streamingDraft}
-      streaming
+      streaming={isStreaming}
       streamStageDetail={streamStage?.detail ?? null}
       providerBaseUrlById={providerBaseUrlById}
       isCopied={false}
@@ -826,16 +827,16 @@ export function AskTab({ notebookId }: AskTabProps) {
         if (hadStreamError) {
           const draft = useChatStore.getState().streamingDraft;
           if (!draft || (!draft.content && !draft.reasoning_content)) {
-            endStream();
+            endStream(controller);
           }
         } else {
-          endStream();
+          endStream(controller);
         }
       } catch (err) {
         flushPendingDeltas();
         if ((err as { name?: string })?.name === 'AbortError') {
           pushToast('已中止本次流式生成', 'info');
-          endStream();
+          endStream(controller);
           void queryClient.invalidateQueries({ queryKey: ['messages', notebookId, sessionId] });
           return true;
         }
@@ -1048,7 +1049,7 @@ export function AskTab({ notebookId }: AskTabProps) {
               className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-elevated/95 blue-cream-surface px-3 py-1.5 text-[0.78rem] font-medium text-accent shadow-card backdrop-blur-md hover:border-accent/50 transition-all cursor-pointer"
             >
               <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isStreaming ? '回到最新生成' : '回到底部'}</span>
+              <span>{isStreaming ? t('ask.jumpLatest') : t('ask.jumpBottom')}</span>
             </button>
           </div>
         )}

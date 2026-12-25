@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -144,6 +144,7 @@ export function DeckSlideEditor({
   const useSideRail = containerWidth >= 780;
   const [localDeck, setLocalDeck] = useState<DeckSchema | null>(null);
   const [dirty, setDirty] = useState(false);
+  const editRevisionRef = useRef(0);
   const [selectedIndex, setSelectedIndex] = useState<number>(1);
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenInstruction, setRegenInstruction] = useState('');
@@ -181,6 +182,8 @@ export function DeckSlideEditor({
     (resolvedId.startsWith('draft_') ? undefined : resolvedId);
 
   const markDeckChanged = (updater: (prev: DeckSchema) => DeckSchema) => {
+    if (isStreaming) return;
+    editRevisionRef.current += 1;
     setLocalDeck((prev) => (prev ? updater(prev) : prev));
     setDirty(true);
     setTabDirty(tabId, true);
@@ -189,12 +192,16 @@ export function DeckSlideEditor({
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (!activeArtifactId || !localDeck) throw new Error('当前演示文稿尚未完成落盘');
-      return saveDeck(notebookId, activeArtifactId, localDeck);
+      const rev = editRevisionRef.current;
+      const saved = await saveDeck(notebookId, activeArtifactId, localDeck);
+      return { saved, rev };
     },
-    onSuccess: (saved) => {
-      setLocalDeck(saved);
-      setDirty(false);
-      setTabDirty(tabId, false);
+    onSuccess: ({ saved, rev }) => {
+      if (editRevisionRef.current === rev) {
+        setLocalDeck(saved);
+        setDirty(false);
+        setTabDirty(tabId, false);
+      }
       void queryClient.invalidateQueries({ queryKey: ['studio-artifact', notebookId, activeArtifactId] });
       void queryClient.invalidateQueries({ queryKey: ['studio-artifacts', notebookId] });
       pushToast('PPT 结构已保存', 'success');
@@ -206,16 +213,21 @@ export function DeckSlideEditor({
     mutationFn: async () => {
       if (!activeArtifactId) throw new Error('演示文稿尚未完成落盘');
       if (dirty && localDeck) {
+        const saveRev = editRevisionRef.current;
         await saveDeck(notebookId, activeArtifactId, localDeck);
-        setDirty(false);
-        setTabDirty(tabId, false);
+        if (editRevisionRef.current === saveRev) {
+          setDirty(false);
+          setTabDirty(tabId, false);
+        }
       }
-      return regenerateDeckSlide(notebookId, activeArtifactId, {
+      const startRev = editRevisionRef.current;
+      const updatedSlide = await regenerateDeckSlide(notebookId, activeArtifactId, {
         slide_index: selectedIndex,
         instruction: regenInstruction.trim() || '精简提炼要点并保留原文引用',
       });
+      return { updatedSlide, startRev };
     },
-    onSuccess: (updatedSlide) => {
+    onSuccess: ({ updatedSlide, startRev }) => {
       setLocalDeck((prev) => {
         if (!prev) return prev;
         return {
@@ -225,8 +237,10 @@ export function DeckSlideEditor({
           ),
         };
       });
-      setDirty(false);
-      setTabDirty(tabId, false);
+      if (editRevisionRef.current === startRev) {
+        setDirty(false);
+        setTabDirty(tabId, false);
+      }
       setRegenOpen(false);
       setRegenInstruction('');
       void queryClient.invalidateQueries({ queryKey: ['studio-artifact', notebookId, activeArtifactId] });
@@ -300,11 +314,12 @@ export function DeckSlideEditor({
     onError: (err: Error) => pushToast('转存笔记失败', 'error', err.message),
   });
 
-  // Ctrl+S shortcut to save deck
+  // Ctrl+S shortcut to save deck (guards against concurrent saves and respects focused pane)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        if (dirty && !isStreaming && activeArtifactId) {
+        if (dirty && !isStreaming && activeArtifactId && !saveMutation.isPending) {
           e.preventDefault();
           saveMutation.mutate();
         }
@@ -325,6 +340,21 @@ export function DeckSlideEditor({
       <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         正在加载结构化演示文稿...
+      </div>
+    );
+  }
+
+  if (!deck && detailQuery.isError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <AlertCircle className="h-6 w-6 text-warning" aria-hidden="true" />
+        <div className="text-[14px] font-medium text-foreground">演示文稿加载失败</div>
+        <p className="max-w-sm text-[12.5px] text-muted-foreground">
+          {(detailQuery.error as Error | null)?.message || '无法读取演示文稿内容'}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void detailQuery.refetch()}>
+          重试
+        </Button>
       </div>
     );
   }
@@ -602,6 +632,7 @@ export function DeckSlideEditor({
                       <div className={cn('h-1 w-14 rounded-full', theme.accentBar)} />
                       <input
                         type="text"
+                        readOnly={isStreaming}
                         value={activeSlide.title}
                         onChange={(e) => updateActiveSlide({ title: e.target.value })}
                         aria-label="幻灯片标题"
@@ -613,6 +644,7 @@ export function DeckSlideEditor({
                       />
                       <textarea
                         rows={2}
+                        readOnly={isStreaming}
                         value={activeSlide.subtitle || ''}
                         onChange={(e) => updateActiveSlide({ subtitle: e.target.value })}
                         aria-label="幻灯片副标题"
@@ -629,6 +661,7 @@ export function DeckSlideEditor({
                       <div className="mb-4 space-y-1">
                         <input
                           type="text"
+                          readOnly={isStreaming}
                           value={activeSlide.title}
                           onChange={(e) => updateActiveSlide({ title: e.target.value })}
                           aria-label="幻灯片标题"
@@ -640,6 +673,7 @@ export function DeckSlideEditor({
                         {(activeSlide.subtitle || !isStreaming) && (
                           <input
                             type="text"
+                            readOnly={isStreaming}
                             value={activeSlide.subtitle || ''}
                             onChange={(e) => updateActiveSlide({ subtitle: e.target.value })}
                             aria-label="幻灯片副标题"
@@ -674,6 +708,7 @@ export function DeckSlideEditor({
                               </span>
                               <textarea
                                 rows={2}
+                                readOnly={isStreaming}
                                 value={item}
                                 onChange={(e) => {
                                   const next = [...activeSlide.bullets];
@@ -710,6 +745,7 @@ export function DeckSlideEditor({
                               />
                               <textarea
                                 rows={2}
+                                readOnly={isStreaming}
                                 value={bullet}
                                 onChange={(e) => {
                                   const next = [...activeSlide.bullets];
@@ -741,6 +777,7 @@ export function DeckSlideEditor({
                             >
                               <input
                                 type="text"
+                                readOnly={isStreaming}
                                 value={col.heading}
                                 onChange={(e) => {
                                   const cols = (activeSlide.columns ?? []).map((c, i) =>
@@ -761,6 +798,7 @@ export function DeckSlideEditor({
                                     <span className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', theme.accentBar)} />
                                     <textarea
                                       rows={2}
+                                      readOnly={isStreaming}
                                       value={pt}
                                       onChange={(e) => {
                                         const cols = (activeSlide.columns ?? []).map((c, i) =>
@@ -819,6 +857,7 @@ export function DeckSlideEditor({
                                     >
                                       <input
                                         type="text"
+                                        readOnly={isStreaming}
                                         value={cell}
                                         onChange={(e) => {
                                           if (!activeSlide.table) return;
@@ -940,6 +979,7 @@ export function DeckSlideEditor({
                 </div>
                 <textarea
                   rows={3}
+                  readOnly={isStreaming}
                   value={activeSlide.speaker_notes}
                   onChange={(e) => updateActiveSlide({ speaker_notes: e.target.value })}
                   aria-label="演讲者备注"

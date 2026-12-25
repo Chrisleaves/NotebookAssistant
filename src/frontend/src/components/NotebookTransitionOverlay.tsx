@@ -12,6 +12,7 @@ import { InkMountainBackdrop, InkWashEmblem } from '@/components/InkMotifs';
 import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 
 function flattenFiles(nodes: TreeNode[]): TreeFileNode[] {
@@ -387,8 +388,13 @@ function EnterTransitionSession({
               ? Promise.resolve()
               : queryClient.prefetchQuery({
                   queryKey: ['preview', snapshot.notebookId, firstDoc.id],
-                  queryFn: () => fetchSourcePreview(snapshot.notebookId, firstDoc.id),
-                  gcTime: 120_000,
+                  queryFn: () =>
+                    fetchSourcePreview(
+                      snapshot.notebookId,
+                      firstDoc.id,
+                      firstDoc.file_ext === '.pdf' ? { unitsMode: 'page_summary' } : undefined
+                    ),
+                  gcTime: 30_000,
                 });
 
         await Promise.race([docPrefetch, waitMs(900)]);
@@ -407,6 +413,7 @@ function EnterTransitionSession({
         useWorkbenchStore.getState().resetForNotebook();
         useChatStore.getState().resetForNotebook();
         useStudioStore.getState().resetForNotebook();
+        useScopeStore.getState().reset();
       }
       commitNotebookTransitionMount(snapshot.notebookId);
 

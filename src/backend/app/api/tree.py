@@ -48,6 +48,7 @@ from app.storage.atomic_io import (
     atomic_copy_stream,
     atomic_write_text,
     atomic_write_upload,
+    os_replace_with_retry,
     safe_delete_path,
 )
 
@@ -59,15 +60,11 @@ router = APIRouter(
     dependencies=[Depends(require_auth)],
 )
 
-_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
-
-def _pin_bg_task(coro: Any) -> asyncio.Task[Any]:
-    task = asyncio.create_task(coro)
-    _BACKGROUND_TASKS.add(task)
+def _pin_bg_task(container: AppContainer, coro: Any) -> asyncio.Task[Any]:
+    task = container.track_background_task(coro)
 
     def _on_done(t: asyncio.Task[Any]) -> None:
-        _BACKGROUND_TASKS.discard(t)
         if not t.cancelled():
             exc = t.exception()
             if exc is not None:
@@ -222,29 +219,34 @@ def _build_zone_tree(
                     and zone_name in ("sources", "notes")
                     and ext in SUPPORTED_SOURCE_EXTS
                 ):
-                    doc = db.upsert_document_placeholder(
-                        doc_id=generate_id("doc"),
-                        rel_path=rel_posix,
-                        zone=zone_name,
-                        name=child.name,
-                        file_ext=ext,
-                        sha256=sha256_file(child),
-                        size_bytes=stat.st_size,
-                        mtime_ns=stat.st_mtime_ns,
-                        index_status="indexing",
-                        selected_in_scope=1 if zone_name == "sources" else 0,
-                    )
-                    try:
-                        doc = index_single_document(
-                            db=db,
-                            notebook_id=notebook_id,
-                            notebook_root=nb_root,
-                            document_id=doc["id"],
+                    # Re-check DB in case concurrent upload/import just registered this file
+                    existing_doc = db.get_document_by_rel_path(rel_posix)
+                    if existing_doc is not None:
+                        doc = existing_doc
+                    else:
+                        doc = db.upsert_document_placeholder(
+                            doc_id=generate_id("doc"),
                             rel_path=rel_posix,
-                            allow_pptx_prerender=False,
+                            zone=zone_name,
+                            name=child.name,
+                            file_ext=ext,
+                            sha256=sha256_file(child),
+                            size_bytes=stat.st_size,
+                            mtime_ns=stat.st_mtime_ns,
+                            index_status="indexing",
+                            selected_in_scope=1 if zone_name == "sources" else 0,
                         )
-                    except Exception:
-                        doc = db.get_document(doc["id"]) or doc
+                        try:
+                            doc = index_single_document(
+                                db=db,
+                                notebook_id=notebook_id,
+                                notebook_root=nb_root,
+                                document_id=doc["id"],
+                                rel_path=rel_posix,
+                                allow_pptx_prerender=False,
+                            )
+                        except Exception:
+                            doc = db.get_document(doc["id"]) or doc
                     docs_by_rel[rel_posix] = doc
                     files.append(
                         {
@@ -578,6 +580,7 @@ async def import_sources(
         is_test_mode = bool(container.config.test_mode)
         render_override = getattr(request.app.state, "pptx_render_override", None)
         _pin_bg_task(
+            container,
             run_batch_index_job(
                 job_id=job.job_id,
                 notebook_id=notebook_id,
@@ -590,7 +593,7 @@ async def import_sources(
                 embed_override=embed_override,
                 allow_pptx_prerender=not is_test_mode,
                 pptx_render_override=render_override,
-            )
+            ),
         )
     else:
         container.job_bus.update_job(
@@ -644,9 +647,10 @@ async def upload_sources(
                 continue
 
             if not dest_path.exists():
-                os.replace(tmp_upload_path, dest_path)
+                os_replace_with_retry(tmp_upload_path, dest_path)
         finally:
             tmp_upload_path.unlink(missing_ok=True)
+            await upload.close()
 
         stat = dest_path.stat()
         doc = db.upsert_document_placeholder(
@@ -678,6 +682,7 @@ async def upload_sources(
         is_test_mode = bool(container.config.test_mode)
         render_override = getattr(request.app.state, "pptx_render_override", None)
         _pin_bg_task(
+            container,
             run_batch_index_job(
                 job_id=job.job_id,
                 notebook_id=notebook_id,
@@ -690,7 +695,7 @@ async def upload_sources(
                 embed_override=embed_override,
                 allow_pptx_prerender=not is_test_mode,
                 pptx_render_override=render_override,
-            )
+            ),
         )
     else:
         container.job_bus.update_job(
@@ -1316,16 +1321,37 @@ def rename_node(
             status_code=404,
             details={"old_rel_path": old_norm},
         )
-    if new_abs.exists():
+    if new_norm == old_norm:
+        return ok({"old_rel_path": old_norm, "new_rel_path": new_norm}, request_id=get_request_id(request))
+    if new_norm.startswith(f"{old_norm}/"):
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
-            f"目标路径已存在: {new_norm}",
-            status_code=409,
-            details={"new_rel_path": new_norm},
+            "不能将目录移动到其自身子目录下",
+            status_code=400,
+            details={"old_rel_path": old_norm, "new_rel_path": new_norm},
         )
 
+    is_case_only_rename = False
+    if new_abs.exists():
+        try:
+            is_case_only_rename = old_abs.samefile(new_abs)
+        except OSError:
+            is_case_only_rename = False
+        if not is_case_only_rename:
+            raise AppError(
+                ErrorCode.VALIDATION_ERROR,
+                f"目标路径已存在: {new_norm}",
+                status_code=409,
+                details={"new_rel_path": new_norm},
+            )
+
     new_abs.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(old_abs), str(new_abs))
+    if is_case_only_rename:
+        tmp_rename = new_abs.parent / f".rename_tmp_{uuid.uuid4().hex}"
+        shutil.move(str(old_abs), str(tmp_rename))
+        shutil.move(str(tmp_rename), str(new_abs))
+    else:
+        shutil.move(str(old_abs), str(new_abs))
     db.rename_paths(old_norm, new_norm, new_zone=new_zone)
     container.workspace.touch_notebook(notebook_id)
     container.job_bus.publish(
@@ -1375,11 +1401,23 @@ def delete_node(
         cleanup_pptx_media_cache(nb_root, did)
         cleanup_pptx_render_cache(nb_root, did)
 
+    vision_cache_dir = (nb_root / ".notebook" / "cache" / "vision_pages").resolve()
     dot_nb_root = (nb_root / ".notebook").resolve()
     for sha in candidate_shas:
         for rel_img in db.cleanup_orphan_vision_cache(sha):
-            cand_img = (nb_root / rel_img).resolve()
-            if cand_img.is_relative_to(dot_nb_root) and cand_img.is_file():
+            rel_str = str(rel_img).strip()
+            if not rel_str:
+                continue
+            cand_img = (
+                (nb_root / rel_str).resolve()
+                if "/" in rel_str or "\\" in rel_str
+                else (vision_cache_dir / Path(rel_str).name).resolve()
+            )
+            if (
+                cand_img.is_relative_to(dot_nb_root)
+                and cand_img.is_relative_to(vision_cache_dir)
+                and cand_img.is_file()
+            ):
                 try:
                     cand_img.unlink(missing_ok=True)
                 except OSError:

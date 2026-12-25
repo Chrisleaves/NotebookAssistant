@@ -584,7 +584,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(popover).toHaveAttribute('data-state', 'closed');
     fireEvent.click(trigger);
     expect(popover).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.0.14');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.1.0');
     expect(popover).not.toHaveTextContent('本地优先 · 知识工程工作台');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(popover).toHaveAttribute('data-state', 'closed');

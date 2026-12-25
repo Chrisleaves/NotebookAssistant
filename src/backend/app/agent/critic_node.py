@@ -115,6 +115,7 @@ def _format_evidence_for_critic(
     max_units: int = 40,
 ) -> str:
     """Prioritize cited units first, then include additional exposed units up to max_units."""
+    cited_set: set[str] = set()
     ordered: list[ExposedUnit] = []
     seen: set[str] = set()
     for c in citations:
@@ -122,6 +123,7 @@ def _format_evidence_for_critic(
         u = exposed_anchors.get(ac)
         if u is not None and ac not in seen:
             seen.add(ac)
+            cited_set.add(ac)
             ordered.append(u)
     for ac, u in exposed_anchors.items():
         if len(ordered) >= max_units:
@@ -130,10 +132,18 @@ def _format_evidence_for_critic(
             seen.add(ac)
             ordered.append(u)
 
-    blocks = [
-        f"[{u.scoped_anchor}] ({u.document_name} P{u.page_no})\n{u.content[:900]}"
-        for u in ordered
-    ]
+    max_total_chars = 60_000
+    used_chars = 0
+    blocks: list[str] = []
+    for u in ordered:
+        per_unit_cap = 3600 if u.scoped_anchor in cited_set else 1500
+        remaining = max_total_chars - used_chars
+        if remaining <= 200 and blocks:
+            break
+        snippet = u.content[: min(per_unit_cap, remaining)]
+        block = f"[{u.scoped_anchor}] ({u.document_name} P{u.page_no})\n{snippet}"
+        blocks.append(block)
+        used_chars += len(block)
     return "\n\n".join(blocks)
 
 

@@ -42,7 +42,7 @@ interface ChatState {
   ) => void;
   appendStreamDeltas: (tokenDelta: string, reasoningDelta: string) => void;
   applySseEvent: (evt: ChatSseEvent) => void;
-  endStream: () => void;
+  endStream: (controller?: AbortController) => void;
   abortStream: () => void;
   setStreamError: (err: { code: string; message: string; retryable: boolean } | null) => void;
   resetForNotebook: () => void;
@@ -58,7 +58,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamError: null,
   abortController: null,
 
-  setActiveSession: (sessionId) => set({ activeSessionId: sessionId, streamError: null }),
+  setActiveSession: (sessionId) =>
+    set((s) => ({
+      activeSessionId: sessionId,
+      streamError: null,
+      streamingDraft: s.isStreaming ? s.streamingDraft : null,
+    })),
   setStrictVerify: (strictVerify) => set({ strictVerify }),
   setSelectedModel: (selectedModel) => set({ selectedModel }),
 
@@ -178,12 +183,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     }),
 
-  endStream: () =>
-    set({
-      isStreaming: false,
-      streamStage: null,
-      streamingDraft: null,
-      abortController: null,
+  endStream: (controller) =>
+    set((s) => {
+      // Ignore stale cleanup if user aborted the old stream and immediately started a newer one
+      if (controller && s.abortController && s.abortController !== controller) {
+        return s;
+      }
+      return {
+        isStreaming: false,
+        streamStage: null,
+        streamingDraft: null,
+        abortController: null,
+      };
     }),
 
   abortStream: () => {

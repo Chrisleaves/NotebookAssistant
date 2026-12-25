@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
 import pymupdf
+from PIL import Image
 
 from app.agent.citation_verifier import StreamingCitationRewriter
 from app.agent.critic_node import CriticOverrideFn, run_critic_verification
@@ -17,6 +19,7 @@ from app.core.envelope import AppError
 from app.core.security import resolve_safe_path
 from app.core.token_counter import count_tokens, estimate_cost_usd
 from app.parsers.pptx_parser import get_pptx_media_dir, load_pptx_media_manifest
+from app.parsers.pptx_renderer import get_cached_pptx_pdf
 from app.providers.gateway import ProviderGateway, ResolvedModelTarget, StreamDelta
 from app.retrieval.context_packer import (
     PackedContext,
@@ -109,14 +112,16 @@ def _render_scanned_page_images_sync(
     *,
     max_pages: int = 6,
     dpi: int = 110,
-) -> list[tuple[str, str]]:
+) -> tuple[list[tuple[str, str]], set[tuple[str, int]]]:
     """Lightweight round-robin rasterization of image-heavy/scanned pages across scoped docs.
 
-    Distributes image slots fairly across all checked documents instead of exhausting budget
-    on the first document. Strictly closes all PyMuPDF handles in finally blocks.
+    Returns (attached_images, attached_page_keys) so context_packer only exposes placeholders
+    for pages whose images were actually attached. For PPTX, prefers cached rendered slides.pdf
+    JPEG (full visual slide, ~80 KB) instead of raw background/embedded PNGs.
     """
-    # Prepare per-document candidate scanned page queues
-    per_doc_queues: list[tuple[int, dict[str, Any], Path, list[int], dict[int, list[dict[str, Any]]] | None]] = []
+    per_doc_queues: list[
+        tuple[int, dict[str, Any], Path, list[int], Path | None, dict[int, list[dict[str, Any]]] | None]
+    ] = []
     for doc_idx, doc in enumerate(scoped_docs, start=1):
         scanned = [int(p) for p in (doc.get("scanned_pages") or []) if int(p) >= 1]
         if not scanned:
@@ -130,90 +135,118 @@ def _render_scanned_page_images_sync(
             continue
         if not abs_path.exists() or not abs_path.is_file():
             continue
+        rendered_pdf: Path | None = None
         by_page: dict[int, list[dict[str, Any]]] | None = None
         if file_ext == ".pptx":
-            manifest = load_pptx_media_manifest(notebook_root, doc["id"], pptx_path=abs_path)
-            by_page = {}
-            for item in manifest:
-                by_page.setdefault(int(item["page_no"]), []).append(item)
-            scanned = [p for p in scanned if by_page.get(p)]
-            if not scanned:
-                continue
-        per_doc_queues.append((doc_idx, doc, abs_path, list(scanned), by_page))
+            cached = get_cached_pptx_pdf(
+                notebook_root, doc["id"], expected_sha256=doc.get("sha256") or None
+            )
+            if cached is not None and cached.pdf_path is not None and cached.pdf_path.is_file():
+                rendered_pdf = cached.pdf_path
+            else:
+                manifest = load_pptx_media_manifest(notebook_root, doc["id"], pptx_path=abs_path)
+                by_page = {}
+                for item in manifest:
+                    by_page.setdefault(int(item["page_no"]), []).append(item)
+                scanned = [p for p in scanned if by_page.get(p)]
+                if not scanned:
+                    continue
+        per_doc_queues.append((doc_idx, doc, abs_path, list(scanned), rendered_pdf, by_page))
 
     if not per_doc_queues:
-        return []
+        return [], set()
 
     # Round-robin pick up to max_pages across all scoped docs
-    chosen: list[tuple[int, dict[str, Any], Path, int, dict[int, list[dict[str, Any]]] | None]] = []
+    chosen: list[
+        tuple[int, dict[str, Any], Path, int, Path | None, dict[int, list[dict[str, Any]]] | None]
+    ] = []
     cursors = [0] * len(per_doc_queues)
     while len(chosen) < max_pages:
         progressed = False
-        for q_i, (doc_idx, doc, abs_path, pages, by_page) in enumerate(per_doc_queues):
+        for q_i, (doc_idx, doc, abs_path, pages, rendered_pdf, by_page) in enumerate(per_doc_queues):
             if len(chosen) >= max_pages:
                 break
             cur = cursors[q_i]
             if cur < len(pages):
-                chosen.append((doc_idx, doc, abs_path, pages[cur], by_page))
+                chosen.append((doc_idx, doc, abs_path, pages[cur], rendered_pdf, by_page))
                 cursors[q_i] = cur + 1
                 progressed = True
         if not progressed:
             break
 
-    # Group chosen PDF pages by doc so each PDF is opened at most once
+    # Group chosen PDF/rendered-PPTX pages by doc so each PDF is opened at most once
     attached_map: dict[tuple[int, int], tuple[str, str]] = {}
-    pdf_batches: dict[int, tuple[dict[str, Any], Path, list[int]]] = {}
+    pdf_batches: dict[int, tuple[dict[str, Any], Path, str, list[int]]] = {}
 
-    for doc_idx, doc, abs_path, page_no, by_page in chosen:
+    for doc_idx, doc, abs_path, page_no, rendered_pdf, by_page in chosen:
         file_ext = str(doc.get("file_ext") or "").lower()
         if file_ext == ".pdf":
-            pdf_batches.setdefault(doc_idx, (doc, abs_path, []))[2].append(page_no)
+            pdf_batches.setdefault(doc_idx, (doc, abs_path, ".pdf", []))[3].append(page_no)
+        elif file_ext == ".pptx" and rendered_pdf is not None:
+            pdf_batches.setdefault(doc_idx, (doc, rendered_pdf, ".pptx", []))[3].append(page_no)
         elif file_ext == ".pptx" and by_page is not None:
             media_dir = get_pptx_media_dir(notebook_root, doc["id"])
             imgs = by_page.get(page_no) or []
             if not imgs:
                 continue
-            img_path = media_dir / imgs[0]["filename"]
+            # Prefer non-first (non-background) largest image when multiple images exist on the slide
+            candidates = imgs[1:] if len(imgs) > 1 else imgs
+            best_img = max(
+                candidates,
+                key=lambda it: int(it.get("width") or 0) * int(it.get("height") or 0),
+            )
+            img_path = media_dir / best_img["filename"]
             if not img_path.is_file():
                 continue
             try:
-                raw = img_path.read_bytes()
-                b64 = base64.b64encode(raw).decode("ascii")
+                with Image.open(img_path) as pil_img:
+                    buf = io.BytesIO()
+                    pil_img.convert("RGB").save(buf, format="JPEG", quality=80, optimize=True)
+                    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
                 anchor = format_page_anchor(doc_idx, page_no, file_ext)
-                attached_map[(doc_idx, page_no)] = (
-                    f"[{anchor}] 《{doc['name']}》第 {page_no} 页",
-                    f"data:image/png;base64,{b64}",
-                )
-            except Exception:
-                continue
-
-    for doc_idx, (doc, abs_path, page_nos) in pdf_batches.items():
-        pdf_doc = None
-        try:
-            pdf_doc = pymupdf.open(str(abs_path))
-            for page_no in page_nos:
-                if page_no < 1 or page_no > pdf_doc.page_count:
-                    continue
-                page = pdf_doc.load_page(page_no - 1)
-                pix = page.get_pixmap(dpi=dpi, alpha=False)
-                jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
-                b64 = base64.b64encode(jpg_bytes).decode("ascii")
-                anchor = format_page_anchor(doc_idx, page_no, ".pdf")
                 attached_map[(doc_idx, page_no)] = (
                     f"[{anchor}] 《{doc['name']}》第 {page_no} 页",
                     f"data:image/jpeg;base64,{b64}",
                 )
-        except Exception as exc:
-            logger.debug("Skipping multimodal PDF page render for %s: %s", doc["name"], exc)
-        finally:
-            if pdf_doc is not None:
-                pdf_doc.close()
+            except Exception:
+                continue
 
-    return [
-        attached_map[(doc_idx, page_no)]
-        for doc_idx, _doc, _abs_path, page_no, _by_page in chosen
-        if (doc_idx, page_no) in attached_map
-    ]
+    try:
+        for doc_idx, (doc, pdf_file_path, anchor_ext, page_nos) in pdf_batches.items():
+            pdf_doc = None
+            try:
+                pdf_doc = pymupdf.open(str(pdf_file_path))
+                for page_no in page_nos:
+                    if page_no < 1 or page_no > pdf_doc.page_count:
+                        continue
+                    page = pdf_doc.load_page(page_no - 1)
+                    pix = page.get_pixmap(dpi=dpi, alpha=False)
+                    jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
+                    b64 = base64.b64encode(jpg_bytes).decode("ascii")
+                    anchor = format_page_anchor(doc_idx, page_no, anchor_ext)
+                    attached_map[(doc_idx, page_no)] = (
+                        f"[{anchor}] 《{doc['name']}》第 {page_no} 页",
+                        f"data:image/jpeg;base64,{b64}",
+                    )
+            except Exception as exc:
+                logger.debug("Skipping multimodal page render for %s: %s", doc["name"], exc)
+            finally:
+                if pdf_doc is not None:
+                    pdf_doc.close()
+    finally:
+        if pdf_batches:
+            try:
+                pymupdf.TOOLS.store_shrink(100)
+            except Exception:
+                pass
+
+    attached_list: list[tuple[str, str]] = []
+    attached_page_keys: set[tuple[str, int]] = set()
+    for doc_idx, doc, _abs_path, page_no, _rpdf, _by_page in chosen:
+        if (doc_idx, page_no) in attached_map:
+            attached_list.append(attached_map[(doc_idx, page_no)])
+            attached_page_keys.add((doc["id"], page_no))
+    return attached_list, attached_page_keys
 
 EMPTY_SCOPE_REFUSAL = (
     "当前未勾选任何有效来源文件，无法基于资料作答。"
@@ -527,13 +560,14 @@ async def run_grounded_chat_stream(
         return
 
     attach_images: list[tuple[str, str]] = []
+    attached_page_keys: set[tuple[str, int]] = set()
     if (
         stream_override is None
         and notebook_root is not None
         and has_scanned_pages
         and is_likely_multimodal_model(target.model)
     ):
-        attach_images = await asyncio.to_thread(
+        attach_images, attached_page_keys = await asyncio.to_thread(
             _render_scanned_page_images_sync,
             notebook_root,
             scoped_docs,
@@ -561,6 +595,18 @@ async def run_grounded_chat_stream(
         yield ("status", {"stage": "retrieving", "detail": "检查已勾选来源文档..."})
         yield ("token", {"delta": refusal_text})
         yield ("citations", {"items": []})
+        refusal_critic = (
+            {
+                "passed": True,
+                "grounding_score": 1.0,
+                "revised": False,
+                "removed_claims": [],
+            }
+            if strict_verify
+            else None
+        )
+        if refusal_critic is not None:
+            yield ("critic", refusal_critic)
         db.add_message(
             message_id=message_id,
             session_id=session_id,
@@ -569,6 +615,7 @@ async def run_grounded_chat_stream(
             scoped_source_ids=packed.scoped_source_ids,
             grounding_mode=packed.grounding_mode,
             citations=[],
+            critic_report=refusal_critic,
             provider_id="local_guardrail",
             model_id="strict_refusal",
         )
@@ -610,6 +657,7 @@ async def run_grounded_chat_stream(
             query=query,
             zero_loss_token_limit=zero_loss_token_limit,
             include_scanned_page_placeholders=bool(attach_images),
+            attached_scanned_pages=attached_page_keys if attach_images else None,
         )
         doc_names = "、".join(f"《{m['document_name']}》" for m in packed.source_manifest[:3])
         if len(packed.source_manifest) > 3:
@@ -654,6 +702,7 @@ async def run_grounded_chat_stream(
             selected_units=nav_result.units,
             grounding_mode="tree_hybrid",
             include_scanned_page_placeholders=bool(attach_images),
+            attached_scanned_pages=attached_page_keys if attach_images else None,
             page_headings=page_headings,
             doc_outlines=doc_outlines,
         )

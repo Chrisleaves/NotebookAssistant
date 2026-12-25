@@ -28,8 +28,8 @@ import { useI18n } from '@/i18n';
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const MAX_CANVAS_DPR = 1.5;
-const MAX_CANVAS_PIXELS = 4_000_000;
-const VIRTUAL_BUFFER_PAGES = 2;
+const MAX_CANVAS_PIXELS = 2_600_000;
+const VIRTUAL_BUFFER_PAGES = 1;
 
 export interface PdfCitationViewerProps {
   notebookId: string;
@@ -231,35 +231,19 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
 const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
   pdf,
   pageNumber,
+  inView,
+  registerThumbRef,
 }: {
   pdf: PDFDocumentProxy;
   pageNumber: number;
+  inView: boolean;
+  registerThumbRef: (pageNo: number, el: HTMLDivElement | null) => void;
 }) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
-    const el = wrapRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setInView(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          setInView(entry.isIntersecting);
-        }
-      },
-      { rootMargin: '160px 0px', threshold: 0.01 }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
+    const canvas = canvasRef.current;
     if (!inView) {
-      const canvas = canvasRef.current;
       if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
@@ -282,18 +266,18 @@ const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
         const targetWidth = 176;
         const scale = targetWidth / Math.max(100, baseVp.width);
         const vp = page.getViewport({ scale });
-        const canvas = canvasRef.current;
-        if (!canvas || cancelled) {
+        const targetCanvas = canvasRef.current;
+        if (!targetCanvas || cancelled) {
           page.cleanup();
           return;
         }
-        const ctx = canvas.getContext('2d');
+        const ctx = targetCanvas.getContext('2d');
         if (!ctx) {
           page.cleanup();
           return;
         }
-        canvas.width = Math.max(1, Math.floor(vp.width));
-        canvas.height = Math.max(1, Math.floor(vp.height));
+        targetCanvas.width = Math.max(1, Math.floor(vp.width));
+        targetCanvas.height = Math.max(1, Math.floor(vp.height));
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         renderTask = page.render({ canvasContext: ctx, viewport: vp });
         await renderTask.promise;
@@ -320,7 +304,7 @@ const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
       } catch {
         // Ignore
       }
-      const canvas = canvasRef.current;
+      // Always zero the captured canvas element even after React detaches canvasRef.current
       if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
@@ -330,7 +314,8 @@ const SlideThumbnailCanvas = React.memo(function SlideThumbnailCanvas({
 
   return (
     <div
-      ref={wrapRef}
+      ref={(el) => registerThumbRef(pageNumber, el)}
+      data-thumb-page={pageNumber}
       className="relative aspect-video w-full overflow-hidden rounded-md border border-border/80 bg-white shadow-subtle"
     >
       {inView ? (
@@ -375,12 +360,21 @@ export function PdfCitationViewer({
   const { ref: scrollViewportRef, width: viewportWidth } = useContainerWidth(680);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const observerRef = useRef<IntersectionObserver | null>(null);
-  const visibleSetRef = useRef<Set<number>>(new Set([1, 2, 3]));
+  const visibleSetRef = useRef<Set<number>>(new Set([1, 2]));
+  const thumbScrollRef = useRef<HTMLDivElement | null>(null);
+  const thumbElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const thumbObserverRef = useRef<IntersectionObserver | null>(null);
+  const visibleThumbSetRef = useRef<Set<number>>(new Set([1, 2, 3, 4]));
+  const [visibleThumbPages, setVisibleThumbPages] = useState<Set<number>>(
+    () => new Set([1, 2, 3, 4])
+  );
+  const lastCleanupPageRef = useRef<number>(1);
+  const pendingJumpPageRef = useRef<number | null>(null);
 
   const previewQuery = useQuery({
     queryKey: ['preview', notebookId, documentId],
     queryFn: () => fetchSourcePreview(notebookId, documentId, { unitsMode: 'page_summary' }),
-    gcTime: 120_000,
+    gcTime: 30_000,
     enabled: !previewOverride,
   });
 
@@ -398,25 +392,30 @@ export function PdfCitationViewer({
     setPdfLoading(true);
     setPdfError(null);
     setPdfDoc(null);
-    setVisiblePages([1, 2, 3]);
-    visibleSetRef.current = new Set([1, 2, 3]);
+    setVisiblePages([1, 2]);
+    visibleSetRef.current = new Set([1, 2]);
+    lastCleanupPageRef.current = 1;
 
     async function load() {
       try {
         const { url, token } = await buildAuthorizedUrl(rawUrl!);
+        if (cancelled) return;
         const isDirect = url.startsWith('blob:') || url.startsWith('data:');
         const task = getDocument(
           isDirect
-            ? { url }
+            ? { url, maxImageSize: 16_777_216 }
             : {
                 url,
                 httpHeaders: { Authorization: `Bearer ${token}` },
+                disableAutoFetch: true,
+                disableStream: true,
+                maxImageSize: 16_777_216,
               }
         );
         activeTask = task;
         const doc = await task.promise;
         if (cancelled) {
-          void doc.destroy();
+          void Promise.resolve(doc.destroy()).catch(() => {});
           return;
         }
         loadedDoc = doc;
@@ -441,6 +440,10 @@ export function PdfCitationViewer({
           setPdfLoading(false);
         }
       } catch (err) {
+        if (activeTask && typeof activeTask.destroy === 'function') {
+          void Promise.resolve(activeTask.destroy()).catch(() => {});
+          activeTask = null;
+        }
         if (!cancelled) {
           setPdfError((err as Error).message || 'PDF 文件渲染失败');
           setPdfLoading(false);
@@ -451,12 +454,13 @@ export function PdfCitationViewer({
     void load();
     return () => {
       cancelled = true;
-      if (activeTask && typeof activeTask.destroy === 'function') {
-        void activeTask.destroy();
-      }
       if (loadedDoc) {
-        void loadedDoc.destroy();
+        void Promise.resolve(loadedDoc.destroy()).catch(() => {});
+        loadedDoc = null;
+      } else if (activeTask && typeof activeTask.destroy === 'function') {
+        void Promise.resolve(activeTask.destroy()).catch(() => {});
       }
+      activeTask = null;
     };
   }, [resolvedPdfUrl, documentId, isPptxMode]);
 
@@ -517,7 +521,7 @@ export function PdfCitationViewer({
       },
       {
         root: rootEl,
-        rootMargin: '280px 0px',
+        rootMargin: '120px 0px',
         threshold: 0.01,
       }
     );
@@ -532,6 +536,76 @@ export function PdfCitationViewer({
       observerRef.current = null;
     };
   }, [pdfDoc, pageCount, scrollViewportRef]);
+
+  // Single shared IntersectionObserver for all PPTX slide thumbnails (eliminates N observers)
+  useEffect(() => {
+    if (!showOutline || !isPptxMode || !pdfDoc || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const rootEl = thumbScrollRef.current;
+    if (!rootEl) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let changed = false;
+        for (const entry of entries) {
+          const raw = (entry.target as HTMLElement).dataset.thumbPage;
+          const pNo = raw ? Number.parseInt(raw, 10) : NaN;
+          if (!Number.isFinite(pNo)) continue;
+          if (entry.isIntersecting) {
+            if (!visibleThumbSetRef.current.has(pNo)) {
+              visibleThumbSetRef.current.add(pNo);
+              changed = true;
+            }
+          } else if (visibleThumbSetRef.current.has(pNo)) {
+            visibleThumbSetRef.current.delete(pNo);
+            changed = true;
+          }
+        }
+        if (changed) {
+          setVisibleThumbPages(new Set(visibleThumbSetRef.current));
+        }
+      },
+      { root: rootEl, rootMargin: '120px 0px', threshold: 0.01 }
+    );
+
+    thumbObserverRef.current = observer;
+    for (const el of thumbElsRef.current.values()) {
+      observer.observe(el);
+    }
+
+    return () => {
+      observer.disconnect();
+      thumbObserverRef.current = null;
+    };
+  }, [showOutline, isPptxMode, pdfDoc, pageCount]);
+
+  const registerThumbRef = useCallback((pageNo: number, el: HTMLDivElement | null) => {
+    const prev = thumbElsRef.current.get(pageNo);
+    if (prev && prev !== el) {
+      thumbObserverRef.current?.unobserve(prev);
+    }
+    if (el) {
+      thumbElsRef.current.set(pageNo, el);
+      thumbObserverRef.current?.observe(el);
+    } else {
+      thumbElsRef.current.delete(pageNo);
+    }
+  }, []);
+
+  // Periodically flush PDF.js worker-side decoded font/image pools after scrolling >15 pages
+  useEffect(() => {
+    if (!pdfDoc || visiblePages.length === 0) return;
+    const anchor = visiblePages[0];
+    if (Math.abs(anchor - lastCleanupPageRef.current) >= 15) {
+      lastCleanupPageRef.current = anchor;
+      try {
+        void pdfDoc.cleanup(true);
+      } catch {
+        // Ignore cleanup race
+      }
+    }
+  }, [pdfDoc, visiblePages]);
 
   const registerPageRef = useCallback((pageNo: number, el: HTMLDivElement | null) => {
     const prev = pageElsRef.current.get(pageNo);
@@ -585,7 +659,7 @@ export function PdfCitationViewer({
     }
   }, []);
 
-  // React to page-level citation clicks from RightAgentPane / StudioCanvas
+  // React to page-level citation clicks from RightAgentPane / StudioCanvas and consume targetCitation once
   useEffect(() => {
     if (!targetCitation || targetCitation.document_id !== documentId) return;
     const targetPage = Math.max(1, targetCitation.page_no || 1);
@@ -595,13 +669,30 @@ export function PdfCitationViewer({
       label: `引用 [${targetCitation.index}] · 第 ${targetPage} 页`,
       nonce: targetCitation._nonce,
     });
+    pendingJumpPageRef.current = targetPage;
+    useWorkbenchStore.getState().clearTargetCitation();
+  }, [targetCitation, documentId]);
+
+  useEffect(() => {
+    const targetPage = pendingJumpPageRef.current;
+    if (!targetPage || !pdfDoc) return;
+    pendingJumpPageRef.current = null;
     const scrollTimer = window.setTimeout(() => {
       scrollToPage(targetPage);
     }, 80);
     return () => {
       window.clearTimeout(scrollTimer);
     };
-  }, [targetCitation, documentId, pdfDoc, pageCount, scrollToPage]);
+  }, [pdfDoc, pageCount, pageHighlight?.nonce, scrollToPage]);
+
+  // Auto-fade transient citation badge after 4s so it never sticks permanently on scroll
+  useEffect(() => {
+    if (!pageHighlight) return;
+    const timer = window.setTimeout(() => {
+      setPageHighlight((prev) => (prev && prev.nonce === pageHighlight.nonce ? null : prev));
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [pageHighlight]);
 
   // Build concise chapter outline + 1-row-per-page index (replaces noisy 589-block anchor list)
   const tocNodes: SourceTocNode[] = useMemo(() => preview?.toc_nodes ?? [], [preview?.toc_nodes]);
@@ -789,7 +880,7 @@ export function PdfCitationViewer({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+            <div ref={thumbScrollRef} className="flex-1 overflow-y-auto p-2 space-y-1.5">
               {isPptxMode && pdfDoc ? (
                 pageSummaries.map((item) => {
                   const isCurrent =
@@ -814,7 +905,15 @@ export function PdfCitationViewer({
                           : 'border-transparent hover:border-border hover:bg-elevated'
                       )}
                     >
-                      <SlideThumbnailCanvas pdf={pdfDoc} pageNumber={item.pageNo} />
+                      <SlideThumbnailCanvas
+                        pdf={pdfDoc}
+                        pageNumber={item.pageNo}
+                        inView={
+                          typeof IntersectionObserver === 'undefined' ||
+                          visibleThumbPages.has(item.pageNo)
+                        }
+                        registerThumbRef={registerThumbRef}
+                      />
                       <div className="flex items-center justify-between gap-1.5 px-0.5">
                         <span className="shrink-0 font-mono text-[12px] font-semibold text-accent tabular-nums">
                           {String(item.pageNo).padStart(2, '0')}
@@ -901,7 +1000,20 @@ export function PdfCitationViewer({
             data-testid="pdf-scroll-container"
             className="min-w-0 flex-1 overflow-auto px-3 py-5 sm:px-5"
           >
-            {(!previewOverride && previewQuery.isLoading) || pdfLoading ? (
+            {!previewOverride && previewQuery.isError && !preview ? (
+              <div className="mx-auto max-w-md rounded-2xl border border-border bg-elevated p-6 text-center space-y-3 shadow-card">
+                <AlertTriangle className="mx-auto h-6 w-6 text-warning" aria-hidden="true" />
+                <div className="text-[15px] font-semibold text-foreground">
+                  {t('common.loadFailed')}
+                </div>
+                <p className="text-[13px] text-muted-foreground">
+                  {(previewQuery.error as Error | null)?.message || '无法加载文档预览元数据'}
+                </p>
+                <Button size="sm" variant="outline" onClick={() => void previewQuery.refetch()}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : (!previewOverride && previewQuery.isLoading) || pdfLoading ? (
               <div className="flex h-full items-center justify-center gap-2 text-[14px] text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
                 {isPptxMode ? '正在渲染原版幻灯片画面...' : '正在加载原文档页面...'}

@@ -231,7 +231,7 @@ async def chat_stream(
 
     # Auto-title untitled sessions from their first message (immediate fallback + concurrent AI summary)
     existing_title = str(session_rec.get("title") or "").strip()
-    is_first_message = len(db.list_messages(session_id)) == 0
+    is_first_message = len(db.list_recent_messages(session_id, limit=1)) == 0
     should_auto_title = is_first_message and existing_title.lower() in _DEFAULT_UNTITLED_SET
     if should_auto_title:
         db.update_session_title(session_id, _fallback_session_title(query))
@@ -255,7 +255,7 @@ async def chat_stream(
 
     title_task: asyncio.Task[str | None] | None = None
     if should_auto_title and (title_override is not None or not container.config.test_mode):
-        title_task = asyncio.create_task(
+        title_task = container.track_background_task(
             _auto_name_session_with_ai(
                 db=db,
                 gateway=container.gateway,
@@ -265,10 +265,8 @@ async def chat_stream(
                 title_override=title_override,
             )
         )
-        _BACKGROUND_TASKS.add(title_task)
 
         def _cleanup_title_task(t: asyncio.Task[str | None]) -> None:
-            _BACKGROUND_TASKS.discard(t)
             if not t.cancelled():
                 t.exception()
 
@@ -360,7 +358,7 @@ def save_message_as_note(
 
     lines = [
         "---",
-        f'title: "{note_title}"',
+        f"title: {json.dumps(note_title, ensure_ascii=False)}",
         f"source_message_id: {message_id}",
         f"created_at: {utc_now_iso()}",
         "tags: [ai-note, grounded]",

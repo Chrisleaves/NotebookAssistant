@@ -16,6 +16,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 from app.core.envelope import AppError, ErrorCode
+from app.storage.atomic_io import os_replace_with_retry
 
 SLIDE_WIDTH_IN = 13.333
 SLIDE_HEIGHT_IN = 7.5
@@ -1484,7 +1485,7 @@ def compile_deck_to_pptx(
     try:
         prs.save(str(tmp_file))
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp_file, output_path)
+        os_replace_with_retry(tmp_file, output_path)
     finally:
         if tmp_file.exists():
             try:

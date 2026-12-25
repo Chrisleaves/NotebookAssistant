@@ -124,6 +124,16 @@ export function UsageSummaryTab({
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           {t('usage.loading')}
         </div>
+      ) : usageQuery.isError && !summary ? (
+        <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-border bg-canvas/50 py-10 text-center">
+          <div className="text-[13.5px] font-medium text-foreground">{t('common.loadFailed')}</div>
+          <p className="max-w-sm text-[12px] text-muted-foreground">
+            {(usageQuery.error as Error | null)?.message || '无法获取用量与费用统计'}
+          </p>
+          <Button size="xs" variant="outline" onClick={() => void usageQuery.refetch()}>
+            {t('common.retry')}
+          </Button>
+        </div>
       ) : summary ? (
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

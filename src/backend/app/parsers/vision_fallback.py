@@ -75,18 +75,37 @@ def render_pdf_page_to_png(
         page = doc.load_page(page_no - 1)
         pix = page.get_pixmap(dpi=safe_dpi, alpha=False)
         png_bytes = pix.tobytes("png")
-        atomic_write_bytes(output_path, png_bytes)
+        atomic_write_bytes(output_path, png_bytes, sync=False)
         return output_path
     finally:
         doc.close()
+        try:
+            pymupdf.TOOLS.store_shrink(100)
+        except Exception:
+            pass
 
 
 def render_pptx_slide_image_to_png(
     pptx_path: Path,
     slide_no: int,
     output_path: Path,
+    *,
+    rendered_pdf_path: Path | None = None,
+    dpi: int = 150,
 ) -> Path | None:
-    """Extract the dominant picture shape on a 1-based PPTX slide and save as PNG."""
+    """Render a 1-based PPTX slide from cached slides.pdf or extract its largest picture/blip shape."""
+    if rendered_pdf_path is not None and rendered_pdf_path.is_file():
+        try:
+            return render_pdf_page_to_png(rendered_pdf_path, slide_no, output_path, dpi=dpi)
+        except Exception:
+            pass
+
+    from app.parsers.pptx_parser import (
+        _extract_shape_image_blob,
+        _extract_slide_background_blobs,
+        _iter_shapes_recursive,
+    )
+
     try:
         prs = Presentation(str(pptx_path))
     except Exception as exc:
@@ -103,12 +122,20 @@ def render_pptx_slide_image_to_png(
     slide = prs.slides[slide_no - 1]
     best_blob: bytes | None = None
     best_area = -1.0
-    for shape in slide.shapes:
-        if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-            area = max(0.0, float(shape.width or 0)) * max(0.0, float(shape.height or 0))
+    for shape in _iter_shapes_recursive(slide.shapes):
+        blob = _extract_shape_image_blob(shape)
+        if blob is not None:
+            area = max(1.0, float(getattr(shape, "width", 0) or 0)) * max(
+                1.0, float(getattr(shape, "height", 0) or 0)
+            )
             if area > best_area:
                 best_area = area
-                best_blob = shape.image.blob
+                best_blob = blob
+
+    if not best_blob:
+        bg_blobs = _extract_slide_background_blobs(slide)
+        if bg_blobs:
+            best_blob = bg_blobs[0]
 
     if not best_blob:
         return None
@@ -116,7 +143,7 @@ def render_pptx_slide_image_to_png(
     with Image.open(io.BytesIO(best_blob)) as img:
         buf = io.BytesIO()
         img.convert("RGB").save(buf, format="PNG")
-        atomic_write_bytes(output_path, buf.getvalue())
+        atomic_write_bytes(output_path, buf.getvalue(), sync=False)
     return output_path
 
 
@@ -244,11 +271,18 @@ async def run_vision_fallback(
                     dpi=dpi,
                 )
             elif file_ext == ".pptx":
+                from app.parsers.pptx_renderer import get_cached_pptx_pdf
+
+                cached_pdf = get_cached_pptx_pdf(
+                    notebook_root, document_id, expected_sha256=doc_sha
+                )
                 rendered_path = await asyncio.to_thread(
                     render_pptx_slide_image_to_png,
                     abs_path,
                     page_no,
                     image_abs_path,
+                    rendered_pdf_path=cached_pdf.pdf_path if cached_pdf else None,
+                    dpi=dpi,
                 )
             else:
                 raise AppError(

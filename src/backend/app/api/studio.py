@@ -40,7 +40,7 @@ from app.studio.templates import (
     delete_template,
     import_template_from_path,
     list_templates,
-    save_template_bytes,
+    save_template_from_file,
 )
 
 VALID_ARTIFACT_TYPES = {"report", "deck", "cards", "mindmap"}
@@ -556,28 +556,37 @@ async def upload_pptx_template(
     name: str | None = Form(default=None),
     container: AppContainer = Depends(get_container),
 ):
+    import uuid as _uuid
+
     _, nb_root, _ = container.workspace.get_notebook_db(notebook_id)
     safe_name = Path(file.filename or "template.pptx").name
-    chunks: list[bytes] = []
+    tmp_dir = nb_root / ".notebook" / "cache" / "exports_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = tmp_dir / f"tpl_upload_{_uuid.uuid4().hex}.pptx"
     total_len = 0
-    while chunk := await file.read(65536):
-        total_len += len(chunk)
-        if total_len > MAX_TEMPLATE_SIZE_BYTES:
-            raise AppError(
-                ErrorCode.VALIDATION_ERROR,
-                "自定义 .pptx 母版文件过大（上限 50 MB）",
-                status_code=400,
-                details={"filename": safe_name, "size_bytes": total_len},
-            )
-        chunks.append(chunk)
-    data = b"".join(chunks)
-    saved = await asyncio.to_thread(
-        save_template_bytes,
-        nb_root,
-        data=data,
-        original_filename=safe_name,
-        display_name=name,
-    )
+    try:
+        with tmp_path.open("wb") as fh:
+            while chunk := await file.read(65536):
+                total_len += len(chunk)
+                if total_len > MAX_TEMPLATE_SIZE_BYTES:
+                    raise AppError(
+                        ErrorCode.VALIDATION_ERROR,
+                        "自定义 .pptx 母版文件过大（上限 50 MB）",
+                        status_code=400,
+                        details={"filename": safe_name, "size_bytes": total_len},
+                    )
+                fh.write(chunk)
+        saved = await asyncio.to_thread(
+            save_template_from_file,
+            nb_root,
+            staged_path=tmp_path,
+            original_filename=safe_name,
+            display_name=name,
+            move_source=True,
+        )
+    finally:
+        await file.close()
+        tmp_path.unlink(missing_ok=True)
     container.workspace.touch_notebook(notebook_id)
     return ok(saved, request_id=get_request_id(request))
 

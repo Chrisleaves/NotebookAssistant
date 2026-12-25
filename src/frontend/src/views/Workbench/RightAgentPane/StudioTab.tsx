@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -344,6 +344,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const [openModal, setOpenModal] = useState<LauncherKind | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudioArtifactSummary | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
+  const [submittingLaunch, setSubmittingLaunch] = useState(false);
+  const submittingLaunchRef = useRef(false);
 
   // Per-modal source selection state
   const [modalSourceIds, setModalSourceIds] = useState<string[]>([]);
@@ -407,6 +409,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
 
   // ① Silent Background Deep Report Generation (Auto Outline -> Full Grounded Report)
   const handleStartReport = async () => {
+    if (submittingLaunchRef.current) return;
     if (modalSourceIds.length === 0) {
       pushToast('请先选择至少一份参考来源', 'warning');
       setSourcePickerOpen(true);
@@ -416,11 +419,20 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       pushToast('当前已有正在执行的 Studio 生成任务', 'warning');
       return;
     }
-    const modelReady = await ensureModelConfigured(queryClient, 'chat');
+    submittingLaunchRef.current = true;
+    setSubmittingLaunch(true);
+    let modelReady = false;
+    try {
+      modelReady = await ensureModelConfigured(queryClient, 'chat');
+    } finally {
+      submittingLaunchRef.current = false;
+      setSubmittingLaunch(false);
+    }
     if (!modelReady) {
       setOpenModal(null);
       return;
     }
+    if (useStudioStore.getState().activeJob) return;
 
     const chosenSources = [...modalSourceIds];
     const cleanTitle = reportTitle.trim() || deriveAutoTitle(chosenSources, '深度研读报告');
@@ -503,6 +515,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
 
   // ② Silent Background Deck (PPT) Generation
   const handleStartDeck = async () => {
+    if (submittingLaunchRef.current) return;
     if (modalSourceIds.length === 0) {
       pushToast('请先选择至少一份参考来源', 'warning');
       setSourcePickerOpen(true);
@@ -519,11 +532,20 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     }
     setDeckCountError(null);
 
-    const modelReady = await ensureModelConfigured(queryClient, 'chat');
+    submittingLaunchRef.current = true;
+    setSubmittingLaunch(true);
+    let modelReady = false;
+    try {
+      modelReady = await ensureModelConfigured(queryClient, 'chat');
+    } finally {
+      submittingLaunchRef.current = false;
+      setSubmittingLaunch(false);
+    }
     if (!modelReady) {
       setOpenModal(null);
       return;
     }
+    if (useStudioStore.getState().activeJob) return;
 
     const chosenSources = [...modalSourceIds];
     const cleanTitle = deckTitle.trim() || deriveAutoTitle(chosenSources, '演示文稿');
@@ -589,6 +611,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
 
   // ③ Silent Background Concept Cards, Quiz, or Mindmap Generation
   const handleStartCardsOrMindmap = async (mode: DirectCardsLauncherKind) => {
+    if (submittingLaunchRef.current) return;
     if (modalSourceIds.length === 0) {
       pushToast('请先选择至少一份参考来源', 'warning');
       setSourcePickerOpen(true);
@@ -611,11 +634,20 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       return;
     }
 
-    const modelReady = await ensureModelConfigured(queryClient, 'chat');
+    submittingLaunchRef.current = true;
+    setSubmittingLaunch(true);
+    let modelReady = false;
+    try {
+      modelReady = await ensureModelConfigured(queryClient, 'chat');
+    } finally {
+      submittingLaunchRef.current = false;
+      setSubmittingLaunch(false);
+    }
     if (!modelReady) {
       setOpenModal(null);
       return;
     }
+    if (useStudioStore.getState().activeJob) return;
 
     const chosenSources = [...modalSourceIds];
     const cleanTitle = cardsTitle.trim() || deriveAutoTitle(chosenSources, meta.defaultSuffix);
@@ -1131,10 +1163,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             />
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpenModal(null)}>
+            <Button variant="ghost" disabled={submittingLaunch} onClick={() => setOpenModal(null)}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => void handleStartReport()}>{t('studio.modalReportSubmit')}</Button>
+            <Button disabled={submittingLaunch} onClick={() => void handleStartReport()}>
+              {submittingLaunch && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {t('studio.modalReportSubmit')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1270,10 +1305,13 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             />
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpenModal(null)}>
+            <Button variant="ghost" disabled={submittingLaunch} onClick={() => setOpenModal(null)}>
               {t('common.cancel')}
             </Button>
-            <Button onClick={() => void handleStartDeck()}>{t('studio.modalDeckSubmit')}</Button>
+            <Button disabled={submittingLaunch} onClick={() => void handleStartDeck()}>
+              {submittingLaunch && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {t('studio.modalDeckSubmit')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1397,16 +1435,15 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                             data-testid={`quiz-type-toggle-${opt.id}`}
                             aria-pressed={checked}
                             onClick={() => {
-                              setQuizQuestionTypes((prev) => {
-                                if (prev.includes(opt.id)) {
-                                  if (prev.length === 1) {
-                                    pushToast(t('studio.modalQuizTypes'), 'warning');
-                                    return prev;
-                                  }
-                                  return prev.filter((item) => item !== opt.id);
-                                }
-                                return [...prev, opt.id];
-                              });
+                              if (checked && quizQuestionTypes.length <= 1) {
+                                pushToast(t('studio.modalQuizTypes'), 'warning');
+                                return;
+                              }
+                              setQuizQuestionTypes((prev) =>
+                                prev.includes(opt.id)
+                                  ? prev.filter((item) => item !== opt.id)
+                                  : [...prev, opt.id]
+                              );
                             }}
                             className={cn(
                               'flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[13px] font-medium transition-colors cursor-pointer',
@@ -1449,12 +1486,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 />
               </div>
               <DialogFooter>
-                <Button variant="ghost" onClick={() => setOpenModal(null)}>
+                <Button variant="ghost" disabled={submittingLaunch} onClick={() => setOpenModal(null)}>
                   {t('common.cancel')}
                 </Button>
                 <Button
+                  disabled={submittingLaunch}
                   onClick={() => directMode && void handleStartCardsOrMindmap(directMode)}
                 >
+                  {submittingLaunch && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                   {localizedSubmitLabel}
                 </Button>
               </DialogFooter>

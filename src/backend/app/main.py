@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import logging
 from contextlib import asynccontextmanager
@@ -133,9 +134,15 @@ class SelectiveGZipMiddleware:
                 buffered_chunks.clear()
 
                 raw_headers = list(start_message.get("headers") or [])
-                if len(full_body) >= self.minimum_size:
-                    compressed = gzip.compress(full_body, compresslevel=self.compresslevel)
-                    if len(compressed) < len(full_body):
+                body_len = len(full_body)
+                if self.minimum_size <= body_len <= 4 * 1024 * 1024:
+                    if body_len >= 131072:
+                        compressed = await asyncio.to_thread(
+                            gzip.compress, full_body, self.compresslevel
+                        )
+                    else:
+                        compressed = gzip.compress(full_body, compresslevel=self.compresslevel)
+                    if len(compressed) < body_len:
                         new_headers = [
                             (k, v)
                             for k, v in raw_headers
@@ -167,11 +174,20 @@ def create_app(
     job_bus = JobEventBus()
     gw = gateway or ProviderGateway(workspace)
 
+    container = AppContainer(
+        config=cfg,
+        secret_store=store,
+        workspace=workspace,
+        job_bus=job_bus,
+        gateway=gw,
+    )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
             yield
         finally:
+            await container.shutdown_background_tasks(timeout=3.0)
             await gw.aclose()
             workspace.close_all_dbs()
 
@@ -183,15 +199,9 @@ def create_app(
         lifespan=lifespan,
     )
 
-    application.state.container = AppContainer(
-        config=cfg,
-        secret_store=store,
-        workspace=workspace,
-        job_bus=job_bus,
-        gateway=gw,
-    )
+    application.state.container = container
 
-    application.add_middleware(SelectiveGZipMiddleware, minimum_size=1024, compresslevel=5)
+    application.add_middleware(SelectiveGZipMiddleware, minimum_size=1024, compresslevel=4)
     application.add_middleware(RequestIdMiddleware)
 
     # Strict local-only CORS whitelist matching 01-API-CONTRACT.md §1.2

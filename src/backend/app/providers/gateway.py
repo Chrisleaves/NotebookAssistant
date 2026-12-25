@@ -580,6 +580,7 @@ class ProviderGateway:
                 with attempt:
                     return await client.chat.completions.create(**kwargs)
 
+        stream: Any = None
         try:
             active_messages = messages
             include_usage = True
@@ -645,6 +646,11 @@ class ProviderGateway:
         except Exception as exc:
             raise map_openai_error(exc, target.provider_id) from exc
         finally:
+            if stream is not None:
+                try:
+                    await stream.close()
+                except Exception:
+                    pass
             await self._release_openai_client(client)
 
     async def complete_chat(

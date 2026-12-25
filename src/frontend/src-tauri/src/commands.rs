@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -160,6 +160,9 @@ pub fn open_in_explorer(abs_path: String) -> Result<(), String> {
         Command::new("explorer")
             .arg("/select,")
             .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
         return Ok(());
@@ -178,6 +181,9 @@ pub fn open_with_default_app(abs_path: String) -> Result<(), String> {
         let target = resolve_existing_path(&abs_path)?;
         Command::new("cmd")
             .args(["/C", "start", "", &target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Failed to open file with default app: {e}"))?;
@@ -196,7 +202,7 @@ pub fn watch_notebook_dir(
     registry: State<'_, WatcherRegistry>,
     notebook_id: String,
     root_path: String,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     registry.watch(app, notebook_id, root_path)
 }
 
@@ -204,8 +210,9 @@ pub fn watch_notebook_dir(
 pub fn unwatch_notebook_dir(
     registry: State<'_, WatcherRegistry>,
     notebook_id: String,
+    watch_id: Option<u64>,
 ) -> Result<(), String> {
-    registry.unwatch(&notebook_id);
+    registry.unwatch(&notebook_id, watch_id);
     Ok(())
 }
 

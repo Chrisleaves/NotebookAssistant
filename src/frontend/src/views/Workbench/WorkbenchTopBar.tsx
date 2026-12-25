@@ -17,6 +17,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useChatStore } from '@/stores/useChatStore';
+import { useScopeStore } from '@/stores/useScopeStore';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { getNotebookIcon } from '@/views/HomeHub/notebookIcons';
 import { Button } from '@/components/ui/button';
@@ -50,6 +51,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
   const { toggleLeftCollapsed, toggleRightCollapsed, resetForNotebook } =
     useWorkbenchStore.getState();
   const resetChat = useChatStore.getState().resetForNotebook;
+  const resetScope = useScopeStore.getState().reset;
   const resetStudio = useStudioStore.getState().resetForNotebook;
 
   const ActiveIcon = getNotebookIcon(notebook?.icon || 'book-open');
@@ -60,6 +62,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
     if (!useAppStore.getState().transitionHostMounted) {
       resetForNotebook();
       resetChat();
+      resetScope();
       resetStudio();
     }
     openNotebook(nb.id, {
@@ -104,6 +107,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
               onBeforeUnmountWorkbench: () => {
                 resetForNotebook();
                 resetChat();
+                resetScope();
                 resetStudio();
               },
             });

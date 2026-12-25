@@ -177,24 +177,27 @@ async def sync_notebook_embeddings(
     prompt_tokens = 0
     estimated_cost = 0.0
 
-    if units_to_embed:
-        texts = [_unit_to_embed_text(u) for u in units_to_embed]
+    # Process in 64-unit chunks so partial paid progress is persisted and peak float RAM stays bounded
+    chunk_size = 64
+    for start_idx in range(0, len(units_to_embed), chunk_size):
+        chunk_units = units_to_embed[start_idx : start_idx + chunk_size]
+        texts = [_unit_to_embed_text(u) for u in chunk_units]
         emb_res = await _run_embed_texts(
             gateway=gateway,
             target=target,
             texts=texts,
             embed_override=embed_override,
         )
-        if len(emb_res.vectors) != len(units_to_embed):
+        if len(emb_res.vectors) != len(chunk_units):
             raise AppError(
                 ErrorCode.PROVIDER_UPSTREAM_ERROR,
                 "向量接口返回的向量条数与单元数量不一致",
                 status_code=502,
-                details={"expected": len(units_to_embed), "actual": len(emb_res.vectors)},
+                details={"expected": len(chunk_units), "actual": len(emb_res.vectors)},
             )
 
         rows: list[tuple[str, int, bytes]] = []
-        for u, vec in zip(units_to_embed, emb_res.vectors):
+        for u, vec in zip(chunk_units, emb_res.vectors):
             if not vec:
                 continue
             vec_dim = len(vec)
@@ -202,21 +205,23 @@ async def sync_notebook_embeddings(
                 dim = vec_dim
             rows.append((u["id"], vec_dim, pack_vector(vec)))
 
-        newly_embedded = db.upsert_unit_embeddings(model_id=target.model, items=rows)
-        prompt_tokens = emb_res.prompt_tokens
-        estimated_cost = estimate_cost_usd(
+        newly_embedded += db.upsert_unit_embeddings(model_id=target.model, items=rows)
+        chunk_prompt_tok = emb_res.prompt_tokens
+        chunk_cost = estimate_cost_usd(
             target.model,
-            prompt_tokens,
+            chunk_prompt_tok,
             0,
             pricing_overrides=pricing_overrides,
         )
+        prompt_tokens += chunk_prompt_tok
+        estimated_cost += chunk_cost
         db.log_token_usage(
             task_type="embedding",
             provider_id=target.provider_id,
             model_id=target.model,
-            prompt_tokens=prompt_tokens,
+            prompt_tokens=chunk_prompt_tok,
             completion_tokens=0,
-            estimated_cost_usd=estimated_cost,
+            estimated_cost_usd=chunk_cost,
         )
 
     after_cov = db.get_embedding_coverage(model_id=target.model, document_ids=document_ids)
@@ -382,11 +387,13 @@ async def hybrid_search_scoped_units(
 
     assert gateway is not None
     try:
-        # Opportunistically embed missing scoped units when delta is small
-        missing = db.list_units_missing_embeddings(
+        # Opportunistically embed missing scoped units when delta is small (bounded LIMIT avoids full-table load)
+        missing = await asyncio.to_thread(
+            db.list_units_missing_embeddings,
             model_id=target.model,
             document_ids=scoped_source_ids,
             force=False,
+            limit=auto_embed_missing_limit + 1,
         )
         if missing and len(missing) <= auto_embed_missing_limit:
             doc_texts = [_unit_to_embed_text(u) for u in missing]

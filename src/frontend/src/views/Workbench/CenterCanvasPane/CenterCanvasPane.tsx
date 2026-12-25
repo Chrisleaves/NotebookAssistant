@@ -6,6 +6,7 @@ import { useWorkbenchStore, type WorkbenchTab } from '@/stores/useWorkbenchStore
 import { InkMountainBackdrop } from '@/components/InkMotifs';
 import { TabBar } from '@/views/Workbench/CenterCanvasPane/TabBar';
 import { inferStudioTypeFromPath } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
+import { cn } from '@/lib/utils';
 
 const GraphView = lazy(() =>
   import('@/views/Workbench/CenterCanvasPane/GraphView').then((m) => ({ default: m.GraphView }))
@@ -228,24 +229,26 @@ export const CenterCanvasPane = memo(function CenterCanvasPane({
             </div>
           </div>
         </div>
-      ) : secondaryTab ? (
+      ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="h-full w-1/2 min-w-0 border-r border-border">
+          <div
+            data-testid="center-primary-pane"
+            className={cn(
+              'h-full min-w-0',
+              secondaryTab ? 'w-1/2 border-r border-border' : 'w-full'
+            )}
+          >
             <Suspense fallback={<ViewerFallback />}>
               {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
             </Suspense>
           </div>
-          <div className="h-full w-1/2 min-w-0">
-            <Suspense fallback={<ViewerFallback />}>
-              {renderTabBody(notebookId, secondaryTab, availableNotes, availableSources)}
-            </Suspense>
-          </div>
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <Suspense fallback={<ViewerFallback />}>
-            {renderTabBody(notebookId, primaryTab, availableNotes, availableSources)}
-          </Suspense>
+          {secondaryTab && (
+            <div data-testid="center-secondary-pane" className="h-full w-1/2 min-w-0">
+              <Suspense fallback={<ViewerFallback />}>
+                {renderTabBody(notebookId, secondaryTab, availableNotes, availableSources)}
+              </Suspense>
+            </div>
+          )}
         </div>
       )}
     </main>

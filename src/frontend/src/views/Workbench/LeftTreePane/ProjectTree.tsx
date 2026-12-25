@@ -10,6 +10,7 @@ import {
   Network,
   NotebookPen,
   RefreshCw,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import {
@@ -66,6 +67,17 @@ function collectSourceFiles(nodes: TreeNode[]): TreeFileNode[] {
   return out;
 }
 
+function collectAllTreeNodes(nodes: TreeNode[]): TreeNode[] {
+  const out: TreeNode[] = [];
+  for (const n of nodes) {
+    out.push(n);
+    if (n.node_type === 'folder') {
+      out.push(...collectAllTreeNodes(n.children));
+    }
+  }
+  return out;
+}
+
 export const ProjectTree = memo(function ProjectTree({
   notebookId,
   tree,
@@ -103,6 +115,9 @@ export const ProjectTree = memo(function ProjectTree({
   >(null);
   const [promptValue, setPromptValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<TreeNode | null>(null);
+  const [batchDeleteMode, setBatchDeleteMode] = useState(false);
+  const [batchSelectedPaths, setBatchSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [batchDeleteConfirmOpen, setBatchDeleteConfirmOpen] = useState(false);
   const [dialogSubmitting, setDialogSubmitting] = useState(false);
   const scopeSeqRef = useRef(0);
 
@@ -110,6 +125,34 @@ export const ProjectTree = memo(function ProjectTree({
     () => (tree ? collectSourceFiles(tree.zones.sources) : []),
     [tree]
   );
+
+  const allTreeNodesMap = useMemo(() => {
+    const map = new Map<string, TreeNode>();
+    if (!tree) return map;
+    for (const node of [
+      ...collectAllTreeNodes(tree.zones.sources),
+      ...collectAllTreeNodes(tree.zones.notes),
+    ]) {
+      map.set(node.rel_path, node);
+    }
+    return map;
+  }, [tree]);
+
+  // Reset batch delete state when switching notebooks
+  useEffect(() => {
+    setBatchDeleteMode(false);
+    setBatchSelectedPaths(new Set());
+    setBatchDeleteConfirmOpen(false);
+  }, [notebookId]);
+
+  const batchSelectedNodes = useMemo(() => {
+    const out: TreeNode[] = [];
+    for (const relPath of batchSelectedPaths) {
+      const node = allTreeNodesMap.get(relPath);
+      if (node) out.push(node);
+    }
+    return out;
+  }, [batchSelectedPaths, allTreeNodesMap]);
 
   // Sync scope store whenever tree updates
   useEffect(() => {
@@ -446,6 +489,90 @@ export const ProjectTree = memo(function ProjectTree({
     setDeleteTarget(n);
   }, []);
 
+  const handleToggleBatchDeleteMode = useCallback(() => {
+    if (batchDeleteMode) {
+      if (batchSelectedNodes.length > 0) {
+        setBatchDeleteConfirmOpen(true);
+        return;
+      }
+      setBatchDeleteMode(false);
+      setBatchSelectedPaths(new Set());
+      return;
+    }
+    setBatchDeleteMode(true);
+    setBatchSelectedPaths(new Set());
+  }, [batchDeleteMode, batchSelectedNodes.length]);
+
+  const handleExitBatchDeleteMode = useCallback(() => {
+    setBatchDeleteMode(false);
+    setBatchSelectedPaths(new Set());
+    setBatchDeleteConfirmOpen(false);
+  }, []);
+
+  const handleToggleBatchSelect = useCallback((node: TreeNode, checked: boolean) => {
+    setBatchSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(node.rel_path);
+      } else {
+        next.delete(node.rel_path);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleConfirmBatchDelete = async () => {
+    if (batchSelectedNodes.length === 0 || dialogSubmitting) return;
+    setDialogSubmitting(true);
+    try {
+      // Exclude nodes whose ancestor folder is already selected to avoid duplicate delete calls
+      const selectedFolderPrefixes = batchSelectedNodes
+        .filter((n) => n.node_type === 'folder')
+        .map((n) => `${n.rel_path.replace(/\/+$/, '')}/`);
+      const targets = batchSelectedNodes.filter(
+        (n) => !selectedFolderPrefixes.some((prefix) => n.rel_path.startsWith(prefix))
+      );
+
+      let deletedCount = 0;
+      const failedNames: string[] = [];
+      for (const target of targets) {
+        try {
+          const res = await deleteTreeNode(notebookId, target.rel_path, false);
+          const removedIds = Array.isArray(res?.removed_document_ids)
+            ? res.removed_document_ids
+            : [];
+          for (const removedId of removedIds) {
+            closeTab(removedId);
+          }
+          if (target.node_type === 'file') {
+            closeTab(target.id);
+          }
+          deletedCount += 1;
+        } catch {
+          failedNames.push(target.name);
+        }
+      }
+
+      invalidateTree();
+      void queryClient.invalidateQueries({ queryKey: ['graph', notebookId] });
+
+      if (deletedCount > 0 && failedNames.length === 0) {
+        pushToast(`已将 ${deletedCount} 个项目移入回收站`, 'info');
+      } else if (deletedCount > 0 && failedNames.length > 0) {
+        pushToast(
+          `已移入回收站 ${deletedCount} 项，${failedNames.length} 项失败`,
+          'warning',
+          failedNames.join('、')
+        );
+      } else {
+        pushToast('批量删除失败', 'error', failedNames.join('、'));
+      }
+      handleExitBatchDeleteMode();
+    } finally {
+      setDialogSubmitting(false);
+    }
+  };
+
   const renderNodes = (nodes: TreeNode[], depth = 0) =>
     nodes.map((node) => {
       const isExpanded = Boolean(expandedDirs[node.rel_path]);
@@ -466,6 +593,9 @@ export const ProjectTree = memo(function ProjectTree({
             onRevealInExplorer={(n) => void handleRevealInExplorerRow(n)}
             onRename={handleRenameRow}
             onDelete={handleDeleteRow}
+            batchDeleteMode={batchDeleteMode}
+            batchChecked={batchSelectedPaths.has(node.rel_path)}
+            onToggleBatchSelect={handleToggleBatchSelect}
           />
           {node.node_type === 'folder' && isExpanded && node.children.length > 0 && (
             <div role="group">{renderNodes(node.children, depth + 1)}</div>
@@ -499,14 +629,29 @@ export const ProjectTree = memo(function ProjectTree({
     >
       {/* Top Action Bar */}
       <div className="flex h-[var(--tabbar-height)] shrink-0 items-center justify-between gap-1 border-b border-border px-2">
-        <span className="shrink-0 whitespace-nowrap text-[0.84rem] font-semibold tracking-wide text-secondary-foreground">
+        <span className="shrink-0 whitespace-nowrap text-[0.82rem] font-semibold tracking-wide text-secondary-foreground">
           {t('tree.title')}
         </span>
         <div className="flex shrink-0 items-center gap-0">
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            data-testid="tree-batch-delete-toggle"
+            className={cn(
+              'h-[22px] w-[22px]',
+              batchDeleteMode &&
+                'bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive'
+            )}
+            onClick={handleToggleBatchDeleteMode}
+            aria-label={batchDeleteMode ? '退出或确认批量删除' : '批量删除'}
+            title={batchDeleteMode ? '批量删除模式（勾选后点击删除）' : '批量删除'}
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="h-[22px] w-[22px]"
             onClick={() => void handleImportClick('sources')}
             aria-label="导入原始来源文件"
             title="导入 PDF / Word / PPT / MD 来源"
@@ -516,7 +661,7 @@ export const ProjectTree = memo(function ProjectTree({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-[22px] w-[22px]"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'note', parentDir: 'notes' });
@@ -529,7 +674,7 @@ export const ProjectTree = memo(function ProjectTree({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-[22px] w-[22px]"
             onClick={() => {
               setPromptValue('');
               setPromptModal({ kind: 'folder', parentDir: 'sources' });
@@ -546,14 +691,17 @@ export const ProjectTree = memo(function ProjectTree({
             data-testid="tree-graph-btn"
             aria-label="打开关系图谱"
             title="打开双链关系图谱 (Graph View)"
-            className={cn('h-6 w-6', activeTabId === '__graph__' && 'bg-accent-soft text-accent')}
+            className={cn(
+              'h-[22px] w-[22px]',
+              activeTabId === '__graph__' && 'bg-accent-soft text-accent'
+            )}
           >
             <Network className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="h-6 w-6"
+            className="h-[22px] w-[22px]"
             onClick={onRefresh}
             aria-label="刷新目录树"
             title="刷新目录树"
@@ -562,6 +710,40 @@ export const ProjectTree = memo(function ProjectTree({
           </Button>
         </div>
       </div>
+
+      {/* Batch Delete Action Strip */}
+      {batchDeleteMode && (
+        <div
+          data-testid="tree-batch-delete-bar"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/20 bg-destructive/8 px-2.5 py-1.5 text-[12px]"
+        >
+          <span className="truncate font-medium text-destructive tabular-nums">
+            已选 {batchSelectedNodes.length} 项
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[12px]"
+              onClick={handleExitBatchDeleteMode}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              data-testid="tree-batch-delete-submit"
+              disabled={batchSelectedNodes.length === 0}
+              className="h-6 px-2 text-[12px]"
+              onClick={() => setBatchDeleteConfirmOpen(true)}
+            >
+              删除 ({batchSelectedNodes.length})
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Tree Scroll Area */}
       <div className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4" role="tree">
@@ -751,6 +933,50 @@ export const ProjectTree = memo(function ProjectTree({
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Batch Delete Confirmation Dialog */}
+      <Dialog
+        open={batchDeleteConfirmOpen}
+        onOpenChange={(v) => !v && setBatchDeleteConfirmOpen(false)}
+      >
+        <DialogContent className="max-w-sm" data-testid="tree-batch-delete-dialog">
+          <DialogHeader>
+            <DialogTitle>批量移入回收站</DialogTitle>
+            <DialogDescription>
+              确认将选中的 {batchSelectedNodes.length} 个项目移入系统回收站？可在回收站中恢复。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-36 overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px] text-secondary-foreground space-y-1">
+            {batchSelectedNodes.slice(0, 8).map((n) => (
+              <div key={n.rel_path} className="truncate">
+                · {n.name}
+              </div>
+            ))}
+            {batchSelectedNodes.length > 8 && (
+              <div className="text-muted-foreground">
+                … 等共 {batchSelectedNodes.length} 项
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={dialogSubmitting}
+              onClick={() => setBatchDeleteConfirmOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              data-testid="tree-batch-delete-confirm-btn"
+              disabled={dialogSubmitting}
+              onClick={() => void handleConfirmBatchDelete()}
+            >
+              确认移入回收站
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

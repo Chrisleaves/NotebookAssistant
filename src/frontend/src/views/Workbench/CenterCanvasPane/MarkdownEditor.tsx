@@ -39,7 +39,7 @@ import { ApiError, type TreeFileNode } from '@/api/types';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import {
   createObsidianLivePreviewExtension,
-  setRevealedImageLine,
+  setRevealedImageRange,
 } from '@/views/Workbench/CenterCanvasPane/obsidianLivePreview';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -230,7 +230,7 @@ const CM_LIVE_PREVIEW_THEME = EditorView.theme({
   },
   '.cm-lp-image-card': {
     display: 'block',
-    margin: '10px 0',
+    margin: '4px 0',
     cursor: 'pointer',
   },
   '.cm-lp-image': {
@@ -388,14 +388,11 @@ export function MarkdownEditor({ notebookId, documentId, availableNotes }: Markd
         }
         if (view && snippets.length > 0) {
           const sel = view.state.selection.main;
-          const curLine = view.state.doc.lineAt(sel.from);
-          const beforeOnLine = curLine.text.slice(0, sel.from - curLine.from).trim();
-          const leadingBreak = beforeOnLine.length > 0 ? '\n' : '';
-          const insertion = `${leadingBreak}${snippets.join('\n')}\n`;
+          const insertion = snippets.join('\n');
           view.dispatch({
             changes: { from: sel.from, to: sel.to, insert: insertion },
             selection: { anchor: sel.from + insertion.length },
-            effects: setRevealedImageLine.of(null),
+            effects: setRevealedImageRange.of(null),
           });
           view.focus();
         }

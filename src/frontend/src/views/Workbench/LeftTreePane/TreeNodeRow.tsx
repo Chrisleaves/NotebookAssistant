@@ -42,6 +42,9 @@ interface TreeNodeRowProps {
   onRevealInExplorer?: (node: TreeNode) => void;
   onRename: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
+  batchDeleteMode?: boolean;
+  batchChecked?: boolean;
+  onToggleBatchSelect?: (node: TreeNode, checked: boolean) => void;
 }
 
 function FileTypeIcon({ file }: { file: TreeFileNode }) {
@@ -73,6 +76,9 @@ export const TreeNodeRow = memo(function TreeNodeRow({
   onRevealInExplorer,
   onRename,
   onDelete,
+  batchDeleteMode = false,
+  batchChecked = false,
+  onToggleBatchSelect,
 }: TreeNodeRowProps) {
   const paddingLeft = depth * 14 + 10;
 
@@ -81,12 +87,36 @@ export const TreeNodeRow = memo(function TreeNodeRow({
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <button
-            type="button"
+          <div
+            role="treeitem"
+            tabIndex={0}
+            aria-expanded={expanded}
             onClick={() => onToggleExpand(folder.rel_path)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') onToggleExpand(folder.rel_path);
+            }}
             style={{ paddingLeft }}
-            className="group flex h-[var(--tree-row-height)] w-full items-center gap-2 rounded-lg px-2 text-left text-[0.9rem] text-secondary-foreground hover:bg-muted/80 hover:text-foreground transition-colors cursor-pointer"
+            className={cn(
+              'group flex h-[var(--tree-row-height)] w-full items-center gap-2 rounded-lg px-2 text-left text-[0.9rem] transition-colors cursor-pointer select-none',
+              batchDeleteMode && batchChecked
+                ? 'bg-destructive/10 text-destructive font-medium'
+                : 'text-secondary-foreground hover:bg-muted/80 hover:text-foreground'
+            )}
           >
+            {batchDeleteMode && (
+              <span
+                onClick={(e) => e.stopPropagation()}
+                className="flex shrink-0 items-center"
+                title={batchChecked ? '取消选中删除' : '勾选移入回收站'}
+              >
+                <Checkbox
+                  checked={batchChecked}
+                  aria-label={`选择删除 ${folder.name}`}
+                  className="data-[state=checked]:border-destructive data-[state=checked]:bg-destructive"
+                  onCheckedChange={(v) => onToggleBatchSelect?.(folder, Boolean(v))}
+                />
+              </span>
+            )}
             {expanded ? (
               <ChevronDown
                 className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -114,7 +144,7 @@ export const TreeNodeRow = memo(function TreeNodeRow({
               />
             )}
             <span className="min-w-0 flex-1 truncate font-medium">{folder.name}</span>
-          </button>
+          </div>
         </ContextMenuTrigger>
 
         <ContextMenuContent>
@@ -157,28 +187,57 @@ export const TreeNodeRow = memo(function TreeNodeRow({
       <ContextMenuTrigger asChild>
         <div
           style={{ paddingLeft }}
-          onClick={() => onOpenFile(file)}
+          onClick={() => {
+            if (batchDeleteMode) {
+              onToggleBatchSelect?.(file, !batchChecked);
+            } else {
+              onOpenFile(file);
+            }
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onOpenFile(file);
+            if (e.key === 'Enter') {
+              if (batchDeleteMode) {
+                onToggleBatchSelect?.(file, !batchChecked);
+              } else {
+                onOpenFile(file);
+              }
+            }
           }}
           role="treeitem"
           tabIndex={0}
-          aria-selected={isActive}
+          aria-selected={batchDeleteMode ? batchChecked : isActive}
           className={cn(
             'group relative flex h-[var(--tree-row-height)] w-full items-center gap-2 rounded-lg pr-2.5 text-[0.9rem] transition-colors cursor-pointer select-none',
-            isActive
-              ? 'bg-accent-soft text-accent font-medium'
-              : 'text-foreground/90 hover:bg-muted/80'
+            batchDeleteMode
+              ? batchChecked
+                ? 'bg-destructive/10 text-destructive font-medium'
+                : 'text-foreground/90 hover:bg-muted/80'
+              : isActive
+                ? 'bg-accent-soft text-accent font-medium'
+                : 'text-foreground/90 hover:bg-muted/80'
           )}
         >
-          {isActive && (
+          {!batchDeleteMode && isActive && (
             <span
               className="absolute left-0.5 top-2 bottom-2 w-[3px] rounded-full bg-accent"
               aria-hidden="true"
             />
           )}
 
-          {isSource ? (
+          {batchDeleteMode ? (
+            <span
+              onClick={(e) => e.stopPropagation()}
+              className="flex shrink-0 items-center"
+              title={batchChecked ? '取消选中删除' : '勾选移入回收站'}
+            >
+              <Checkbox
+                checked={batchChecked}
+                aria-label={`选择删除 ${displayName}`}
+                className="data-[state=checked]:border-destructive data-[state=checked]:bg-destructive"
+                onCheckedChange={(v) => onToggleBatchSelect?.(file, Boolean(v))}
+              />
+            </span>
+          ) : isSource ? (
             <span
               onClick={(e) => e.stopPropagation()}
               className="flex shrink-0 items-center"

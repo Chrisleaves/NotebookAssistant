@@ -16,39 +16,49 @@ export interface LivePreviewContext {
   onOpenAttachment: (relPath: string, filename: string) => void;
 }
 
+export interface RevealedImageRange {
+  from: number;
+  to: number;
+}
+
 /**
  * Only double-clicking an inline image dispatches this effect to reveal its raw
- * `![alt](src)` syntax line for editing. Moving the cursor off that line resets it to null.
+ * `![alt](src)` syntax (hiding the image preview while editing). Clicking any
+ * blank area, blurring the editor, moving the cursor outside the syntax span,
+ * or pressing Escape/Enter immediately collapses it back to pure image mode.
  */
-export const setRevealedImageLine = StateEffect.define<number | null>();
+export const setRevealedImageRange = StateEffect.define<RevealedImageRange | null>();
 
-export const revealedImageLineField = StateField.define<number | null>({
+export const revealedImageRangeField = StateField.define<RevealedImageRange | null>({
   create() {
     return null;
   },
   update(value, tr) {
     let next = value;
     if (next !== null && tr.docChanged) {
-      // Map previous line number across document edits safely
-      const oldLineCount = tr.startState.doc.lines;
-      if (next <= oldLineCount) {
-        const oldFrom = tr.startState.doc.line(next).from;
-        const mapped = tr.changes.mapPos(oldFrom);
-        next = tr.newDoc.lineAt(Math.min(mapped, tr.newDoc.length)).number;
-      } else {
+      let insertedNewline = false;
+      tr.changes.iterChanges((_fromA, _toA, _fromB, _toB, inserted) => {
+        if (inserted.toString().includes('\n')) {
+          insertedNewline = true;
+        }
+      });
+      if (insertedNewline) {
         next = null;
+      } else {
+        const mappedFrom = tr.changes.mapPos(next.from, -1);
+        const mappedTo = tr.changes.mapPos(next.to, 1);
+        next = mappedFrom < mappedTo ? { from: mappedFrom, to: mappedTo } : null;
       }
     }
     for (const eff of tr.effects) {
-      if (eff.is(setRevealedImageLine)) {
+      if (eff.is(setRevealedImageRange)) {
         next = eff.value;
       }
     }
-    // Auto-collapse syntax back to pure image once selection leaves that line
+    // Auto-collapse syntax back to pure image once selection leaves [from, to]
     if (next !== null && tr.selection) {
-      const head = tr.selection.main.head;
-      const activeLineNo = tr.newDoc.lineAt(Math.min(head, tr.newDoc.length)).number;
-      if (activeLineNo !== next) {
+      const { from: selFrom, to: selTo } = tr.selection.main;
+      if (selFrom < next.from || selTo > next.to) {
         next = null;
       }
     }
@@ -142,7 +152,8 @@ class NoteImageWidget extends WidgetType {
     readonly relPath: string,
     readonly rawSrc: string,
     readonly altText: string,
-    readonly linePos: number
+    readonly spanFrom: number,
+    readonly spanTo: number
   ) {
     super();
   }
@@ -208,19 +219,33 @@ class NoteImageWidget extends WidgetType {
       e.stopPropagation();
     };
 
-    // Double-clicking the image explicitly reveals its Markdown `![alt](src)` syntax for editing
+    // Double-clicking the image switches to pure Markdown `![alt](src)` syntax (hides the image)
     wrap.ondblclick = (e) => {
       e.preventDefault();
       e.stopPropagation();
       const pos = view.posAtDOM(wrap);
       const safePos = Math.min(
-        Number.isFinite(pos) ? pos : this.linePos,
+        Number.isFinite(pos) ? pos : this.spanFrom,
         view.state.doc.length
       );
       const line = view.state.doc.lineAt(safePos);
+      let matchFrom = Math.min(this.spanFrom, view.state.doc.length);
+      let matchTo = Math.min(this.spanTo, view.state.doc.length);
+      IMAGE_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = IMAGE_RE.exec(line.text)) !== null) {
+        const s = line.from + m.index;
+        const end = s + m[0].length;
+        if (safePos >= s && safePos <= end) {
+          matchFrom = s;
+          matchTo = end;
+          break;
+        }
+      }
+      const anchor = Math.min(matchFrom + 2, matchTo);
       view.dispatch({
-        effects: setRevealedImageLine.of(line.number),
-        selection: { anchor: line.from },
+        effects: setRevealedImageRange.of({ from: matchFrom, to: matchTo }),
+        selection: { anchor },
       });
       view.focus();
     };
@@ -298,7 +323,7 @@ const linkMark = Decoration.mark({ class: 'cm-lp-link' });
 
 function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext): DecorationSet {
   const { doc, selection } = view.state;
-  const revealedImageLine = view.state.field(revealedImageLineField, false) ?? null;
+  const revealedImageRange = view.state.field(revealedImageRangeField, false) ?? null;
   const entries: DecoEntry[] = [];
   const replacedSpans: Array<{ from: number; to: number }> = [];
 
@@ -437,7 +462,8 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
       }
 
       // Inline images: ![alt](src)
-      // Render PURE IMAGE by default; ONLY double-clicking the image reveals its Markdown syntax!
+      // Default: PURE IMAGE ONLY (no syntax).
+      // Double-click image: PURE SYNTAX ONLY (no image).
       IMAGE_RE.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = IMAGE_RE.exec(text)) !== null) {
@@ -446,18 +472,13 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
         const alt = m[1] || '';
         const rawSrc = m[2].trim();
         const relPath = resolveRelativeAssetPath(noteDir, rawSrc);
-        const explicitlyRevealed = revealedImageLine === line.number;
-        const widget = new NoteImageWidget(ctx.notebookId, relPath, rawSrc, alt, start);
+        const explicitlyRevealed =
+          revealedImageRange !== null &&
+          start <= revealedImageRange.to &&
+          end >= revealedImageRange.from;
         if (!explicitlyRevealed) {
+          const widget = new NoteImageWidget(ctx.notebookId, relPath, rawSrc, alt, start, end);
           addReplace(start, end, Decoration.replace({ widget }));
-        } else {
-          entries.push({
-            from: end,
-            to: end,
-            side: 1,
-            kind: 'widget',
-            deco: Decoration.widget({ widget, side: 1 }),
-          });
         }
       }
 
@@ -605,19 +626,46 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
 
 export function createObsidianLivePreviewExtension(ctx: LivePreviewContext) {
   return [
-    revealedImageLineField,
+    revealedImageRangeField,
     ViewPlugin.fromClass(
       class {
         decorations: DecorationSet;
+        private readonly view: EditorView;
+        private readonly onScrollMouseDown: (event: MouseEvent) => void;
 
         constructor(view: EditorView) {
+          this.view = view;
           this.decorations = buildLivePreviewDecorations(view, ctx);
+          this.onScrollMouseDown = (event: MouseEvent) => {
+            const revealed = this.view.state.field(revealedImageRangeField, false) ?? null;
+            if (revealed === null) return;
+            const clickPos = this.view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (
+              clickPos === null ||
+              clickPos < revealed.from ||
+              clickPos > revealed.to ||
+              !this.view.contentDOM.contains(event.target as Node)
+            ) {
+              this.view.dispatch({ effects: setRevealedImageRange.of(null) });
+            }
+          };
+          // Attach on scrollDOM (capture) so clicking blank whitespace below .cm-content always collapses syntax
+          view.scrollDOM.addEventListener('mousedown', this.onScrollMouseDown, true);
+        }
+
+        destroy() {
+          this.view.scrollDOM.removeEventListener('mousedown', this.onScrollMouseDown, true);
         }
 
         update(update: ViewUpdate) {
+          const prevRev = update.startState.field(revealedImageRangeField, false) ?? null;
+          const nextRev = update.state.field(revealedImageRangeField, false) ?? null;
           const revealedChanged =
-            update.startState.field(revealedImageLineField, false) !==
-            update.state.field(revealedImageLineField, false);
+            prevRev !== nextRev &&
+            (prevRev === null ||
+              nextRev === null ||
+              prevRev.from !== nextRev.from ||
+              prevRev.to !== nextRev.to);
           if (update.docChanged || update.selectionSet || update.viewportChanged || revealedChanged) {
             this.decorations = buildLivePreviewDecorations(update.view, ctx);
           }
@@ -627,6 +675,15 @@ export function createObsidianLivePreviewExtension(ctx: LivePreviewContext) {
         decorations: (v) => v.decorations,
         eventHandlers: {
           mousedown: (event, view) => {
+            const revealed = view.state.field(revealedImageRangeField, false) ?? null;
+            if (revealed !== null) {
+              const clickPos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              // Clicking blank whitespace (clickPos === null) or outside the revealed syntax range collapses it back to pure image
+              if (clickPos === null || clickPos < revealed.from || clickPos > revealed.to) {
+                view.dispatch({ effects: setRevealedImageRange.of(null) });
+              }
+            }
+
             const target = event.target as HTMLElement | null;
             if (!target?.closest?.('.cm-lp-wikilink')) return false;
             if (!(event.ctrlKey || event.metaKey)) return false;
@@ -643,6 +700,23 @@ export function createObsidianLivePreviewExtension(ctx: LivePreviewContext) {
                 ctx.onOpenWikilink(m[1].trim());
                 return true;
               }
+            }
+            return false;
+          },
+          blur: (_event, view) => {
+            if (view.state.field(revealedImageRangeField, false) !== null) {
+              view.dispatch({ effects: setRevealedImageRange.of(null) });
+            }
+            return false;
+          },
+          keydown: (event, view) => {
+            if (
+              event.key === 'Escape' &&
+              view.state.field(revealedImageRangeField, false) !== null
+            ) {
+              event.preventDefault();
+              view.dispatch({ effects: setRevealedImageRange.of(null) });
+              return true;
             }
             return false;
           },

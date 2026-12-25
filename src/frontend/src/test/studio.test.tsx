@@ -546,7 +546,7 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     });
   });
 
-  it('renders AskTab critic score and collapsible revision details for removed_claims', async () => {
+  it('omits removed strict-verify controls and critic audit cards in AskTab while keeping answer rendering clean', async () => {
     const chatStore = useChatStore.getState();
     chatStore.resetForNotebook();
     chatStore.beginStream(new AbortController());
@@ -580,16 +580,9 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
       </QueryClientProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getAllByTestId('critic-audit-card').length).toBeGreaterThanOrEqual(1);
-    });
-    expect(screen.getAllByText('84%').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('原文档未提及的硬件降价预测已剔除')).toBeInTheDocument();
-
-    // Collapse the revised critic card -> hides removed claim detail
-    const toggleBtn = screen.getByRole('button', { name: /已修订 1 条无依据断言/ });
-    fireEvent.click(toggleBtn);
-    expect(screen.queryByText('原文档未提及的硬件降价预测已剔除')).not.toBeInTheDocument();
+    expect(await screen.findByText('同城双活年成本 72 万元。')).toBeInTheDocument();
+    expect(screen.queryByTestId('critic-audit-card')).not.toBeInTheDocument();
+    expect(screen.queryByText('严苛核查')).not.toBeInTheDocument();
 
     act(() => {
       chatStore.resetForNotebook();

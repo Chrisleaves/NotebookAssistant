@@ -12,7 +12,6 @@ import {
   useAppStore,
 } from '@/stores/useAppStore';
 import { applyFontFamilyToDom } from '@/lib/fonts';
-import { useChatStore } from '@/stores/useChatStore';
 import { HomeHub } from '@/views/HomeHub/HomeHub';
 import { ApiKeyMissingDialog } from '@/components/ApiKeyMissingDialog';
 import { useWindowMaximized } from '@/components/WindowControls';
@@ -77,7 +76,6 @@ function AppShell() {
   );
   const { setTheme, setFontScale, setFontFamily, setLanguage, setSearchOpen, setBackendMeta } =
     useAppStore.getState();
-  const { setStrictVerify } = useChatStore.getState();
 
   // Apply initial theme and listen to OS theme changes when set to 'system'
   useEffect(() => {
@@ -163,7 +161,6 @@ function AppShell() {
           staleTime: 5 * 60_000,
         });
         if (!active) return;
-        setStrictVerify(settings.grounding_defaults.strict_verify_default);
         // Only adopt server theme / font_scale if user hasn't explicitly toggled locally
         if (!window.localStorage.getItem('na_theme') && settings.theme) {
           setTheme(settings.theme);
@@ -220,7 +217,7 @@ function AppShell() {
         window.clearTimeout(fallbackTimer);
       }
     };
-  }, [setBackendMeta, setStrictVerify, setTheme]);
+  }, [setBackendMeta, setTheme]);
 
   const showHomeHub = !activeNotebookId || isExitingToHome;
   const isMaximized = useWindowMaximized();

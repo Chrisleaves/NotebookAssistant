@@ -19,7 +19,14 @@ from app.parsers.pptx_renderer import (
     ensure_pptx_rendered_pdf,
     get_cached_pptx_pdf,
     get_pptx_render_dir,
+    render_batch_pptx_pdfs,
 )
+from app.retrieval.context_packer import (
+    build_doc_outline_summaries,
+    build_packed_context_from_units,
+)
+from app.retrieval.tree_navigator import navigate_scoped_trees
+from app.storage.sqlite_db import NotebookDB
 
 
 def _write_valid_pdf(path: Path, pages: int = 3) -> Path:
@@ -73,6 +80,9 @@ class TestPptxColorSwatchFiltering:
         assert "物联网概述" in content
         assert "品牌主色 #3BABA6 用于重点强调" in content
         assert "计算机系 孙宇" in content
+        # Smart heading extraction picks top-band title even without a Title placeholder
+        assert parsed.units[0].heading_path.startswith("物联网概述")
+        assert parsed.tree_nodes[0].title.startswith("物联网概述")
 
 
 class TestPptxRendererOrchestration:
@@ -88,7 +98,6 @@ class TestPptxRendererOrchestration:
             _write_valid_pdf(out_pdf, pages=2)
             return True
 
-        monkeypatch.setattr(pptx_renderer, "detect_bundled_libreoffice_exe", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: True)
         monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", lambda: None)
@@ -127,7 +136,6 @@ class TestPptxRendererOrchestration:
 
         order: list[str] = []
 
-        monkeypatch.setattr(pptx_renderer, "detect_bundled_libreoffice_exe", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: True)
         monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: "KWPP.Application")
         monkeypatch.setattr(
@@ -156,9 +164,10 @@ class TestPptxRendererOrchestration:
         res = ensure_pptx_rendered_pdf(nb_root, "doc_prio", pptx_path)
         assert order == ["powerpoint", "wps", "libreoffice"]
         assert res.engine == "libreoffice"
+        assert res.missing_engine is False
         assert res.pdf_path is not None and res.pdf_path.is_file()
 
-        # All engines unavailable -> graceful fallback without raising
+        # All native engines absent -> graceful fallback with missing_engine=True
         monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: False)
         monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: None)
         monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", lambda: None)
@@ -166,53 +175,184 @@ class TestPptxRendererOrchestration:
         res_fb = ensure_pptx_rendered_pdf(nb_root, "doc_none", pptx_path)
         assert res_fb.engine == "fallback"
         assert res_fb.pdf_path is None
+        assert res_fb.missing_engine is True
 
-    def test_bundled_libreoffice_takes_exclusive_priority_and_skips_host_com(
+    def test_batch_render_reuses_single_com_and_handles_missing_engines(
         self, tmp_path: Path, monkeypatch
     ):
-        nb_root = tmp_path / "nb_bundled"
+        nb_root = tmp_path / "nb_batch"
         nb_root.mkdir()
-        pptx_path = _make_swatch_pptx(nb_root / "deck.pptx")
+        p1 = _make_swatch_pptx(nb_root / "c1.pptx")
+        p2 = _make_swatch_pptx(nb_root / "c2.pptx")
+        d1 = sha256_file(p1)
+        d2 = sha256_file(p2)
 
-        fake_bundled = tmp_path / "vendor" / "libreoffice" / "program" / "soffice.exe"
-        fake_bundled.parent.mkdir(parents=True, exist_ok=True)
-        fake_bundled.write_bytes(b"stub")
+        batch_calls: list[int] = []
+        done_order: list[str] = []
 
-        used_exe: list[Path] = []
-
-        def _forbid_host(*_a, **_kw):
-            raise AssertionError("Bundled LibreOffice must never invoke host Office/system tools")
-
-        def fake_lo(src: Path, out_pdf: Path, *, soffice_exe: Path, timeout_sec: float = 45.0):
-            used_exe.append(soffice_exe)
-            _write_valid_pdf(out_pdf, pages=2)
+        def fake_batch_com(prog_ids, proc_img, pairs, timeout_sec, on_index_done=None):
+            batch_calls.append(len(pairs))
+            for idx, (_src, out_pdf) in enumerate(pairs):
+                _write_valid_pdf(out_pdf, pages=2 + idx)
+                if on_index_done is not None:
+                    on_index_done(idx)
             return True
 
-        monkeypatch.setattr(pptx_renderer, "detect_bundled_libreoffice_exe", lambda: fake_bundled)
-        monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", _forbid_host)
-        monkeypatch.setattr(pptx_renderer, "detect_wps_com", _forbid_host)
-        monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", _forbid_host)
-        monkeypatch.setattr(pptx_renderer, "render_with_libreoffice", fake_lo)
+        monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: True)
+        monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: None)
+        monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", lambda: None)
+        monkeypatch.setattr(pptx_renderer, "_run_batch_com_via_cscript", fake_batch_com)
 
-        res = ensure_pptx_rendered_pdf(nb_root, "doc_bundled", pptx_path)
-        assert res.engine == "libreoffice"
-        assert res.pdf_path is not None and res.pdf_path.is_file()
-        assert res.page_count == 2
-        assert used_exe == [fake_bundled]
+        res_map = render_batch_pptx_pdfs(
+            nb_root,
+            [("doc_b1", p1, d1), ("doc_b2", p2, d2)],
+            allow_native=True,
+            on_item_done=lambda did, _r: done_order.append(did),
+        )
+        assert batch_calls == [2]
+        assert done_order == ["doc_b1", "doc_b2"]
+        assert res_map["doc_b1"].engine == "powerpoint"
+        assert res_map["doc_b1"].page_count == 2
+        assert res_map["doc_b2"].page_count == 3
 
-    def test_real_bundled_libreoffice_renders_pptx_when_present(self, tmp_path: Path):
-        bundled_exe = pptx_renderer.detect_bundled_libreoffice_exe()
-        if bundled_exe is None:
-            pytest.skip("Bundled LibreOffice runtime not provisioned in this environment")
+        # When zero host engines exist -> short-circuit with missing_engine=True
+        monkeypatch.setattr(pptx_renderer, "detect_powerpoint_com", lambda: False)
+        monkeypatch.setattr(pptx_renderer, "detect_wps_com", lambda: None)
+        monkeypatch.setattr(pptx_renderer, "detect_libreoffice_exe", lambda: None)
+        res_none = render_batch_pptx_pdfs(
+            nb_root,
+            [("doc_m1", p1, d1), ("doc_m2", p2, d2)],
+            allow_native=True,
+        )
+        assert res_none["doc_m1"].missing_engine is True
+        assert res_none["doc_m2"].missing_engine is True
 
-        nb_root = tmp_path / "nb_real_bundled"
-        nb_root.mkdir()
-        pptx_path = _make_swatch_pptx(nb_root / "smoke.pptx")
+    @pytest.mark.asyncio
+    async def test_multi_doc_tree_hybrid_balanced_coverage_and_clean_scanned_citations(
+        self, tmp_path: Path
+    ):
+        db = NotebookDB(tmp_path)
+        db.initialize()
+        doc_ids: list[str] = []
+        for ch in range(1, 5):
+            did = f"doc_ch{ch}"
+            doc_ids.append(did)
+            db.upsert_document_placeholder(
+                doc_id=did,
+                rel_path=f"sources/ch{ch}.pptx",
+                zone="sources",
+                name=f"第{ch}章_专题{ch}.pptx",
+                file_ext=".pptx",
+                sha256=f"sha_{ch}",
+                size_bytes=1024,
+                mtime_ns=1,
+                index_status="ready",
+                selected_in_scope=1,
+            )
+            units = [
+                {
+                    "id": f"u_{did}_0",
+                    "anchor_code": "SL1",
+                    "unit_index": 0,
+                    "unit_type": "slide",
+                    "page_no": 1,
+                    "heading_path": f"第{ch}章核心概念",
+                    "bbox": None,
+                    "content": f"第{ch}章主要讲述工业互联网模块{ch}的关键架构与协议机制。",
+                    "token_count": 300,
+                },
+                {
+                    "id": f"u_{did}_1",
+                    "anchor_code": "SL1-N",
+                    "unit_index": 1,
+                    "unit_type": "slide_notes",
+                    "page_no": 1,
+                    "heading_path": f"第{ch}章核心概念 (演讲者备注)",
+                    "bbox": None,
+                    "content": "冗长演讲备注 " * 600,
+                    "token_count": 4000,
+                },
+                {
+                    "id": f"u_{did}_2",
+                    "anchor_code": "SL2",
+                    "unit_index": 2,
+                    "unit_type": "slide",
+                    "page_no": 2,
+                    "heading_path": "课件说明",
+                    "bbox": None,
+                    "content": "本课件供教师、学生、读者免费使用。",
+                    "token_count": 80,
+                },
+            ]
+            tree_nodes = [
+                {
+                    "id": f"n_{did}_1",
+                    "parent_id": None,
+                    "title": f"第{ch}章核心概念",
+                    "level": 1,
+                    "page_start": 1,
+                    "page_end": 1,
+                    "summary": f"第{ch}章架构与协议",
+                    "token_count": 300,
+                    "sort_order": 0,
+                },
+                {
+                    "id": f"n_{did}_3",
+                    "parent_id": None,
+                    "title": f"第{ch}章原理图",
+                    "level": 1,
+                    "page_start": 3,
+                    "page_end": 3,
+                    "summary": "",
+                    "token_count": 0,
+                    "sort_order": 1,
+                },
+            ]
+            db.save_parsed_index(
+                document_id=did,
+                sha256=f"sha_{ch}",
+                size_bytes=1024,
+                mtime_ns=1,
+                page_count=3,
+                token_count=4380,
+                index_status="ready",
+                scanned_pages=[3],
+                error_message=None,
+                units=units,
+                tree_nodes=tree_nodes,
+                wikilinks=[],
+            )
 
-        res = ensure_pptx_rendered_pdf(nb_root, "doc_real_smoke", pptx_path)
-        assert res.engine == "libreoffice"
-        assert res.pdf_path is not None and res.pdf_path.is_file()
-        assert res.page_count >= 1
+        # Even with tight token budget (tree_hybrid) and broad overview query, ALL 4 chapters must be covered
+        nav = await navigate_scoped_trees(
+            db=db,
+            scoped_source_ids=doc_ids,
+            query="整个课程主要讲了什么内容？",
+            token_budget=3000,
+            use_llm=False,
+        )
+        covered_docs = {u["document_id"] for u in nav.units if u.get("unit_type") != "slide_notes"}
+        assert covered_docs == set(doc_ids)
+
+        docs = [db.get_document(did) for did in doc_ids]
+        docs = [d for d in docs if d is not None]
+        page_headings, doc_outlines = build_doc_outline_summaries(db, docs)
+        packed = build_packed_context_from_units(
+            docs=docs,
+            selected_units=nav.units,
+            grounding_mode="tree_hybrid",
+            include_scanned_page_placeholders=True,
+            page_headings=page_headings,
+            doc_outlines=doc_outlines,
+        )
+        # Never claim "(该文档暂未提取到可检索文本单元)" for indexed docs
+        assert "该文档暂未提取到可检索文本单元" not in packed.context_text
+        # Scanned-page citation metadata must use real slide heading without "图像页"/"图像型页面"
+        img_unit = packed.exposed_anchors["S1-SL3"]
+        assert img_unit.heading_path == "第1章原理图"
+        assert "图像页" not in img_unit.heading_path
+        assert "图像型页面" not in img_unit.content
+        db.close_all()
 
     @pytest.mark.asyncio
     async def test_import_prerenders_pptx_during_upload_indexing(
@@ -250,24 +390,30 @@ class TestPptxRendererOrchestration:
                 pdf_path=pdf_file, engine="libreoffice", cached=False, sha256=digest, page_count=4
             )
 
+        # Import 2 PPTX files together to exercise the 2-stage parallel text + batch render pipeline
+        pptx_path_2 = _make_swatch_pptx(staging / "chapter4.pptx")
         test_app.state.pptx_render_override = fake_prerender
         try:
             r_imp = await api_client.post(
                 f"/api/v1/notebooks/{nb_id}/sources/import",
                 headers=auth_headers,
-                json={"file_paths": [str(pptx_path)], "target_dir": "sources"},
+                json={"file_paths": [str(pptx_path), str(pptx_path_2)], "target_dir": "sources"},
             )
             assert r_imp.status_code == 200
             job = await _wait_job(api_client, auth_headers, nb_id, r_imp.json()["data"]["job_id"])
             assert job["status"] == "completed"
-            doc_id = r_imp.json()["data"]["imported"][0]["document_id"]
-            # Must have pre-rendered BEFORE preview is ever opened
-            assert prerender_calls == [doc_id]
-            _, nb_root, _ = test_app.state.container.workspace.get_notebook_db(nb_id)
-            cached = get_cached_pptx_pdf(nb_root, doc_id)
-            assert cached is not None
-            assert cached.engine == "libreoffice"
-            assert cached.page_count == 4
+            doc_ids = [item["document_id"] for item in r_imp.json()["data"]["imported"]]
+            assert len(doc_ids) == 2
+            # Must have pre-rendered BOTH decks BEFORE preview is ever opened
+            assert set(prerender_calls) == set(doc_ids)
+            _, nb_root, db = test_app.state.container.workspace.get_notebook_db(nb_id)
+            for did in doc_ids:
+                cached = get_cached_pptx_pdf(nb_root, did)
+                assert cached is not None
+                assert cached.engine == "libreoffice"
+                assert cached.page_count == 4
+                doc_row = db.get_document(did)
+                assert doc_row is not None and doc_row["index_status"] == "ready"
         finally:
             test_app.state.pptx_render_override = None
 
@@ -311,7 +457,20 @@ class TestRenderedPdfEndpointContract:
         prev_fb = r_prev_fb.json()["data"]
         assert prev_fb["rendered_pdf_url"] is None
         assert prev_fb["render_engine"] == "fallback"
+        assert prev_fb["render_missing_engine"] is False
         assert prev_fb["abs_path"]
+
+        # 1b. Missing host PPT renderer exposes render_missing_engine=True
+        test_app.state.pptx_render_override = lambda *a: PptxRenderResult(
+            pdf_path=None, engine="fallback", cached=False, sha256="", missing_engine=True
+        )
+        r_prev_miss = await api_client.get(
+            f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/preview",
+            headers=auth_headers,
+        )
+        assert r_prev_miss.status_code == 200
+        assert r_prev_miss.json()["data"]["render_missing_engine"] is True
+        test_app.state.pptx_render_override = None
 
         r_404 = await api_client.get(
             f"/api/v1/notebooks/{nb_id}/sources/{doc_id}/rendered-pdf",

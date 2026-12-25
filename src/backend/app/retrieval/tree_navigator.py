@@ -18,6 +18,14 @@ from app.storage.sqlite_db import NotebookDB
 MAX_PAGES_PER_READ = 8
 _QUERY_SPLIT_RE = re.compile(r"[\s,，。；;、！？?!：:()（）\[\]【】\"'`]+")
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_BOILERPLATE_UNIT_RE = re.compile(
+    r"(?:课件说明|本课件供教师|免责声明|版权声明|谢谢观看|感谢聆听|thank\s*you\s*for\s*watching)",
+    re.IGNORECASE,
+)
+_OVERVIEW_QUERY_RE = re.compile(
+    r"(?:整个|全部|所有|总体|概览|概括|总结|梳理|主要讲|讲了什么|讲什么|大纲|目录|框架|每章|各章|全书|课程|overview|summary|summarize|outline|all\s+chapters|what\s+does\s+this\s+cover)",
+    re.IGNORECASE,
+)
 
 TREE_NAVIGATOR_SYSTEM_PROMPT = """你是文档目录树多步检索引导器（借鉴 PageIndex 思路）。
 你将看到当前已勾选文档的章节目录树以及初步关键词检索摘要。
@@ -32,8 +40,18 @@ TREE_NAVIGATOR_SYSTEM_PROMPT = """你是文档目录树多步检索引导器（�
 }
 严格约束：
 1. document_id 必须严格来自提供的已勾选文档清单，严禁编造或跨文档引用；
-2. 单次 read 的页码跨度（page_end - page_start + 1）不得超过 8 页，最多返回 4 个 read 区间；
+2. 单次 read 的页码跨度（page_end - page_start + 1）不得超过 8 页，最多返回 12 个 read 区间；遇到全课程/多文档总结或概览类问题时，请尽量覆盖每一份已勾选文档的核心内容页（避开末尾“课件说明”等版权页）；
 3. 只输出合法 JSON 对象，不要附加额外解释。"""
+
+
+def _is_boilerplate_unit(u: dict[str, Any]) -> bool:
+    heading = str(u.get("heading_path") or "")
+    head_text = str(u.get("content") or "")[:120]
+    return bool(_BOILERPLATE_UNIT_RE.search(heading) or _BOILERPLATE_UNIT_RE.search(head_text))
+
+
+def _is_overview_query(query: str) -> bool:
+    return bool(_OVERVIEW_QUERY_RE.search(query or ""))
 
 
 class PageReadRequest(BaseModel):
@@ -245,7 +263,7 @@ async def navigate_scoped_trees(
     total_completion_tokens = 0
     used_llm_nav = False
 
-    def _add_unit(u: dict[str, Any]) -> bool:
+    def _add_unit(u: dict[str, Any], *, max_budget: int | None = None) -> bool:
         nonlocal used_tokens
         if u["document_id"] not in valid_id_set:
             return False
@@ -253,11 +271,25 @@ async def navigate_scoped_trees(
         if uid in picked_units:
             return True
         u_tok = int(u.get("token_count") or 0)
-        if used_tokens + u_tok > token_budget and picked_units:
+        cap = token_budget if max_budget is None else min(token_budget, max_budget)
+        if used_tokens + u_tok > cap and picked_units:
             return False
         picked_units[uid] = u
         used_tokens += u_tok
         return True
+
+    def _add_page_units_prioritized(page_units: list[dict[str, Any]]) -> None:
+        """Add slide/body units before verbose speaker notes so notes never starve multi-doc slides."""
+        body = [u for u in page_units if u.get("unit_type") != "slide_notes"]
+        notes = [u for u in page_units if u.get("unit_type") == "slide_notes"]
+        for u in body:
+            _add_unit(u)
+        # In multi-doc mode, keep 35% of budget reserved for body coverage across all scoped docs
+        notes_cap = int(token_budget * 0.65) if len(docs) > 1 else token_budget
+        for u in notes:
+            _add_unit(u, max_budget=notes_cap)
+
+    max_reads = min(12, max(4, len(docs)))
 
     # Step 1: Serialize scoped document chapter trees & perform initial FTS5 probe
     trees_sections: list[str] = []
@@ -371,7 +403,7 @@ async def navigate_scoped_trees(
                 break
 
             round_snippets: list[str] = []
-            for req in plan.reads[:4]:
+            for req in plan.reads[:max_reads]:
                 if req.document_id not in valid_id_set:
                     continue
                 doc_meta = doc_by_id[req.document_id]
@@ -394,9 +426,9 @@ async def navigate_scoped_trees(
                     p_end,
                     source_ordinal=doc_ordinal[req.document_id],
                 )
+                _add_page_units_prioritized(page_units)
                 for u in page_units:
-                    _add_unit(u)
-                    if len(round_snippets) < 8:
+                    if u.get("unit_type") != "slide_notes" and len(round_snippets) < 12:
                         round_snippets.append(
                             f"[{doc_meta['name']} P{u['page_no']}] {u['content'][:160]}"
                         )
@@ -441,7 +473,7 @@ async def navigate_scoped_trees(
         ranked_global.sort(key=lambda t: (-t[0], int(t[2].get("sort_order") or 0)))
 
         visited_page_spans: set[tuple[str, int, int]] = set()
-        for _score, doc_id, node in ranked_global[:4]:
+        for _score, doc_id, node in ranked_global[:max_reads]:
             doc_meta = doc_by_id[doc_id]
             max_p = max(1, int(doc_meta.get("page_count") or 1))
             p_start = max(1, min(max_p, int(node.get("page_start") or 1)))
@@ -461,8 +493,7 @@ async def navigate_scoped_trees(
                 p_end,
                 source_ordinal=doc_ordinal[doc_id],
             )
-            for u in page_units:
-                _add_unit(u)
+            _add_page_units_prioritized(page_units)
             selected_ranges.append(
                 {
                     "document_id": doc_id,
@@ -480,20 +511,108 @@ async def navigate_scoped_trees(
                 }
             )
 
-    # Always merge FTS5 hits (plus +/-1 neighbor units within same doc) if budget allows
+    # Always merge FTS5 hits (preferring body units over verbose speaker notes) if budget allows
     if fts_hits:
         hit_pages_by_doc: dict[str, set[int]] = {}
-        for hit in fts_hits:
+        body_hits = [h for h in fts_hits if h.get("unit_type") != "slide_notes"]
+        note_hits = [h for h in fts_hits if h.get("unit_type") == "slide_notes"]
+        for hit in body_hits:
             _add_unit(hit)
+            hit_pages_by_doc.setdefault(hit["document_id"], set()).add(int(hit["page_no"]))
+        notes_cap = int(token_budget * 0.65) if len(docs) > 1 else token_budget
+        for hit in note_hits:
+            _add_unit(hit, max_budget=notes_cap)
             hit_pages_by_doc.setdefault(hit["document_id"], set()).add(int(hit["page_no"]))
         for doc_id, pages in hit_pages_by_doc.items():
             for p in sorted(pages)[:3]:
-                for u in read_scoped_source_pages(
+                page_units = read_scoped_source_pages(
                     db, valid_ids, doc_id, p, p, source_ordinal=doc_ordinal[doc_id]
-                ):
-                    _add_unit(u)
+                )
+                _add_page_units_prioritized(page_units)
 
-    # Final fallback: if still empty (e.g., broad overview query), load opening pages per scoped doc
+    # Multi-document balanced coverage pass:
+    # Ensure every scoped document with text gets core non-boilerplate body coverage
+    # (especially vital for multi-chapter PPTX sets or overview queries so no chapter is falsely missed).
+    overview_mode = _is_overview_query(query)
+    if len(docs) > 1 or overview_mode or not picked_units:
+        meaningful_body_counts: dict[str, int] = {d["id"]: 0 for d in docs}
+        for u in picked_units.values():
+            if u.get("unit_type") != "slide_notes" and not _is_boilerplate_unit(u):
+                meaningful_body_counts[u["document_id"]] = (
+                    meaningful_body_counts.get(u["document_id"], 0) + 1
+                )
+
+        target_balance_docs = [
+            d
+            for d in docs
+            if int(d.get("token_count") or 0) > 0
+            and (
+                meaningful_body_counts.get(d["id"], 0) == 0
+                or (overview_mode and meaningful_body_counts.get(d["id"], 0) < 4)
+            )
+        ]
+
+        if target_balance_docs and used_tokens < token_budget:
+            remaining_budget = max(0, token_budget - used_tokens)
+            per_doc_budget = max(800, remaining_budget // max(1, len(target_balance_docs)))
+            balanced_count = 0
+
+            for d in target_balance_docs:
+                if used_tokens >= token_budget:
+                    break
+                doc_id = d["id"]
+                all_doc_units = db.list_units(doc_id)
+                body_units = [u for u in all_doc_units if u.get("unit_type") != "slide_notes"]
+                if not body_units:
+                    body_units = all_doc_units
+                non_boiler = [u for u in body_units if not _is_boilerplate_unit(u)]
+                candidates = non_boiler if non_boiler else body_units
+                if not candidates:
+                    continue
+
+                # Sample evenly across the document: opening slides + evenly spaced core slides
+                total_c = len(candidates)
+                selected_indices: list[int] = []
+                for i in range(min(3, total_c)):
+                    selected_indices.append(i)
+                if total_c > 3:
+                    step = max(1.0, (total_c - 3) / 10.0)
+                    pos = 3.0
+                    while int(pos) < total_c and len(selected_indices) < 18:
+                        idx_int = int(pos)
+                        if idx_int not in selected_indices:
+                            selected_indices.append(idx_int)
+                        pos += step
+                    # Fill remaining slides in order if budget allows (e.g., compact slide decks)
+                    for i in range(total_c):
+                        if i not in selected_indices:
+                            selected_indices.append(i)
+
+                doc_added_tok = 0
+                doc_added_any = False
+                for idx_c in selected_indices:
+                    u = candidates[idx_c]
+                    if u["id"] in picked_units:
+                        continue
+                    u_tok = int(u.get("token_count") or 0)
+                    if doc_added_any and doc_added_tok + u_tok > per_doc_budget:
+                        continue
+                    if not _add_unit(u):
+                        break
+                    doc_added_tok += u_tok
+                    doc_added_any = True
+                if doc_added_any:
+                    balanced_count += 1
+
+            if balanced_count > 0:
+                trace_steps.append(
+                    {
+                        "stage": "reading_tree",
+                        "detail": f"已为 {balanced_count} 份已勾选文档补充均衡核心章节内容...",
+                    }
+                )
+
+    # Final fallback: if still empty, load opening pages per scoped doc
     if not picked_units:
         for d in docs:
             max_p = max(1, min(4, int(d.get("page_count") or 1)))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,6 +10,50 @@ from typing import Any
 from app.retrieval.fts_search import search_scoped_units
 from app.retrieval.router import choose_grounding_mode
 from app.storage.sqlite_db import NotebookDB
+
+_GENERIC_SLIDE_TITLE_RE = re.compile(r"^(?:slide\s*\d+|第\s*\d+\s*页)$", re.IGNORECASE)
+_BOILERPLATE_TITLE_RE = re.compile(
+    r"(?:课件说明|免责声明|版权声明|谢谢观看|感谢聆听|thank\s*you|q\s*&\s*a)", re.IGNORECASE
+)
+
+
+def build_doc_outline_summaries(
+    db: NotebookDB,
+    docs: list[dict[str, Any]],
+    *,
+    max_titles_per_doc: int = 12,
+    max_chars_per_doc: int = 260,
+) -> tuple[dict[tuple[str, int], str], dict[str, str]]:
+    """Build per-page heading lookup and compact chapter outline strings from doc_tree_nodes."""
+    page_headings: dict[tuple[str, int], str] = {}
+    doc_outlines: dict[str, str] = {}
+
+    for doc in docs:
+        doc_id = doc["id"]
+        nodes = db.list_tree_nodes(doc_id)
+        if not nodes:
+            continue
+        picked_titles: list[str] = []
+        seen_titles: set[str] = set()
+        for node in nodes:
+            title = " ".join(str(node.get("title") or "").split()).strip()
+            p_start = max(1, int(node.get("page_start") or 1))
+            if title and not _GENERIC_SLIDE_TITLE_RE.fullmatch(title):
+                page_headings.setdefault((doc_id, p_start), title)
+                if (
+                    title not in seen_titles
+                    and not _BOILERPLATE_TITLE_RE.search(title)
+                    and len(picked_titles) < max_titles_per_doc
+                ):
+                    seen_titles.add(title)
+                    picked_titles.append(title)
+        if picked_titles:
+            joined = " / ".join(picked_titles)
+            if len(joined) > max_chars_per_doc:
+                joined = joined[: max_chars_per_doc - 1].rstrip() + "…"
+            doc_outlines[doc_id] = joined
+
+    return page_headings, doc_outlines
 
 
 @dataclass
@@ -49,6 +94,8 @@ def build_packed_context_from_units(
     selected_units: list[dict[str, Any]],
     grounding_mode: str,
     include_scanned_page_placeholders: bool = False,
+    page_headings: dict[tuple[str, int], str] | None = None,
+    doc_outlines: dict[str, str] | None = None,
 ) -> PackedContext:
     """Assemble page-aggregated prompt context and strict page-level exposed_anchors whitelist."""
     if not docs:
@@ -143,6 +190,7 @@ def build_packed_context_from_units(
 
     # Optional placeholders for image-only/scanned pages when multimodal main model attaches page images
     if include_scanned_page_placeholders:
+        headings_lookup = page_headings or {}
         for doc in docs:
             doc_id = doc["id"]
             ord_num = doc_ordinal[doc_id]
@@ -152,7 +200,9 @@ def build_packed_context_from_units(
                 scoped_anchor = format_page_anchor(ord_num, page_no, file_ext)
                 if scoped_anchor in exposed_anchors:
                     continue
-                placeholder_text = f"（该页为图像型页面，已随附第 {page_no} 页原图供直接阅读理解）"
+                real_heading = headings_lookup.get((doc_id, page_no)) or ""
+                heading_display = real_heading or f"第 {page_no} 页"
+                # Keep ExposedUnit.content clean so user-facing CitationPopover never displays boilerplate
                 exposed_anchors[scoped_anchor] = ExposedUnit(
                     scoped_anchor=scoped_anchor,
                     unit_id=f"u_{doc_id}_img_p{page_no}",
@@ -160,26 +210,40 @@ def build_packed_context_from_units(
                     document_name=doc["name"],
                     file_ext=file_ext,
                     page_no=page_no,
-                    heading_path=f"第 {page_no} 页（图像页）",
+                    heading_path=heading_display,
                     bbox=None,
-                    content=placeholder_text,
+                    content="",
                 )
                 page_tag = f"Slide {page_no}" if file_ext.lower() == ".pptx" else f"第 {page_no} 页"
-                blocks_by_doc[doc_id].append(f"[{scoped_anchor}] ({page_tag} | 图像页)\n{placeholder_text}")
+                meta_label = f"{page_tag} | {real_heading}" if real_heading else page_tag
+                blocks_by_doc[doc_id].append(
+                    f"[{scoped_anchor}] ({meta_label})\n（已随附第 {page_no} 页原图供结合阅读）"
+                )
 
+    outlines_lookup = doc_outlines or {}
     sections: list[str] = ["=== 已勾选来源文档清单 ==="]
     for item in source_manifest:
+        doc_id = item["document_id"]
+        outline_str = outlines_lookup.get(doc_id) if grounding_mode == "tree_hybrid" else None
+        outline_part = f" | 核心章节：{outline_str}" if outline_str else ""
         sections.append(
-            f"- {item['source_code']}: 《{item['document_name']}》 (页数: {item['page_count']}, 路径: {item['rel_path']})"
+            f"- {item['source_code']}: 《{item['document_name']}》 (页数: {item['page_count']}, 路径: {item['rel_path']}){outline_part}"
         )
 
     sections.append("\n=== 严格限定来源原文（每页开头方括号内为唯一页级溯源锚点，同页切勿重复刷屏标注） ===")
     for item in source_manifest:
         doc_id = item["document_id"]
         doc_blocks = blocks_by_doc.get(doc_id) or []
+        doc_meta = doc_by_id[doc_id]
         sections.append(f"\n--- {item['source_code']}: 《{item['document_name']}》 ---")
         if doc_blocks:
             sections.append("\n\n".join(doc_blocks))
+        elif int(doc_meta.get("token_count") or 0) > 0:
+            outline_str = outlines_lookup.get(doc_id)
+            if outline_str:
+                sections.append(f"(当前问题未展开该文档正文片段，已索引章节概览：{outline_str})")
+            else:
+                sections.append("(该文档已完成文本索引，本次检索未命中其具体正文片段)")
         else:
             sections.append("(该文档暂未提取到可检索文本单元)")
 
@@ -266,9 +330,12 @@ def pack_scoped_context(
                 key=lambda u: (doc_ordinal[u["document_id"]], u["unit_index"]),
             )
 
+    page_headings, doc_outlines = build_doc_outline_summaries(db, docs)
     return build_packed_context_from_units(
         docs=docs,
         selected_units=selected_units,
         grounding_mode=mode,
         include_scanned_page_placeholders=include_scanned_page_placeholders,
+        page_headings=page_headings,
+        doc_outlines=doc_outlines,
     )

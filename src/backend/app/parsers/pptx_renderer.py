@@ -1,15 +1,10 @@
-"""High-fidelity PPTX slide renderer with SHA-256 disk cache and self-contained bundled LibreOffice support.
+"""High-fidelity PPTX slide renderer with SHA-256 disk cache and native desktop priority.
 
-Engine resolution policy:
-  - When a self-contained bundled LibreOffice runtime is present under `vendor/libreoffice/`
-    (or `NOTEBOOK_BUNDLED_LIBREOFFICE_DIR` / frozen PyInstaller resources), renders exclusively
-    via the bundled headless engine without touching host PowerPoint/WPS/system LibreOffice.
-  - When no bundled runtime is installed (e.g. clean git checkout or unit tests), gracefully
-    falls back to installed desktop engines in priority order:
-      1. Microsoft PowerPoint COM
-      2. WPS Presentation COM
-      3. System LibreOffice headless
-      4. Graceful structured fallback (`pdf_path=None, engine='fallback'`)
+Engine resolution policy (host-native only, no heavy bundled runtime):
+  1. Microsoft PowerPoint COM (fastest, highest OOXML fidelity)
+  2. WPS Presentation COM (fast, high Chinese typography fidelity)
+  3. Host LibreOffice headless (parallel up to 2-3 workers)
+  4. Graceful fallback (`pdf_path=None, engine='fallback', missing_engine=True` when none installed)
 """
 
 from __future__ import annotations
@@ -26,14 +21,15 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Callable, Literal
 
 import pymupdf
 
 from app.core.security import sha256_file
-from app.storage.atomic_io import atomic_write_json
+from app.storage.atomic_io import atomic_write_json, os_replace_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +40,11 @@ _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 _RENDER_LOCKS_GUARD = threading.Lock()
 _RENDER_LOCKS: dict[tuple[str, str], threading.Lock] = {}
-# Limit concurrent headless LibreOffice instances to prevent multi-hundred-MB RAM spikes
-_LIBREOFFICE_SEMAPHORE = threading.Semaphore(1)
+# Serialize host Office/WPS COM calls so concurrent requests never fight over one COM server
+_COM_RENDER_LOCK = threading.Lock()
+# Allow 2-3 parallel headless LibreOffice conversions when falling back to host LibreOffice
+_LO_CONCURRENCY = min(3, max(2, (os.cpu_count() or 4) // 2))
+_LIBREOFFICE_SEMAPHORE = threading.Semaphore(_LO_CONCURRENCY)
 
 
 @dataclass(slots=True)
@@ -55,6 +54,7 @@ class PptxRenderResult:
     cached: bool = False
     sha256: str = ""
     page_count: int = 0
+    missing_engine: bool = False
 
 
 def _get_doc_lock(notebook_root: Path, document_id: str) -> threading.Lock:
@@ -149,40 +149,8 @@ def get_cached_pptx_pdf(
 
 
 # ----------------------------------------------------------------------
-# Engine Detection (Bundled Runtime First, Optional Host Fallback)
+# Engine Detection (Host Native Priority: PowerPoint -> WPS -> LibreOffice)
 # ----------------------------------------------------------------------
-def detect_bundled_libreoffice_exe() -> Path | None:
-    """Locate self-contained bundled LibreOffice headless binary (no hardcoded user paths)."""
-    candidates: list[Path] = []
-    env_dir = os.environ.get("NOTEBOOK_BUNDLED_LIBREOFFICE_DIR", "").strip().strip('"')
-    if env_dir:
-        base = Path(env_dir)
-        candidates.extend([base / "program" / "soffice.exe", base / "soffice.exe", base / "program" / "soffice"])
-
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        mp = Path(meipass)
-        candidates.extend([
-            mp / "libreoffice" / "program" / "soffice.exe",
-            mp / "vendor" / "libreoffice" / "program" / "soffice.exe",
-            mp / "libreoffice" / "program" / "soffice",
-        ])
-
-    backend_root = Path(__file__).resolve().parents[2]
-    project_root = backend_root.parent.parent
-    candidates.extend([
-        backend_root / "vendor" / "libreoffice" / "program" / "soffice.exe",
-        backend_root / "vendor" / "libreoffice" / "program" / "soffice",
-        project_root / "src" / "frontend" / "src-tauri" / "resources" / "libreoffice" / "program" / "soffice.exe",
-        project_root / "src" / "frontend" / "src-tauri" / "resources" / "libreoffice" / "program" / "soffice",
-    ])
-
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    return None
-
-
 def _reg_progid_exists(prog_id: str) -> bool:
     if sys.platform != "win32":
         return False
@@ -419,6 +387,158 @@ try {
 """
 
 
+_COM_BATCH_VBS_SCRIPT = r"""On Error Resume Next
+Dim sh, env, fso, manifestPath, progList, hadExisting
+Set sh = CreateObject("WScript.Shell")
+Set env = sh.Environment("Process")
+Set fso = CreateObject("Scripting.FileSystemObject")
+manifestPath = env("NA_PPTX_MANIFEST")
+progList = Split(env("NA_PPTX_PROGIDS"), ",")
+hadExisting = (env("NA_HAD_EXISTING") = "1")
+
+Dim app, progId
+Set app = Nothing
+For Each progId In progList
+  Err.Clear
+  Set app = CreateObject(Trim(progId))
+  If Err.Number = 0 And Not (app Is Nothing) Then
+    Exit For
+  End If
+  Set app = Nothing
+Next
+
+If app Is Nothing Then
+  WScript.StdErr.WriteLine "COM_CREATE_FAILED"
+  WScript.Quit 11
+End If
+
+Dim ts, line, parts, inPath, outPath, pres, idx
+Set ts = fso.OpenTextFile(manifestPath, 1, False, -1)
+idx = 0
+Do While Not ts.AtEndOfStream
+  line = Trim(ts.ReadLine)
+  If Len(line) > 0 Then
+    parts = Split(line, vbTab)
+    If UBound(parts) >= 1 Then
+      inPath = parts(0)
+      outPath = parts(1)
+      Err.Clear
+      Set pres = Nothing
+      Set pres = app.Presentations.Open(inPath, -1, 0, 0)
+      If Err.Number <> 0 Or (pres Is Nothing) Then
+        Err.Clear
+        Set pres = app.Presentations.Open(inPath, True, False, False)
+      End If
+      If Err.Number = 0 And Not (pres Is Nothing) Then
+        Err.Clear
+        pres.ExportAsFixedFormat outPath, 2
+        If Err.Number <> 0 Then
+          Err.Clear
+          pres.SaveAs outPath, 32
+        End If
+        Err.Clear
+        pres.Close
+        Set pres = Nothing
+      End If
+      Err.Clear
+      WScript.StdOut.WriteLine "ITEM_DONE" & vbTab & CStr(idx)
+    End If
+    idx = idx + 1
+  End If
+Loop
+ts.Close
+
+If Not hadExisting Then
+  Err.Clear
+  If app.Presentations.Count = 0 Then app.Quit
+End If
+Set app = Nothing
+WScript.Quit 0
+"""
+
+
+def _run_batch_com_via_cscript(
+    prog_ids: list[str],
+    process_image: str,
+    pairs: list[tuple[Path, Path]],
+    timeout_sec: float,
+    on_index_done: Callable[[int], None] | None = None,
+) -> bool:
+    """Convert multiple PPTX files reusing ONE background Office/WPS COM instance."""
+    if sys.platform != "win32" or not pairs:
+        return False
+    cscript = shutil.which("cscript.exe") or shutil.which("cscript")
+    if not cscript:
+        return False
+
+    with _COM_RENDER_LOCK:
+        pre_pids = _list_windows_pids(process_image)
+        had_existing = len(pre_pids) > 0
+        tmp_dir = tempfile.mkdtemp(prefix="na_com_batch_")
+        tmp_root = Path(tmp_dir)
+        vbs_path = tmp_root / "batch_render.vbs"
+        manifest_path = tmp_root / "manifest.tsv"
+        timed_out = threading.Event()
+        proc: subprocess.Popen[bytes] | None = None
+        timer: threading.Timer | None = None
+        try:
+            lines = [f"{src.resolve()}\t{dst.resolve()}" for src, dst in pairs]
+            manifest_path.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-16"))
+            vbs_path.write_bytes(_COM_BATCH_VBS_SCRIPT.encode("utf-16"))
+            env = os.environ.copy()
+            env["NA_PPTX_MANIFEST"] = str(manifest_path.resolve())
+            env["NA_PPTX_PROGIDS"] = ",".join(prog_ids)
+            env["NA_HAD_EXISTING"] = "1" if had_existing else "0"
+            batch_timeout = max(timeout_sec, 25.0 * len(pairs))
+            proc = subprocess.Popen(
+                [cscript, "//nologo", "//B", str(vbs_path)],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+
+            def _abort_on_timeout() -> None:
+                timed_out.set()
+                logger.warning(
+                    "Batch COM render timed out after %.1fs for %d files (%s)",
+                    batch_timeout,
+                    len(pairs),
+                    prog_ids,
+                )
+                if proc is not None and proc.poll() is None:
+                    _kill_process_tree(proc.pid)
+                if not had_existing:
+                    new_pids = _list_windows_pids(process_image) - pre_pids
+                    _kill_windows_pids(new_pids)
+
+            timer = threading.Timer(batch_timeout, _abort_on_timeout)
+            timer.daemon = True
+            timer.start()
+
+            if proc.stdout is not None:
+                for raw_line in proc.stdout:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if line.startswith("ITEM_DONE\t") and on_index_done is not None:
+                        try:
+                            done_idx = int(line.split("\t", 1)[1].strip())
+                            on_index_done(done_idx)
+                        except Exception:
+                            pass
+
+            rc = proc.wait(timeout=10)
+            return (not timed_out.is_set()) and rc == 0
+        except Exception as exc:
+            logger.debug("Batch COM render error for %s: %s", prog_ids, exc)
+            if proc is not None and proc.poll() is None:
+                _kill_process_tree(proc.pid)
+            return False
+        finally:
+            if timer is not None:
+                timer.cancel()
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _run_com_via_cscript(
     prog_ids: list[str],
     process_image: str,
@@ -542,13 +662,14 @@ def _run_com_via_powershell(
 def render_with_powerpoint(
     pptx_path: Path, out_pdf: Path, *, timeout_sec: float = _DEFAULT_TIMEOUT_SEC
 ) -> bool:
-    if _run_com_via_cscript(
-        ["PowerPoint.Application"], "POWERPNT.EXE", pptx_path, out_pdf, timeout_sec
-    ):
-        return True
-    return _run_com_via_powershell(
-        ["PowerPoint.Application"], "POWERPNT.EXE", pptx_path, out_pdf, timeout_sec
-    )
+    with _COM_RENDER_LOCK:
+        if _run_com_via_cscript(
+            ["PowerPoint.Application"], "POWERPNT.EXE", pptx_path, out_pdf, timeout_sec
+        ):
+            return True
+        return _run_com_via_powershell(
+            ["PowerPoint.Application"], "POWERPNT.EXE", pptx_path, out_pdf, timeout_sec
+        )
 
 
 def render_with_wps(
@@ -559,9 +680,10 @@ def render_with_wps(
     timeout_sec: float = _DEFAULT_TIMEOUT_SEC,
 ) -> bool:
     prog_ids = [prog_id] if prog_id else ["KWPP.Application", "WPP.Application"]
-    if _run_com_via_cscript(prog_ids, "wpp.exe", pptx_path, out_pdf, timeout_sec):
-        return True
-    return _run_com_via_powershell(prog_ids, "wpp.exe", pptx_path, out_pdf, timeout_sec)
+    with _COM_RENDER_LOCK:
+        if _run_com_via_cscript(prog_ids, "wpp.exe", pptx_path, out_pdf, timeout_sec):
+            return True
+        return _run_com_via_powershell(prog_ids, "wpp.exe", pptx_path, out_pdf, timeout_sec)
 
 
 def _kill_process_tree(pid: int) -> None:
@@ -662,6 +784,43 @@ def render_with_libreoffice(
 # ----------------------------------------------------------------------
 # Main Cached Orchestrator
 # ----------------------------------------------------------------------
+def _commit_rendered_pdf(
+    *,
+    render_dir: Path,
+    document_id: str,
+    digest: str,
+    engine_name: RenderEngine,
+    tmp_pdf: Path,
+) -> PptxRenderResult | None:
+    pages = _validate_pdf_file(tmp_pdf)
+    if pages <= 0:
+        return None
+    final_pdf = render_dir / "slides.pdf"
+    meta_path = render_dir / "meta.json"
+    os_replace_with_retry(tmp_pdf, final_pdf)
+    st = final_pdf.stat()
+    atomic_write_json(
+        meta_path,
+        {
+            "document_id": document_id,
+            "sha256": digest,
+            "engine": engine_name,
+            "page_count": pages,
+            "pdf_size": int(st.st_size),
+            "pdf_mtime_ns": int(st.st_mtime_ns),
+            "rendered_at": int(time.time()),
+        },
+    )
+    return PptxRenderResult(
+        pdf_path=final_pdf,
+        engine=engine_name,
+        cached=False,
+        sha256=digest,
+        page_count=pages,
+        missing_engine=False,
+    )
+
+
 def ensure_pptx_rendered_pdf(
     notebook_root: Path,
     document_id: str,
@@ -673,9 +832,8 @@ def ensure_pptx_rendered_pdf(
 ) -> PptxRenderResult:
     """Ensure a high-fidelity slides.pdf exists in SHA-256 cache for a .pptx file.
 
-    Never raises on engine unavailability or conversion failure; gracefully returns
-    `PptxRenderResult(pdf_path=None, engine='fallback')` so the caller can fall back
-    to structured text + extracted media preview seamlessly.
+    Priority: Microsoft PowerPoint COM -> WPS Presentation COM -> Host LibreOffice headless.
+    Never raises on engine unavailability; sets `missing_engine=True` when none is installed.
     """
     if not pptx_path.exists() or not pptx_path.is_file():
         return PptxRenderResult(pdf_path=None, engine="fallback", cached=False, sha256=sha256 or "")
@@ -693,87 +851,67 @@ def ensure_pptx_rendered_pdf(
 
         render_dir = get_pptx_render_dir(notebook_root, document_id)
         render_dir.mkdir(parents=True, exist_ok=True)
-        final_pdf = render_dir / "slides.pdf"
-        meta_path = render_dir / "meta.json"
 
-        attempts: list[tuple[RenderEngine, object]] = []
-        bundled_soffice = detect_bundled_libreoffice_exe()
-        if bundled_soffice is not None:
-            # Self-contained Scheme B mode: use bundled headless runtime exclusively,
-            # never invoking host PowerPoint/WPS COM or system LibreOffice.
+        attempts: list[tuple[RenderEngine, Callable[[Path], bool]]] = []
+        if detect_powerpoint_com():
+            attempts.append(
+                (
+                    "powerpoint",
+                    lambda target_pdf: render_with_powerpoint(
+                        pptx_path, target_pdf, timeout_sec=timeout_sec
+                    ),
+                )
+            )
+        wps_prog = detect_wps_com()
+        if wps_prog:
+            attempts.append(
+                (
+                    "wps",
+                    lambda target_pdf, p=wps_prog: render_with_wps(
+                        pptx_path, target_pdf, prog_id=p, timeout_sec=timeout_sec
+                    ),
+                )
+            )
+        soffice = detect_libreoffice_exe()
+        if soffice is not None:
             attempts.append(
                 (
                     "libreoffice",
-                    lambda target_pdf, exe=bundled_soffice: render_with_libreoffice(
+                    lambda target_pdf, exe=soffice: render_with_libreoffice(
                         pptx_path, target_pdf, soffice_exe=exe, timeout_sec=timeout_sec
                     ),
                 )
             )
-        else:
-            if detect_powerpoint_com():
-                attempts.append(
-                    (
-                        "powerpoint",
-                        lambda target_pdf: render_with_powerpoint(
-                            pptx_path, target_pdf, timeout_sec=timeout_sec
-                        ),
-                    )
-                )
-            wps_prog = detect_wps_com()
-            if wps_prog:
-                attempts.append(
-                    (
-                        "wps",
-                        lambda target_pdf, p=wps_prog: render_with_wps(
-                            pptx_path, target_pdf, prog_id=p, timeout_sec=timeout_sec
-                        ),
-                    )
-                )
-            soffice = detect_libreoffice_exe()
-            if soffice is not None:
-                attempts.append(
-                    (
-                        "libreoffice",
-                        lambda target_pdf, exe=soffice: render_with_libreoffice(
-                            pptx_path, target_pdf, soffice_exe=exe, timeout_sec=timeout_sec
-                        ),
-                    )
-                )
+
+        if not attempts:
+            return PptxRenderResult(
+                pdf_path=None,
+                engine="fallback",
+                cached=False,
+                sha256=digest,
+                missing_engine=True,
+            )
 
         for engine_name, runner in attempts:
             tmp_pdf = render_dir / f"slides.tmp.{os.getpid()}.{time.monotonic_ns()}.pdf"
             try:
-                ok_flag = bool(runner(tmp_pdf))  # type: ignore[operator]
-                pages = _validate_pdf_file(tmp_pdf) if ok_flag else 0
-                if pages > 0:
-                    os.replace(tmp_pdf, final_pdf)
-                    st = final_pdf.stat()
-                    atomic_write_json(
-                        meta_path,
-                        {
-                            "document_id": document_id,
-                            "sha256": digest,
-                            "engine": engine_name,
-                            "page_count": pages,
-                            "pdf_size": int(st.st_size),
-                            "pdf_mtime_ns": int(st.st_mtime_ns),
-                            "rendered_at": int(time.time()),
-                        },
+                ok_flag = bool(runner(tmp_pdf))
+                if ok_flag:
+                    committed = _commit_rendered_pdf(
+                        render_dir=render_dir,
+                        document_id=document_id,
+                        digest=digest,
+                        engine_name=engine_name,
+                        tmp_pdf=tmp_pdf,
                     )
-                    logger.info(
-                        "Rendered PPTX '%s' (%d slides) via %s -> %s",
-                        pptx_path.name,
-                        pages,
-                        engine_name,
-                        final_pdf.name,
-                    )
-                    return PptxRenderResult(
-                        pdf_path=final_pdf,
-                        engine=engine_name,
-                        cached=False,
-                        sha256=digest,
-                        page_count=pages,
-                    )
+                    if committed is not None:
+                        logger.info(
+                            "Rendered PPTX '%s' (%d slides) via %s",
+                            pptx_path.name,
+                            committed.page_count,
+                            engine_name,
+                        )
+                        return committed
             except Exception as exc:
                 logger.warning(
                     "PPTX render engine '%s' failed for %s: %s", engine_name, pptx_path.name, exc
@@ -784,4 +922,166 @@ def ensure_pptx_rendered_pdf(
                 except OSError:
                     pass
 
-        return PptxRenderResult(pdf_path=None, engine="fallback", cached=False, sha256=digest)
+        return PptxRenderResult(
+            pdf_path=None,
+            engine="fallback",
+            cached=False,
+            sha256=digest,
+            missing_engine=False,
+        )
+
+
+def render_batch_pptx_pdfs(
+    notebook_root: Path,
+    items: list[tuple[str, Path, str]],
+    *,
+    allow_native: bool = True,
+    pptx_render_override: Any | None = None,
+    on_item_done: Callable[[str, PptxRenderResult], None] | None = None,
+) -> dict[str, PptxRenderResult]:
+    """High-speed batch PPTX rendering:
+    - Single shared Office/WPS COM instance for all uncached decks (1.5-3s per deck), OR
+    - Parallel host LibreOffice pool (2-3 concurrent workers) when COM is unavailable.
+    """
+    results: dict[str, PptxRenderResult] = {}
+    if not items:
+        return results
+
+    def _emit(doc_id: str, res: PptxRenderResult) -> None:
+        results[doc_id] = res
+        if on_item_done is not None:
+            try:
+                on_item_done(doc_id, res)
+            except Exception:
+                pass
+
+    if pptx_render_override is not None:
+        for doc_id, pptx_path, digest in items:
+            res = pptx_render_override(notebook_root, doc_id, pptx_path, digest)
+            _emit(doc_id, res)
+        return results
+
+    pending: list[tuple[str, Path, str]] = []
+    for doc_id, pptx_path, digest in items:
+        cached = get_cached_pptx_pdf(notebook_root, doc_id, expected_sha256=digest)
+        if cached is not None:
+            _emit(doc_id, cached)
+        else:
+            pending.append((doc_id, pptx_path, digest))
+
+    if not pending or not allow_native:
+        for doc_id, _, digest in pending:
+            _emit(doc_id, PptxRenderResult(pdf_path=None, engine="fallback", sha256=digest))
+        return results
+
+    has_ppt = detect_powerpoint_com()
+    wps_prog = detect_wps_com()
+    has_lo = detect_libreoffice_exe() is not None
+    if not has_ppt and not wps_prog and not has_lo:
+        for doc_id, _, digest in pending:
+            _emit(
+                doc_id,
+                PptxRenderResult(
+                    pdf_path=None, engine="fallback", sha256=digest, missing_engine=True
+                ),
+            )
+        return results
+
+    # Fast path A: Reuse a SINGLE PowerPoint or WPS COM server across all pending decks
+    com_candidates: list[tuple[RenderEngine, list[str], str]] = []
+    if len(pending) >= 2:
+        if has_ppt:
+            com_candidates.append(("powerpoint", ["PowerPoint.Application"], "POWERPNT.EXE"))
+        if wps_prog:
+            com_candidates.append(("wps", [wps_prog], "wpp.exe"))
+
+    remaining = list(pending)
+    for engine_name, prog_ids, proc_img in com_candidates:
+        if len(remaining) < 2:
+            break
+        staged: list[tuple[str, Path, str, Path, Path]] = []
+        for doc_id, pptx_path, digest in remaining:
+            rdir = get_pptx_render_dir(notebook_root, doc_id)
+            rdir.mkdir(parents=True, exist_ok=True)
+            tmp_pdf = rdir / f"slides.batch.{os.getpid()}.{time.monotonic_ns()}.pdf"
+            staged.append((doc_id, pptx_path, digest, rdir, tmp_pdf))
+
+        committed_indices: set[int] = set()
+
+        def _try_commit_staged(idx: int) -> bool:
+            if idx < 0 or idx >= len(staged) or idx in committed_indices:
+                return False
+            doc_id, pptx_path, digest, rdir, tmp_pdf = staged[idx]
+            try:
+                lock = _get_doc_lock(notebook_root, doc_id)
+                with lock:
+                    committed = _commit_rendered_pdf(
+                        render_dir=rdir,
+                        document_id=doc_id,
+                        digest=digest,
+                        engine_name=engine_name,
+                        tmp_pdf=tmp_pdf,
+                    )
+                if committed is not None:
+                    committed_indices.add(idx)
+                    logger.info(
+                        "Batch-rendered PPTX '%s' (%d slides) via %s",
+                        pptx_path.name,
+                        committed.page_count,
+                        engine_name,
+                    )
+                    _emit(doc_id, committed)
+                    return True
+            except Exception as exc:
+                logger.debug("Failed committing batch-rendered PPTX %s: %s", pptx_path.name, exc)
+            return False
+
+        _run_batch_com_via_cscript(
+            prog_ids,
+            proc_img,
+            [(p, t) for _, p, _, _, t in staged],
+            timeout_sec=_DEFAULT_TIMEOUT_SEC,
+            on_index_done=_try_commit_staged,
+        )
+
+        still_pending: list[tuple[str, Path, str]] = []
+        for idx, (doc_id, pptx_path, digest, _rdir, tmp_pdf) in enumerate(staged):
+            if idx not in committed_indices and not _try_commit_staged(idx):
+                still_pending.append((doc_id, pptx_path, digest))
+            try:
+                tmp_pdf.unlink(missing_ok=True)
+            except OSError:
+                pass
+        remaining = still_pending
+
+    # Fast path B: Remaining files (single PPTX, COM fallback, or parallel host LibreOffice)
+    if remaining:
+        max_workers = _LO_CONCURRENCY if (not has_ppt and not wps_prog and has_lo) else 1
+        if max_workers <= 1 or len(remaining) == 1:
+            for doc_id, pptx_path, digest in remaining:
+                res = ensure_pptx_rendered_pdf(
+                    notebook_root, doc_id, pptx_path, sha256=digest, allow_native=True
+                )
+                _emit(doc_id, res)
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                fut_map = {
+                    pool.submit(
+                        ensure_pptx_rendered_pdf,
+                        notebook_root,
+                        doc_id,
+                        pptx_path,
+                        sha256=digest,
+                        allow_native=True,
+                    ): doc_id
+                    for doc_id, pptx_path, digest in remaining
+                }
+                for fut in as_completed(fut_map):
+                    did = fut_map[fut]
+                    try:
+                        res = fut.result()
+                    except Exception:
+                        res = PptxRenderResult(pdf_path=None, engine="fallback")
+                    _emit(did, res)
+
+    return results

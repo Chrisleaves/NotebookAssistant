@@ -48,19 +48,17 @@ describe('Split AppSettingsModal & ModelSettingsModal progressive wizard', () =>
       </QueryClientProvider>
     );
 
-    // Click "应用设置" -> opens AppSettingsModal with General & Grounding tabs only
+    // Click "应用设置" -> opens streamlined AppSettingsModal (no 研读与低幻觉 / 严苛核查 controls)
     fireEvent.click(screen.getByRole('button', { name: '应用设置' }));
     const appModal = await screen.findByTestId('app-settings-modal');
-    expect(within(appModal).getByRole('tab', { name: /通用与外观/ })).toBeInTheDocument();
-    expect(within(appModal).getByRole('tab', { name: /研读与低幻觉/ })).toBeInTheDocument();
+    expect(await within(appModal).findByTestId('app-language-group')).toBeInTheDocument();
+    expect(within(appModal).getByTestId('app-font-family-group')).toBeInTheDocument();
+    expect(within(appModal).getByTestId('app-font-scale-group')).toBeInTheDocument();
+    expect(within(appModal).queryByText(/研读与低幻觉/)).not.toBeInTheDocument();
+    expect(within(appModal).queryByText(/严苛核查/)).not.toBeInTheDocument();
+    expect(within(appModal).queryByLabelText('全量直注 Token 上限')).not.toBeInTheDocument();
     expect(within(appModal).queryByText('已建模型')).not.toBeInTheDocument();
     expect(screen.queryByTestId('model-settings-modal')).not.toBeInTheDocument();
-
-    // Switch to Grounding tab inside AppSettingsModal
-    const groundingTab = within(appModal).getByRole('tab', { name: /研读与低幻觉/ });
-    fireEvent.mouseDown(groundingTab);
-    fireEvent.click(groundingTab);
-    expect(await within(appModal).findByLabelText('全量直注 Token 上限')).toBeInTheDocument();
 
     // Close AppSettingsModal and click "AI设置" -> opens ModelSettingsModal
     fireEvent.click(within(appModal).getByRole('button', { name: '关闭' }));

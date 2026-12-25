@@ -7,12 +7,10 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
-  ChevronRight,
   Copy,
   Loader2,
   MessageSquarePlus,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -26,7 +24,7 @@ import {
 } from '@/api/endpoints/chat';
 import { fetchSettings } from '@/api/endpoints/settings';
 import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
-import { ApiError, type ChatMessage, type ChatSession, type CitationObject, type CriticReport } from '@/api/types';
+import { ApiError, type ChatMessage, type ChatSession, type CitationObject } from '@/api/types';
 import { useAppStore } from '@/stores/useAppStore';
 import { useI18n } from '@/i18n';
 import { useChatStore, type ChatModelChoice } from '@/stores/useChatStore';
@@ -158,107 +156,6 @@ const ReasoningBlock = React.memo(function ReasoningBlock({
   );
 });
 
-const CriticAuditCard = React.memo(function CriticAuditCard({
-  report,
-}: {
-  report: CriticReport;
-}) {
-  const hasRevisions = report.revised || report.removed_claims.length > 0;
-  const [open, setOpen] = useState(hasRevisions);
-  const scorePct = Math.round(Math.max(0, Math.min(1, report.grounding_score)) * 100);
-
-  return (
-    <div
-      data-testid="critic-audit-card"
-      className={cn(
-        'mt-3 overflow-hidden rounded-xl border text-[12.5px]',
-        report.passed && !hasRevisions
-          ? 'border-grounding-zeroloss-border bg-grounding-zeroloss-bg/85 text-grounding-zeroloss'
-          : 'border-warning-border bg-warning-bg/85 text-warning'
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer hover:opacity-90"
-      >
-        <span className="flex items-center gap-1.5 min-w-0 font-medium">
-          {report.passed && !hasRevisions ? (
-            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-          ) : (
-            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-          )}
-          <span className="truncate">
-            {report.passed && !hasRevisions
-              ? '严苛核查通过'
-              : report.removed_claims.length > 0
-                ? `已修订 ${report.removed_claims.length} 条无依据断言`
-                : '严苛核查存疑（建议复核出处）'}
-          </span>
-        </span>
-
-        <span className="flex items-center gap-2 shrink-0">
-          <span className="hidden sm:inline-flex items-center gap-1.5">
-            <span className="h-1.5 w-12 overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
-              <span
-                className="block h-full rounded-full bg-current"
-                style={{ width: `${scorePct}%` }}
-              />
-            </span>
-          </span>
-          <span className="rounded bg-current/10 px-1.5 py-0.5 font-mono text-[12px] font-semibold tabular-nums">
-            {scorePct}%
-          </span>
-          {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-        </span>
-      </button>
-
-      {open && (
-        <div className="border-t border-current/15 bg-elevated/90 px-3 py-2.5 text-[12.5px] text-secondary-foreground space-y-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-            <span>
-              核验结果：
-              <strong className="text-foreground">{report.passed ? '通过' : '触发修订'}</strong>
-            </span>
-            <span>
-              依据得分：
-              <strong className="font-mono text-foreground tabular-nums">{scorePct}%</strong>
-            </span>
-            <span>
-              自动修订：
-              <strong className="text-foreground">{report.revised ? '是' : '否'}</strong>
-            </span>
-          </div>
-
-          {report.removed_claims.length > 0 ? (
-            <div className="space-y-1">
-              <div className="font-medium text-warning">
-                已剔除 / 修正的无依据断言（{report.removed_claims.length}）：
-              </div>
-              <ul className="list-disc pl-4 space-y-1 text-foreground/85">
-                {report.removed_claims.map((claim, idx) => (
-                  <li key={idx} className="leading-snug">
-                    {claim}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <p className="text-[12px] text-muted-foreground">
-              全部事实断言均已对照勾选原文完成蕴含校验，未发现编造或越界推断。
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-});
-
 const UserMessageBubble = React.memo(function UserMessageBubble({
   content,
 }: {
@@ -370,9 +267,6 @@ const AssistantMessageBubble = React.memo(function AssistantMessageBubble({
           <span>{streamStageDetail || '正在输出...'}</span>
         </div>
       )}
-
-      {/* Critic Verification Collapsible Audit Card */}
-      {msg.critic_report && <CriticAuditCard report={msg.critic_report} />}
 
       {/* Message Footer Actions */}
       {!streaming && (
@@ -521,7 +415,6 @@ export function AskTab({ notebookId }: AskTabProps) {
   const { openDocumentTab } = useWorkbenchStore.getState();
   const {
     activeSessionId,
-    strictVerify,
     selectedModel,
     isStreaming,
     hasStreamingDraft,
@@ -529,7 +422,6 @@ export function AskTab({ notebookId }: AskTabProps) {
   } = useChatStore(
     useShallow((s) => ({
       activeSessionId: s.activeSessionId,
-      strictVerify: s.strictVerify,
       selectedModel: s.selectedModel,
       isStreaming: s.isStreaming,
       hasStreamingDraft: Boolean(s.streamingDraft),
@@ -538,7 +430,6 @@ export function AskTab({ notebookId }: AskTabProps) {
   );
   const {
     setActiveSession,
-    setStrictVerify,
     setSelectedModel,
     beginStream,
     applySseEvent,
@@ -807,7 +698,6 @@ export function AskTab({ notebookId }: AskTabProps) {
       if (currentActiveNb && currentActiveNb !== notebookId) return false;
 
       const scopedIds = useScopeStore.getState().selectedSourceIds;
-      const useStrict = useChatStore.getState().strictVerify;
 
       let sessionId = useChatStore.getState().activeSessionId;
       if (!sessionId) {
@@ -901,7 +791,7 @@ export function AskTab({ notebookId }: AskTabProps) {
           {
             query: text,
             source_ids: scopedIds,
-            strict_verify: useStrict,
+            strict_verify: false,
             model_override: overrideChoice,
           },
           (evt) => {
@@ -1171,13 +1061,11 @@ export function AskTab({ notebookId }: AskTabProps) {
         recommendedMode={recommendedMode}
         embeddingStatus={embeddingStatus}
         syncingEmbeddings={syncEmbeddingsMutation.isPending}
-        strictVerify={strictVerify}
         isStreaming={isStreaming}
         modelGroups={modelGroups}
         activeModel={activeModel}
         onSelectModel={setSelectedModel}
         onOpenModelSettings={() => openModelSettings('models')}
-        onStrictVerifyChange={setStrictVerify}
         onSyncEmbeddings={handleSyncEmbeddings}
         onSend={handleSend}
         onAbort={abortStream}

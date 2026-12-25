@@ -11,7 +11,7 @@
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是清爽的双链笔记与多格式文档库；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与五大 Studio 知识创作工具。
 
-[![Version](https://img.shields.io/badge/version-v0.0.13-47728A.svg)](#后续计划)
+[![Version](https://img.shields.io/badge/version-v0.0.14-47728A.svg)](#后续计划)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#本地运行指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)
@@ -42,7 +42,7 @@
 
 ### 2. 多格式资料阅读与严控来源的 AI 溯源问答（Ask）
 
-- **拖拽即入库与内置 PPT 渲染**：直接从系统拖入 **PDF**、**Word（`.docx`）**、**PPT（`.pptx`）** 与 **Markdown（`.md`）**；内置独立 PPT 渲染引擎，导入即预渲染，无需本机安装 Office / WPS 即可查看原版幻灯片与高清配图。
+- **拖拽即入库与本机原生高保真 PPT 渲染**：直接从系统拖入 **PDF**、**Word（`.docx`）**、**PPT（`.pptx`）** 与 **Markdown（`.md`）**；采用「并行文本解析 → 本机原生批量渲染」两阶段管线，按 **Microsoft PowerPoint → WPS Office → LibreOffice** 优先级调用本机渲染引擎（批量导入复用单实例显著提速，排版与中文字体 1:1 还原），本机未安装时清晰引导安装，且免除 320+ MB 内置运行库体积负担。
 - **指哪答哪，拒绝胡编**：在左侧目录树自由勾选本次参考的资料范围，AI 严格基于所选内容作答；无依据时主动说明，显著降低幻觉。
 - **点击角标直达原文页码**：关键结论附带 `[1]`、`[2]` 等来源标注，点击即可在中间画布精准跳转至对应文档页码并高亮定位。
 - **流畅对话体验**：输入框内配备平滑弹簧动效的实时模型切换器与可折叠思考过程；流式输出期间可自由上滚回看前文而不被强制拉底；内置早 / 午 / 晚分时段暖心问候语（每语种 24 句），每次进入默认新开对话，AI 根据首句自动命名，历史会话随时回看。
@@ -112,7 +112,7 @@
 |---|---|
 | 桌面端框架 | Tauri 2.0（Rust + Windows WebView2） |
 | 前端界面 | React 19、TypeScript、Vite、Tailwind CSS、Radix UI、Zustand、TanStack Query |
-| 编辑与预览组件 | CodeMirror 6（Markdown 双链编辑）、PDF.js（PDF 浏览）、内置裁剪版 LibreOffice（PPT 渲染） |
+| 编辑与预览组件 | CodeMirror 6（Markdown 双链编辑）、PDF.js（PDF 浏览）、本机原生 PPT 渲染桥接（PowerPoint → WPS → LibreOffice） |
 | 后端与 AI 服务 | Python 3.11+、FastAPI、OpenAI 兼容网关、SQLite（本地全文索引）、Windows 凭据管理器 |
 | 文档解析与导出 | PyMuPDF、`python-docx`、`python-pptx` |
 
@@ -138,7 +138,7 @@ $env:NOTEBOOK_API_TOKEN="dev-local-token"
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
 ```
 
-> 可选：如需启用内置 PPT 原版渲染引擎，可从本机 LibreOffice 裁剪打包一次：`python scripts/bundle_libreoffice.py --source "<你的 LibreOffice 路径>"`。
+> 提示：高保真 PPT 幻灯片预览将自动按 **Microsoft PowerPoint → WPS Office → LibreOffice** 优先级调用本机已安装的办公软件，无需额外配置；若本机均未安装，预览区会给出安装引导并保留一键重新渲染，且不影响右侧 AI 溯源问答。
 
 ### 2. 启动前端或桌面窗口
 
@@ -157,7 +157,7 @@ npm run dev
 
 ## 后续计划
 
-- [x] **核心功能与体验打磨（`v0.0.1` ~ `v0.0.13`）**：已完成多本隔离大厅、多格式文档预览、AI 溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、全栈前后端交互稳定化与体积/内存深度瘦身。
+- [x] **核心功能与体验打磨（`v0.0.1` ~ `v0.0.14`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染（PowerPoint → WPS → LibreOffice）、多章节均衡溯源问答、五大 Studio 创作工具、离线双链笔记与关系图谱、13 家主流大模型适配、10 款字体与 4 种语言全覆盖切换、右滑通知动效与本体瘦身（移除内置 LibreOffice 直减 323 MB）。
 - [ ] **独立 Windows 安装包交付**：封装独立后端运行环境，推出免配置一键安装的 Windows `.exe` 安装程序。
 
 ---

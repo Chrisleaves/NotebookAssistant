@@ -14,7 +14,6 @@ import { inferVendorKey } from '@/components/ModelSettingsModal/providerTemplate
 import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/controls';
 import { cn, formatTokenCount } from '@/lib/utils';
 import { useI18n } from '@/i18n';
 
@@ -35,13 +34,11 @@ interface ChatComposerProps {
   recommendedMode: 'zero_loss' | 'tree_hybrid';
   embeddingStatus?: NotebookTreeResponse['embedding_status'];
   syncingEmbeddings: boolean;
-  strictVerify: boolean;
   isStreaming: boolean;
   modelGroups?: ChatModelOptionGroup[];
   activeModel?: ChatModelChoice | null;
   onSelectModel?: (choice: ChatModelChoice) => void;
   onOpenModelSettings?: () => void;
-  onStrictVerifyChange: (checked: boolean) => void;
   onSyncEmbeddings: () => void;
   onSend: (query: string, options?: ChatSendOptions) => Promise<boolean>;
   onAbort: () => void;
@@ -53,13 +50,11 @@ export const ChatComposer = React.memo(function ChatComposer({
   recommendedMode,
   embeddingStatus,
   syncingEmbeddings,
-  strictVerify,
   isStreaming,
   modelGroups = [],
   activeModel = null,
   onSelectModel = () => {},
   onOpenModelSettings = () => {},
-  onStrictVerifyChange,
   onSyncEmbeddings,
   onSend,
   onAbort,
@@ -159,15 +154,6 @@ export const ChatComposer = React.memo(function ChatComposer({
             </button>
           )}
         </div>
-
-        <label className="inline-flex items-center gap-2 whitespace-nowrap text-[12px] font-medium text-secondary-foreground cursor-pointer">
-          <Switch
-            checked={strictVerify}
-            onCheckedChange={onStrictVerifyChange}
-            aria-label={t('ask.strictVerify')}
-          />
-          {t('ask.strictVerify')}
-        </label>
       </div>
 
       {/* Isolated Input Box (Zero Parent Re-renders while Typing) */}

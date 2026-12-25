@@ -448,6 +448,7 @@ export interface SourcePreviewResponse {
   abs_path?: string | null;
   rendered_pdf_url?: string | null;
   render_engine?: PptxRenderEngine | null;
+  render_missing_engine?: boolean;
   page_count: number;
   scanned_pages: number[];
   units: SourceUnit[];

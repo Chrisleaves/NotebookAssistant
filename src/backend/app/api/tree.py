@@ -889,6 +889,7 @@ async def preview_source(
     media_images: list[dict[str, Any]] = []
     rendered_pdf_url: str | None = None
     render_engine: str | None = None
+    render_missing_engine = False
 
     if str(doc.get("file_ext") or "").lower() == ".pptx":
         raw_media = await asyncio.to_thread(
@@ -929,6 +930,7 @@ async def preview_source(
                     allow_native=not container.config.test_mode,
                 )
             render_engine = render_res.engine
+            render_missing_engine = bool(render_res.missing_engine)
             if render_res.pdf_path is not None and render_res.pdf_path.is_file():
                 pdf_ver = int(render_res.pdf_path.stat().st_mtime_ns)
                 rendered_pdf_url = (
@@ -951,6 +953,7 @@ async def preview_source(
             "abs_path": str(abs_doc_path) if abs_doc_path is not None else None,
             "rendered_pdf_url": rendered_pdf_url,
             "render_engine": render_engine,
+            "render_missing_engine": render_missing_engine,
             "page_count": doc["page_count"],
             "scanned_pages": doc["scanned_pages"],
             "units": formatted_units,

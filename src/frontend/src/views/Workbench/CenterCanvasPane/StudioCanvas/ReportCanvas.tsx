@@ -5,15 +5,12 @@ import {
   ArrowDown,
   ArrowUp,
   BookmarkPlus,
-  ChevronDown,
-  ChevronRight,
   Download,
   ExternalLink,
   ListTree,
   Loader2,
   Play,
   Plus,
-  ShieldCheck,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -27,7 +24,6 @@ import {
 import { openWithDefaultApp } from '@/api/tauriBridge';
 import type {
   CitationObject,
-  CriticReport,
   ReportOutlineSection,
   TreeFileNode,
 } from '@/api/types';
@@ -44,7 +40,6 @@ import { useContainerWidth } from '@/hooks/useContainerWidth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Switch } from '@/components/ui/controls';
 import { pushToast } from '@/components/ui/toast';
 import { ensureModelConfigured, triggerApiKeyAlertIfMatched } from '@/lib/modelGuard';
 import { cn } from '@/lib/utils';
@@ -73,7 +68,6 @@ export function ReportCanvas({
     appendReportToken,
     setReportStage,
     setReportCitations,
-    setReportCritic,
     finishReportStream,
     failReportStream,
     returnReportToOutline,
@@ -83,7 +77,6 @@ export function ReportCanvas({
   const { ref: containerRef, width: containerWidth } = useContainerWidth(760);
   const [tocToggle, setTocToggle] = useState<boolean | null>(null);
   const showToc = tocToggle ?? containerWidth >= 700;
-  const [criticOpen, setCriticOpen] = useState(false);
   const [exportedPath, setExportedPath] = useState<{ rel: string; abs: string } | null>(null);
 
   const candidateId = draft?.artifactId || artifactId || tabId;
@@ -212,7 +205,7 @@ export function ReportCanvas({
           title: draft.title.trim() || '深度研读报告',
           source_ids: draft.sourceIds,
           sections: validSections,
-          strict_verify: draft.strictVerify,
+          strict_verify: false,
         },
         (evt) => {
           if (evt.event === 'token') {
@@ -225,8 +218,6 @@ export function ReportCanvas({
             setReportStage(draft.tabId, evt.data.detail, evt.data.progress);
           } else if (evt.event === 'citations') {
             setReportCitations(draft.tabId, evt.data.items);
-          } else if (evt.event === 'critic') {
-            setReportCritic(draft.tabId, evt.data);
           } else if (evt.event === 'error') {
             failReportStream(draft.tabId, evt.data.message);
             if (!triggerApiKeyAlertIfMatched({ code: evt.data.code, message: evt.data.message })) {
@@ -301,9 +292,6 @@ export function ReportCanvas({
     return out;
   }, [allCitations]);
 
-  const criticReport: CriticReport | null =
-    draft?.criticReport ?? detailQuery.data?.critic_report ?? null;
-
   const title = draft?.title || detailQuery.data?.title || relPath.split('/').pop() || '深度研读报告';
 
   const headings = useMemo(() => {
@@ -362,14 +350,6 @@ export function ReportCanvas({
             <Badge variant="accent">Step 1 / 2</Badge>
           </div>
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-secondary-foreground cursor-pointer">
-              <Switch
-                checked={draft.strictVerify}
-                onCheckedChange={(v) => updateReportOutline(draft.tabId, { strictVerify: v })}
-                aria-label="报告严苛核查"
-              />
-              严苛核查
-            </label>
             <Button size="xs" onClick={() => void handleConfirmGenerate()}>
               <Play className="h-3 w-3" aria-hidden="true" />
               确认大纲并开始撰写
@@ -674,50 +654,6 @@ export function ReportCanvas({
 
         <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <article className="mx-auto max-w-3xl rounded-xl border border-border bg-elevated px-5 py-5 sm:px-8 sm:py-7 shadow-subtle space-y-5">
-            {criticReport && (
-              <div
-                className={cn(
-                  'rounded-lg border text-xs',
-                  criticReport.passed
-                    ? 'border-grounding-zeroloss-border bg-grounding-zeroloss-bg/70 text-grounding-zeroloss'
-                    : 'border-warning-border bg-warning-bg/70 text-warning'
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => setCriticOpen((v) => !v)}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-medium cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    {criticReport.passed
-                      ? `严苛核查通过 · 依据覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`
-                      : criticReport.removed_claims.length > 0
-                        ? `严苛核查已修订 ${criticReport.removed_claims.length} 条无依据断言 · 覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`
-                        : `严苛核查存疑（建议复核出处） · 覆盖率 ${Math.round(criticReport.grounding_score * 100)}%`}
-                  </span>
-                  {criticOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                </button>
-                {criticOpen && (
-                  <div className="border-t border-current/15 px-3 py-2 text-[12.5px]">
-                    {criticReport.removed_claims.length > 0 ? (
-                      <ul className="list-disc pl-4 space-y-1">
-                        {criticReport.removed_claims.map((claim, idx) => (
-                          <li key={idx}>{claim}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <span>全部报告论断均已通过原文蕴含校验，未发现越界推测。</span>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
             {markdownContent ? (
               <GroundedMarkdown content={markdownContent} citations={allCitations} />
             ) : (

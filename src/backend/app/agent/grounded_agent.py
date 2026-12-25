@@ -20,6 +20,7 @@ from app.parsers.pptx_parser import get_pptx_media_dir, load_pptx_media_manifest
 from app.providers.gateway import ProviderGateway, ResolvedModelTarget, StreamDelta
 from app.retrieval.context_packer import (
     PackedContext,
+    build_doc_outline_summaries,
     build_packed_context_from_units,
     format_page_anchor,
     pack_scoped_context,
@@ -106,71 +107,113 @@ def _render_scanned_page_images_sync(
     notebook_root: Path,
     scoped_docs: list[dict[str, Any]],
     *,
-    max_pages: int = 4,
+    max_pages: int = 6,
     dpi: int = 110,
 ) -> list[tuple[str, str]]:
-    """Lightweight on-demand rasterization of image-heavy/scanned pages for multimodal main models.
+    """Lightweight round-robin rasterization of image-heavy/scanned pages across scoped docs.
 
-    Returns list of (page_anchor_label, data_uri). Strictly closes all PyMuPDF handles in finally blocks.
+    Distributes image slots fairly across all checked documents instead of exhausting budget
+    on the first document. Strictly closes all PyMuPDF handles in finally blocks.
     """
-    attached: list[tuple[str, str]] = []
+    # Prepare per-document candidate scanned page queues
+    per_doc_queues: list[tuple[int, dict[str, Any], Path, list[int], dict[int, list[dict[str, Any]]] | None]] = []
     for doc_idx, doc in enumerate(scoped_docs, start=1):
-        if len(attached) >= max_pages:
-            break
         scanned = [int(p) for p in (doc.get("scanned_pages") or []) if int(p) >= 1]
         if not scanned:
             continue
         file_ext = str(doc.get("file_ext") or "").lower()
+        if file_ext not in (".pdf", ".pptx"):
+            continue
         try:
             abs_path = resolve_safe_path(notebook_root, doc["rel_path"])
         except AppError:
             continue
         if not abs_path.exists() or not abs_path.is_file():
             continue
-
-        if file_ext == ".pdf":
-            pdf_doc = None
-            try:
-                pdf_doc = pymupdf.open(str(abs_path))
-                for page_no in scanned:
-                    if len(attached) >= max_pages:
-                        break
-                    if page_no < 1 or page_no > pdf_doc.page_count:
-                        continue
-                    page = pdf_doc.load_page(page_no - 1)
-                    pix = page.get_pixmap(dpi=dpi, alpha=False)
-                    jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
-                    b64 = base64.b64encode(jpg_bytes).decode("ascii")
-                    anchor = format_page_anchor(doc_idx, page_no, file_ext)
-                    attached.append((f"[{anchor}] 《{doc['name']}》第 {page_no} 页", f"data:image/jpeg;base64,{b64}"))
-            except Exception as exc:
-                logger.debug("Skipping multimodal PDF page render for %s: %s", doc["name"], exc)
-            finally:
-                if pdf_doc is not None:
-                    pdf_doc.close()
-        elif file_ext == ".pptx":
-            media_dir = get_pptx_media_dir(notebook_root, doc["id"])
+        by_page: dict[int, list[dict[str, Any]]] | None = None
+        if file_ext == ".pptx":
             manifest = load_pptx_media_manifest(notebook_root, doc["id"], pptx_path=abs_path)
-            by_page: dict[int, list[dict[str, Any]]] = {}
+            by_page = {}
             for item in manifest:
                 by_page.setdefault(int(item["page_no"]), []).append(item)
-            for page_no in scanned:
-                if len(attached) >= max_pages:
-                    break
-                imgs = by_page.get(page_no) or []
-                if not imgs:
+            scanned = [p for p in scanned if by_page.get(p)]
+            if not scanned:
+                continue
+        per_doc_queues.append((doc_idx, doc, abs_path, list(scanned), by_page))
+
+    if not per_doc_queues:
+        return []
+
+    # Round-robin pick up to max_pages across all scoped docs
+    chosen: list[tuple[int, dict[str, Any], Path, int, dict[int, list[dict[str, Any]]] | None]] = []
+    cursors = [0] * len(per_doc_queues)
+    while len(chosen) < max_pages:
+        progressed = False
+        for q_i, (doc_idx, doc, abs_path, pages, by_page) in enumerate(per_doc_queues):
+            if len(chosen) >= max_pages:
+                break
+            cur = cursors[q_i]
+            if cur < len(pages):
+                chosen.append((doc_idx, doc, abs_path, pages[cur], by_page))
+                cursors[q_i] = cur + 1
+                progressed = True
+        if not progressed:
+            break
+
+    # Group chosen PDF pages by doc so each PDF is opened at most once
+    attached_map: dict[tuple[int, int], tuple[str, str]] = {}
+    pdf_batches: dict[int, tuple[dict[str, Any], Path, list[int]]] = {}
+
+    for doc_idx, doc, abs_path, page_no, by_page in chosen:
+        file_ext = str(doc.get("file_ext") or "").lower()
+        if file_ext == ".pdf":
+            pdf_batches.setdefault(doc_idx, (doc, abs_path, []))[2].append(page_no)
+        elif file_ext == ".pptx" and by_page is not None:
+            media_dir = get_pptx_media_dir(notebook_root, doc["id"])
+            imgs = by_page.get(page_no) or []
+            if not imgs:
+                continue
+            img_path = media_dir / imgs[0]["filename"]
+            if not img_path.is_file():
+                continue
+            try:
+                raw = img_path.read_bytes()
+                b64 = base64.b64encode(raw).decode("ascii")
+                anchor = format_page_anchor(doc_idx, page_no, file_ext)
+                attached_map[(doc_idx, page_no)] = (
+                    f"[{anchor}] 《{doc['name']}》第 {page_no} 页",
+                    f"data:image/png;base64,{b64}",
+                )
+            except Exception:
+                continue
+
+    for doc_idx, (doc, abs_path, page_nos) in pdf_batches.items():
+        pdf_doc = None
+        try:
+            pdf_doc = pymupdf.open(str(abs_path))
+            for page_no in page_nos:
+                if page_no < 1 or page_no > pdf_doc.page_count:
                     continue
-                img_path = media_dir / imgs[0]["filename"]
-                if not img_path.is_file():
-                    continue
-                try:
-                    raw = img_path.read_bytes()
-                    b64 = base64.b64encode(raw).decode("ascii")
-                    anchor = format_page_anchor(doc_idx, page_no, file_ext)
-                    attached.append((f"[{anchor}] 《{doc['name']}》第 {page_no} 页", f"data:image/png;base64,{b64}"))
-                except Exception:
-                    continue
-    return attached
+                page = pdf_doc.load_page(page_no - 1)
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
+                b64 = base64.b64encode(jpg_bytes).decode("ascii")
+                anchor = format_page_anchor(doc_idx, page_no, ".pdf")
+                attached_map[(doc_idx, page_no)] = (
+                    f"[{anchor}] 《{doc['name']}》第 {page_no} 页",
+                    f"data:image/jpeg;base64,{b64}",
+                )
+        except Exception as exc:
+            logger.debug("Skipping multimodal PDF page render for %s: %s", doc["name"], exc)
+        finally:
+            if pdf_doc is not None:
+                pdf_doc.close()
+
+    return [
+        attached_map[(doc_idx, page_no)]
+        for doc_idx, _doc, _abs_path, page_no, _by_page in chosen
+        if (doc_idx, page_no) in attached_map
+    ]
 
 EMPTY_SCOPE_REFUSAL = (
     "当前未勾选任何有效来源文件，无法基于资料作答。"
@@ -494,7 +537,7 @@ async def run_grounded_chat_stream(
             _render_scanned_page_images_sync,
             notebook_root,
             scoped_docs,
-            max_pages=4,
+            max_pages=min(6, max(4, len(scoped_docs))),
             dpi=110,
         )
 
@@ -605,11 +648,14 @@ async def run_grounded_chat_stream(
         nav_completion_tokens = nav_result.completion_tokens
         for step in nav_result.trace_steps:
             yield ("status", step)
+        page_headings, doc_outlines = build_doc_outline_summaries(db, scoped_docs)
         packed = build_packed_context_from_units(
             docs=scoped_docs,
             selected_units=nav_result.units,
             grounding_mode="tree_hybrid",
             include_scanned_page_placeholders=bool(attach_images),
+            page_headings=page_headings,
+            doc_outlines=doc_outlines,
         )
 
     # Fetch previous messages (excluding the just-inserted current user query if already saved)

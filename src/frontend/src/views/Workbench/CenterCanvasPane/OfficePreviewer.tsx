@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
+  Download,
   ExternalLink,
   Image as ImageIcon,
   Loader2,
@@ -12,6 +13,7 @@ import {
 import { fetchSourcePreview, reindexSource } from '@/api/endpoints/tree';
 import { buildAuthorizedUrl } from '@/api/client';
 import { isTauriRuntime, openWithDefaultApp } from '@/api/tauriBridge';
+import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { FileTypeBadgeIcon } from '@/components/FileTypeBadgeIcon';
 import { PdfCitationViewer } from '@/views/Workbench/CenterCanvasPane/PdfCitationViewer';
@@ -35,6 +37,7 @@ export function OfficePreviewer({
   fileExt,
   relPath,
 }: OfficePreviewerProps) {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const targetCitation = useWorkbenchStore((s) => s.targetCitation);
   const [highlightedUnitId, setHighlightedUnitId] = useState<string | null>(null);
@@ -158,6 +161,8 @@ export function OfficePreviewer({
       );
     }
 
+    const missingEngine = Boolean(preview.render_missing_engine);
+
     return (
       <div
         data-testid="pptx-render-failed"
@@ -172,21 +177,44 @@ export function OfficePreviewer({
             />
             <span className="truncate font-medium text-foreground">{preview.name}</span>
             <Badge variant="neutral" className="font-mono tabular-nums shrink-0">
-              共 {preview.page_count} 页幻灯片
+              {t('pdf.totalPages', { count: preview.page_count })}
             </Badge>
           </div>
         </div>
 
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-destructive/25 bg-destructive-bg/70 text-destructive">
-            <AlertTriangle className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
+        <div
+          data-testid={missingEngine ? 'pptx-missing-engine' : undefined}
+          className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 text-center"
+        >
+          <div
+            className={cn(
+              'flex h-12 w-12 items-center justify-center rounded-2xl border',
+              missingEngine
+                ? 'border-accent/25 bg-accent/10 text-accent'
+                : 'border-destructive/25 bg-destructive-bg/70 text-destructive'
+            )}
+          >
+            {missingEngine ? (
+              <Download className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
+            )}
           </div>
-          <div className="space-y-1 max-w-md">
-            <h3 className="text-[1rem] font-semibold text-foreground">渲染失败</h3>
+          <div className="space-y-1.5 max-w-md">
+            <h3 className="text-[1rem] font-semibold text-foreground">
+              {missingEngine ? t('pdf.missingPptEngineTitle') : t('pdf.renderFailed')}
+            </h3>
             <p className="text-[0.86rem] leading-relaxed text-muted-foreground">
-              未能生成该 PPT 的幻灯片预览画面。你可以点击下方按钮重试渲染，右侧 AI 溯源对话仍可正常检索该文档的正文内容。
+              {missingEngine ? t('pdf.missingPptEngineDesc') : t('pdf.renderFailedDesc')}
             </p>
           </div>
+          {missingEngine && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <Badge variant="neutral">Microsoft PowerPoint</Badge>
+              <Badge variant="neutral">WPS Office</Badge>
+              <Badge variant="neutral">LibreOffice</Badge>
+            </div>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -199,7 +227,7 @@ export function OfficePreviewer({
             ) : (
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            重新渲染
+            {t('pdf.retryRender')}
           </Button>
         </div>
       </div>

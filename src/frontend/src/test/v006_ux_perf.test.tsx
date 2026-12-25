@@ -231,9 +231,7 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
         totalTokens={1200}
         recommendedMode="zero_loss"
         syncingEmbeddings={false}
-        strictVerify={false}
         isStreaming={false}
-        onStrictVerifyChange={() => {}}
         onSyncEmbeddings={() => {}}
         onSend={onSend}
         onAbort={() => {}}

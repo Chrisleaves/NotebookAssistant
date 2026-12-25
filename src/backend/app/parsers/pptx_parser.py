@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import logging
 import re
 import shutil
+import threading
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -35,10 +37,107 @@ _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _WHITESPACE_RE = re.compile(r"\s+")
 # Standalone hex color swatches occasionally left off-canvas / in slide masters (e.g. "#3BABA6", "#2C71B6")
 _ISOLATED_HEX_COLOR_RE = re.compile(r"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+_SLIDE_NUMBER_NOISE_RE = re.compile(r"^(?:\d{1,3}(?:\s*/\s*\d{1,3})?|第\s*\d+\s*页|page\s*\d+)$", re.IGNORECASE)
+_MEDIA_LOCKS_GUARD = threading.Lock()
+_MEDIA_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _get_media_lock(media_dir: Path) -> threading.RLock:
+    key = str(media_dir.resolve())
+    with _MEDIA_LOCKS_GUARD:
+        lock = _MEDIA_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _MEDIA_LOCKS[key] = lock
+        return lock
 
 
 def _is_color_swatch_placeholder(line: str) -> bool:
     return bool(_ISOLATED_HEX_COLOR_RE.fullmatch(line.strip()))
+
+
+def _shape_max_font_pt(shape: Any) -> float:
+    max_pt = 0.0
+    try:
+        for p in shape.text_frame.paragraphs:
+            if p.font is not None and p.font.size is not None:
+                max_pt = max(max_pt, float(p.font.size.pt))
+            for r in p.runs:
+                if r.font is not None and r.font.size is not None:
+                    max_pt = max(max_pt, float(r.font.size.pt))
+    except Exception:
+        pass
+    return max_pt
+
+
+def _infer_slide_title(slide: Any, slide_no: int, slide_h: float) -> str:
+    """Extract real slide title from title placeholder or fall back to top-most prominent text box."""
+    if slide.shapes.title and slide.shapes.title.has_text_frame:
+        raw_lines = [
+            " ".join(p.text.split())
+            for p in slide.shapes.title.text_frame.paragraphs
+            if p.text.strip() and not _is_color_swatch_placeholder(p.text.strip())
+        ]
+        if raw_lines:
+            joined = " ".join(raw_lines).strip()
+            if joined:
+                return joined[:64]
+
+    # Fallback: scan shapes for top-band / largest-font title text when slide lacks a Title placeholder
+    best_key: tuple[int, float, float, float] | None = None
+    best_title = ""
+    for shape in _iter_shapes_recursive(slide.shapes):
+        if not getattr(shape, "has_text_frame", False):
+            continue
+        lines = [
+            " ".join(p.text.split())
+            for p in shape.text_frame.paragraphs
+            if p.text.strip() and not _is_color_swatch_placeholder(p.text.strip())
+        ]
+        if not lines:
+            continue
+
+        top_raw = getattr(shape, "top", None)
+        left_raw = getattr(shape, "left", None)
+        top_val = float(top_raw) if top_raw is not None else slide_h * 0.5
+        left_val = float(left_raw) if left_raw is not None else 0.0
+        # Skip bottom footer / copyright / email areas
+        if top_val > slide_h * 0.84:
+            continue
+
+        # Build concise candidate text from the first 1-2 short non-noise lines
+        clean_lines = [
+            ln
+            for ln in lines
+            if not _SLIDE_NUMBER_NOISE_RE.fullmatch(ln) and "@" not in ln and len(ln) >= 2
+        ]
+        if not clean_lines:
+            continue
+
+        cand = clean_lines[0]
+        if (
+            len(clean_lines) >= 2
+            and len(cand) <= 18
+            and len(clean_lines[1]) <= 20
+            and top_val < slide_h * 0.36
+        ):
+            sep = "" if (ord(cand[-1]) > 127 and ord(clean_lines[1][0]) > 127) else " "
+            combined = f"{cand}{sep}{clean_lines[1]}"
+            if len(combined) <= 40:
+                cand = combined
+
+        if len(cand) > 54:
+            cand = cand[:53].rstrip() + "…"
+
+        font_pt = _shape_max_font_pt(shape)
+        in_top_band = 1 if top_val < slide_h * 0.36 else 0
+        # Prefer top-band titles and larger font sizes; break ties by higher/leftmost position
+        score_key = (in_top_band, round(font_pt, 1), -top_val, -left_val)
+        if best_key is None or score_key > best_key:
+            best_key = score_key
+            best_title = cand
+
+    return best_title or f"Slide {slide_no}"
 
 
 def _pptx_table_to_markdown(table) -> str:
@@ -174,8 +273,9 @@ def get_pptx_media_dir(notebook_root: Path, document_id: str) -> Path:
 
 def cleanup_pptx_media_cache(notebook_root: Path, document_id: str) -> None:
     media_dir = get_pptx_media_dir(notebook_root, document_id)
-    if media_dir.exists() and media_dir.is_dir():
-        shutil.rmtree(media_dir, ignore_errors=True)
+    with _get_media_lock(media_dir):
+        if media_dir.exists() and media_dir.is_dir():
+            shutil.rmtree(media_dir, ignore_errors=True)
 
 
 def load_pptx_media_manifest(
@@ -187,35 +287,36 @@ def load_pptx_media_manifest(
     """Read extracted PPTX slide images manifest; lazily extract once for legacy indexed PPTX files."""
     media_dir = get_pptx_media_dir(notebook_root, document_id)
     manifest_path = media_dir / "manifest.json"
-    if manifest_path.exists() and manifest_path.is_file():
-        try:
-            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-            images = payload.get("images") if isinstance(payload, dict) else None
-            if isinstance(images, list):
-                valid: list[dict[str, Any]] = []
-                for item in images:
-                    if not isinstance(item, dict):
-                        continue
-                    fname = str(item.get("filename") or "").strip()
-                    if fname and (media_dir / fname).is_file():
-                        valid.append(
-                            {
-                                "page_no": int(item.get("page_no") or 1),
-                                "filename": fname,
-                                "width": int(item.get("width") or 0),
-                                "height": int(item.get("height") or 0),
-                            }
-                        )
-                return valid
-        except Exception as exc:
-            logger.warning("Failed to read PPTX media manifest %s: %s", manifest_path, exc)
+    with _get_media_lock(media_dir):
+        if manifest_path.exists() and manifest_path.is_file():
+            try:
+                payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+                images = payload.get("images") if isinstance(payload, dict) else None
+                if isinstance(images, list):
+                    valid: list[dict[str, Any]] = []
+                    for item in images:
+                        if not isinstance(item, dict):
+                            continue
+                        fname = str(item.get("filename") or "").strip()
+                        if fname and (media_dir / fname).is_file():
+                            valid.append(
+                                {
+                                    "page_no": int(item.get("page_no") or 1),
+                                    "filename": fname,
+                                    "width": int(item.get("width") or 0),
+                                    "height": int(item.get("height") or 0),
+                                }
+                            )
+                    return valid
+            except Exception as exc:
+                logger.warning("Failed to read PPTX media manifest %s: %s", manifest_path, exc)
 
-    if pptx_path is not None and pptx_path.exists() and pptx_path.is_file():
-        try:
-            parsed = parse_pptx(pptx_path, document_id=document_id, media_output_dir=media_dir)
-            return [m.to_dict() for m in parsed.media_images]
-        except Exception as exc:
-            logger.warning("Lazy PPTX media extraction failed for %s: %s", pptx_path.name, exc)
+        if pptx_path is not None and pptx_path.exists() and pptx_path.is_file():
+            try:
+                parsed = parse_pptx(pptx_path, document_id=document_id, media_output_dir=media_dir)
+                return [m.to_dict() for m in parsed.media_images]
+            except Exception as exc:
+                logger.warning("Lazy PPTX media extraction failed for %s: %s", pptx_path.name, exc)
 
     return []
 
@@ -256,11 +357,6 @@ def parse_pptx(
             details={"reason": str(exc), "filename": path.name},
         ) from exc
 
-    if media_output_dir is not None:
-        if media_output_dir.exists():
-            shutil.rmtree(media_output_dir, ignore_errors=True)
-        media_output_dir.mkdir(parents=True, exist_ok=True)
-
     slide_w = float(prs.slide_width or 1)
     slide_h = float(prs.slide_height or 1)
     slide_area = max(slide_w * slide_h, 1.0)
@@ -274,185 +370,200 @@ def parse_pptx(
     unit_counter = 0
     total_tokens = 0
 
-    for idx, slide in enumerate(prs.slides):
-        slide_no = idx + 1
-        slide_title = ""
-        if slide.shapes.title and slide.shapes.title.has_text_frame:
-            candidate_title = slide.shapes.title.text.strip()
-            if candidate_title and not _is_color_swatch_placeholder(candidate_title):
-                slide_title = candidate_title
-        heading_label = slide_title or f"Slide {slide_no}"
+    with contextlib.ExitStack() as stack:
+        if media_output_dir is not None:
+            stack.enter_context(_get_media_lock(media_output_dir))
+            media_output_dir.mkdir(parents=True, exist_ok=True)
 
-        body_parts: list[str] = []
-        table_markdowns: list[str] = []
-        image_area = 0.0
-        slide_image_blobs: list[tuple[str, bytes]] = []
-        seen_blob_hashes: set[str] = set()
+        for idx, slide in enumerate(prs.slides):
+            slide_no = idx + 1
+            heading_label = _infer_slide_title(slide, slide_no, slide_h)
 
-        def _collect_blob(raw_blob: bytes | None) -> None:
-            if not raw_blob:
-                return
-            digest = hashlib.sha256(raw_blob).hexdigest()
-            if digest in seen_blob_hashes:
-                return
-            seen_blob_hashes.add(digest)
-            slide_image_blobs.append((digest, raw_blob))
+            body_parts: list[str] = []
+            table_markdowns: list[str] = []
+            image_area = 0.0
+            slide_image_blobs: list[tuple[str, bytes]] = []
+            seen_blob_hashes: set[str] = set()
 
-        # Slide background images first (if embedded)
-        for bg_blob in _extract_slide_background_blobs(slide):
-            _collect_blob(bg_blob)
+            def _collect_blob(raw_blob: bytes | None) -> None:
+                if not raw_blob:
+                    return
+                digest = hashlib.sha256(raw_blob).hexdigest()
+                if digest in seen_blob_hashes:
+                    return
+                seen_blob_hashes.add(digest)
+                slide_image_blobs.append((digest, raw_blob))
 
-        for shape in _iter_shapes_recursive(slide.shapes):
-            blob = _extract_shape_image_blob(shape)
-            if blob is not None:
-                image_area += max(0.0, float(getattr(shape, "width", 0) or 0)) * max(
-                    0.0, float(getattr(shape, "height", 0) or 0)
-                )
-                _collect_blob(blob)
+            # Slide background images first (if embedded)
+            for bg_blob in _extract_slide_background_blobs(slide):
+                _collect_blob(bg_blob)
 
-            if getattr(shape, "has_table", False):
-                md_tbl = _pptx_table_to_markdown(shape.table)
-                if md_tbl:
-                    table_markdowns.append(md_tbl)
-            elif getattr(shape, "has_text_frame", False):
-                lines = [
-                    p.text.strip()
-                    for p in shape.text_frame.paragraphs
-                    if p.text.strip() and not _is_color_swatch_placeholder(p.text.strip())
-                ]
-                if lines:
-                    body_parts.append("\n".join(lines))
+            for shape in _iter_shapes_recursive(slide.shapes):
+                blob = _extract_shape_image_blob(shape)
+                if blob is not None:
+                    image_area += max(0.0, float(getattr(shape, "width", 0) or 0)) * max(
+                        0.0, float(getattr(shape, "height", 0) or 0)
+                    )
+                    _collect_blob(blob)
 
-        # Persist extracted images for this slide, reusing identical assets across slides
-        if media_output_dir is not None and slide_image_blobs:
-            img_seq = 0
-            for digest, raw_blob in slide_image_blobs:
-                cached_media = doc_blob_cache.get(digest)
-                if digest in doc_blob_cache:
-                    if cached_media is None:
+                if getattr(shape, "has_table", False):
+                    md_tbl = _pptx_table_to_markdown(shape.table)
+                    if md_tbl:
+                        table_markdowns.append(md_tbl)
+                elif getattr(shape, "has_text_frame", False):
+                    lines = [
+                        p.text.strip()
+                        for p in shape.text_frame.paragraphs
+                        if p.text.strip() and not _is_color_swatch_placeholder(p.text.strip())
+                    ]
+                    if lines:
+                        body_parts.append("\n".join(lines))
+
+            # Persist extracted images for this slide, reusing identical assets across slides
+            # Individual media I/O errors (e.g. transient AV lock) are non-fatal to text extraction.
+            if media_output_dir is not None and slide_image_blobs:
+                img_seq = 0
+                for digest, raw_blob in slide_image_blobs:
+                    cached_media = doc_blob_cache.get(digest)
+                    if digest in doc_blob_cache:
+                        if cached_media is None:
+                            continue
+                        shared_filename, width, height = cached_media
+                        media_images.append(
+                            ExtractedMediaDto(
+                                page_no=slide_no,
+                                filename=shared_filename,
+                                width=width,
+                                height=height,
+                            )
+                        )
                         continue
-                    shared_filename, width, height = cached_media
+
+                    decoded = _decode_and_normalize_png(raw_blob)
+                    if decoded is None:
+                        doc_blob_cache[digest] = None
+                        continue
+                    png_bytes, width, height = decoded
+                    img_seq += 1
+                    filename = f"slide_{slide_no}_img_{img_seq}.png"
+                    try:
+                        atomic_write_bytes(media_output_dir / filename, png_bytes)
+                    except OSError as exc:
+                        logger.warning(
+                            "Skipped locked PPTX media image %s on slide %d of %s: %s",
+                            filename,
+                            slide_no,
+                            path.name,
+                            exc,
+                        )
+                        doc_blob_cache[digest] = None
+                        continue
+                    doc_blob_cache[digest] = (filename, width, height)
                     media_images.append(
                         ExtractedMediaDto(
                             page_no=slide_no,
-                            filename=shared_filename,
+                            filename=filename,
                             width=width,
                             height=height,
                         )
                     )
-                    continue
 
-                decoded = _decode_and_normalize_png(raw_blob)
-                if decoded is None:
-                    doc_blob_cache[digest] = None
-                    continue
-                png_bytes, width, height = decoded
-                img_seq += 1
-                filename = f"slide_{slide_no}_img_{img_seq}.png"
-                atomic_write_bytes(media_output_dir / filename, png_bytes)
-                doc_blob_cache[digest] = (filename, width, height)
-                media_images.append(
-                    ExtractedMediaDto(
+            slide_text = "\n\n".join(body_parts).strip()
+            slide_tok = 0
+
+            if slide_text:
+                tok = count_tokens(slide_text)
+                total_tokens += tok
+                slide_tok += tok
+                units.append(
+                    ParsedUnit(
+                        id=f"u_{document_id}_{unit_counter:04d}",
+                        anchor_code=f"SL{slide_no}",
+                        unit_index=unit_counter,
+                        unit_type="slide",
                         page_no=slide_no,
-                        filename=filename,
-                        width=width,
-                        height=height,
+                        heading_path=heading_label,
+                        bbox=None,
+                        content=slide_text,
+                        token_count=tok,
                     )
                 )
+                unit_counter += 1
 
-        slide_text = "\n\n".join(body_parts).strip()
-        slide_tok = 0
+            for t_idx, md_tbl in enumerate(table_markdowns, start=1):
+                tok = count_tokens(md_tbl)
+                total_tokens += tok
+                slide_tok += tok
+                units.append(
+                    ParsedUnit(
+                        id=f"u_{document_id}_{unit_counter:04d}",
+                        anchor_code=f"SL{slide_no}-T{t_idx}",
+                        unit_index=unit_counter,
+                        unit_type="table",
+                        page_no=slide_no,
+                        heading_path=heading_label,
+                        bbox=None,
+                        content=md_tbl,
+                        token_count=tok,
+                    )
+                )
+                unit_counter += 1
 
-        if slide_text:
-            tok = count_tokens(slide_text)
-            total_tokens += tok
-            slide_tok += tok
-            units.append(
-                ParsedUnit(
-                    id=f"u_{document_id}_{unit_counter:04d}",
-                    anchor_code=f"SL{slide_no}",
-                    unit_index=unit_counter,
-                    unit_type="slide",
-                    page_no=slide_no,
-                    heading_path=heading_label,
-                    bbox=None,
-                    content=slide_text,
-                    token_count=tok,
+            # Extract speaker notes if present
+            notes_text = ""
+            if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+                notes_text = slide.notes_slide.notes_text_frame.text.strip()
+
+            if notes_text:
+                tok = count_tokens(notes_text)
+                total_tokens += tok
+                slide_tok += tok
+                units.append(
+                    ParsedUnit(
+                        id=f"u_{document_id}_{unit_counter:04d}",
+                        anchor_code=f"SL{slide_no}-N",
+                        unit_index=unit_counter,
+                        unit_type="slide_notes",
+                        page_no=slide_no,
+                        heading_path=f"{heading_label} (演讲者备注)",
+                        bbox=None,
+                        content=notes_text,
+                        token_count=tok,
+                    )
+                )
+                unit_counter += 1
+
+            # Detect image-heavy / diagram slide with sparse text (silently recorded for multimodal chat)
+            non_ws_chars = len(_WHITESPACE_RE.sub("", slide_text + " ".join(table_markdowns)))
+            image_ratio = min(1.0, image_area / slide_area)
+            if non_ws_chars < 30 and image_ratio > 0.35:
+                scanned_pages.append(slide_no)
+
+            tree_nodes.append(
+                TreeNodeDto(
+                    id=generate_id("node"),
+                    parent_id=None,
+                    title=heading_label,
+                    level=1,
+                    page_start=slide_no,
+                    page_end=slide_no,
+                    summary=(slide_text or notes_text)[:160].replace("\n", " "),
+                    token_count=slide_tok,
+                    sort_order=idx,
                 )
             )
-            unit_counter += 1
 
-        for t_idx, md_tbl in enumerate(table_markdowns, start=1):
-            tok = count_tokens(md_tbl)
-            total_tokens += tok
-            slide_tok += tok
-            units.append(
-                ParsedUnit(
-                    id=f"u_{document_id}_{unit_counter:04d}",
-                    anchor_code=f"SL{slide_no}-T{t_idx}",
-                    unit_index=unit_counter,
-                    unit_type="table",
-                    page_no=slide_no,
-                    heading_path=heading_label,
-                    bbox=None,
-                    content=md_tbl,
-                    token_count=tok,
+        if media_output_dir is not None:
+            try:
+                atomic_write_json(
+                    media_output_dir / "manifest.json",
+                    {
+                        "document_id": document_id,
+                        "images": [m.to_dict() for m in media_images],
+                    },
                 )
-            )
-            unit_counter += 1
-
-        # Extract speaker notes if present
-        notes_text = ""
-        if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
-            notes_text = slide.notes_slide.notes_text_frame.text.strip()
-
-        if notes_text:
-            tok = count_tokens(notes_text)
-            total_tokens += tok
-            slide_tok += tok
-            units.append(
-                ParsedUnit(
-                    id=f"u_{document_id}_{unit_counter:04d}",
-                    anchor_code=f"SL{slide_no}-N",
-                    unit_index=unit_counter,
-                    unit_type="slide_notes",
-                    page_no=slide_no,
-                    heading_path=f"{heading_label} (演讲者备注)",
-                    bbox=None,
-                    content=notes_text,
-                    token_count=tok,
-                )
-            )
-            unit_counter += 1
-
-        # Detect image-heavy / diagram slide with sparse text (silently recorded for multimodal chat)
-        non_ws_chars = len(_WHITESPACE_RE.sub("", slide_text + " ".join(table_markdowns)))
-        image_ratio = min(1.0, image_area / slide_area)
-        if non_ws_chars < 30 and image_ratio > 0.35:
-            scanned_pages.append(slide_no)
-
-        tree_nodes.append(
-            TreeNodeDto(
-                id=generate_id("node"),
-                parent_id=None,
-                title=heading_label,
-                level=1,
-                page_start=slide_no,
-                page_end=slide_no,
-                summary=(slide_text or notes_text)[:160].replace("\n", " "),
-                token_count=slide_tok,
-                sort_order=idx,
-            )
-        )
-
-    if media_output_dir is not None:
-        atomic_write_json(
-            media_output_dir / "manifest.json",
-            {
-                "document_id": document_id,
-                "images": [m.to_dict() for m in media_images],
-            },
-        )
+            except OSError as exc:
+                logger.warning("Failed to write PPTX media manifest for %s: %s", path.name, exc)
 
     return ParsedDocument(
         page_count=len(prs.slides),

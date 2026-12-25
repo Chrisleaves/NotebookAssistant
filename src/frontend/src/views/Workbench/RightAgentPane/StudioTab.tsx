@@ -51,7 +51,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Checkbox, Switch } from '@/components/ui/controls';
+import { Checkbox } from '@/components/ui/controls';
 import {
   Dialog,
   DialogContent,
@@ -352,7 +352,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   // Report launcher form (reset cleanly on every open)
   const [reportTitle, setReportTitle] = useState('');
   const [reportFocus, setReportFocus] = useState('');
-  const [reportStrictVerify, setReportStrictVerify] = useState(true);
 
   // Deck launcher form (reset cleanly on every open)
   const [deckTitle, setDeckTitle] = useState('');
@@ -469,7 +468,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           title: outlineRes.title || cleanTitle,
           source_ids: chosenSources,
           sections: outlineRes.sections,
-          strict_verify: reportStrictVerify,
+          strict_verify: false,
         },
         (evt) => {
           if (evt.event === 'status') {
@@ -1130,15 +1129,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
               onToggleOpen={() => setSourcePickerOpen((v) => !v)}
               onChangeSelected={setModalSourceIds}
             />
-
-            <label className="flex items-center justify-between rounded-xl border border-border bg-canvas/70 px-3.5 py-2.5 cursor-pointer">
-              <div className="font-medium text-foreground">{t('studio.modalReportStrict')}</div>
-              <Switch
-                checked={reportStrictVerify}
-                onCheckedChange={setReportStrictVerify}
-                aria-label={t('studio.modalReportStrict')}
-              />
-            </label>
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpenModal(null)}>

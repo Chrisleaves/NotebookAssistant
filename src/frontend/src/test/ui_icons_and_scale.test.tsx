@@ -14,6 +14,7 @@ import {
   pickTimeGreeting,
 } from '@/views/Workbench/RightAgentPane/greetings';
 import { ChatComposer } from '@/views/Workbench/RightAgentPane/ChatComposer';
+import { CitationPopover } from '@/views/Workbench/RightAgentPane/CitationPopover';
 import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import { NotebookCard } from '@/views/HomeHub/NotebookCard';
 import { CreateNotebookModal } from '@/views/HomeHub/CreateNotebookModal';
@@ -21,7 +22,7 @@ import { NOTEBOOK_COVERS } from '@/views/HomeHub/notebookIcons';
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { RightAgentPane } from '@/views/Workbench/RightAgentPane/RightAgentPane';
-import { Toaster, pushToast } from '@/components/ui/toast';
+import { Toaster, pushToast, useToastStore } from '@/components/ui/toast';
 import { WindowControls } from '@/components/WindowControls';
 import { useStudioStore } from '@/stores/useStudioStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
@@ -249,7 +250,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
       media_images: [],
     });
 
-    render(
+    const { unmount: unmountFailed } = render(
       <QueryClientProvider client={qc}>
         <OfficePreviewer notebookId="nb_1" documentId="doc_failed_pptx" fileExt=".pptx" />
       </QueryClientProvider>
@@ -258,6 +259,59 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(await screen.findByTestId('pptx-render-failed')).toBeInTheDocument();
     expect(screen.getByText('渲染失败')).toBeInTheDocument();
     expect(screen.getByTestId('pptx-retry-render-btn')).toBeInTheDocument();
+    unmountFailed();
+
+    // When NO host PPT renderer is installed -> clear install prompt naming PowerPoint/WPS/LibreOffice
+    vi.spyOn(treeApi, 'fetchSourcePreview').mockResolvedValueOnce({
+      document_id: 'doc_no_engine_pptx',
+      name: '课件预览.pptx',
+      file_ext: '.pptx',
+      raw_url: '/api/v1/notebooks/nb_1/sources/doc_no_engine_pptx/raw',
+      rendered_pdf_url: null,
+      render_engine: 'fallback',
+      render_missing_engine: true,
+      page_count: 12,
+      scanned_pages: [],
+      toc_nodes: [],
+      units: [],
+      media_images: [],
+    });
+
+    const { unmount: unmountMissing } = render(
+      <QueryClientProvider client={qc}>
+        <OfficePreviewer notebookId="nb_1" documentId="doc_no_engine_pptx" fileExt=".pptx" />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByTestId('pptx-missing-engine')).toBeInTheDocument();
+    expect(screen.getByText('未检测到可用的 PPT 渲染软件')).toBeInTheDocument();
+    expect(screen.getByText('Microsoft PowerPoint')).toBeInTheDocument();
+    expect(screen.getByText('WPS Office')).toBeInTheDocument();
+    expect(screen.getByText('LibreOffice')).toBeInTheDocument();
+    unmountMissing();
+
+    // CitationPopover renders modern 3D FileTypeBadgeIcon and strips legacy 图像页/图像型页面 boilerplate
+    render(
+      <CitationPopover
+        citation={{
+          index: 6,
+          anchor_code: 'S2-SL14',
+          unit_id: 'u_doc_2_img_p14',
+          document_id: 'doc_2',
+          document_name: '第2章_识别技术.pptx',
+          file_ext: '.pptx',
+          page_no: 14,
+          heading_path: '第 14 页（图像页）',
+          bbox: null,
+          excerpt: '（该页为图像型页面，已随附第 14 页原图供直接阅读理解）',
+        }}
+      />
+    );
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /引用 \[6\]/ }));
+    expect(await screen.findByTestId('file-badge-icon-pptx')).toBeInTheDocument();
+    expect(screen.getByText('第2章_识别技术.pptx')).toBeInTheDocument();
+    expect(screen.queryByText(/图像页/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/图像型页面/)).not.toBeInTheDocument();
   });
 
   it('replaces 测试拒答 with live model switcher in ChatComposer, renders Xiao Moling thinking carousel, and hides bottom citation wall in AskTab', async () => {
@@ -269,7 +323,6 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
         totalTokens={12000}
         recommendedMode="zero_loss"
         syncingEmbeddings={false}
-        strictVerify={false}
         isStreaming={false}
         modelGroups={[
           {
@@ -288,7 +341,6 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
         activeModel={{ provider_id: 'deepseek', model: 'deepseek-chat' }}
         onSelectModel={onSelectModel}
         onOpenModelSettings={() => {}}
-        onStrictVerifyChange={() => {}}
         onSyncEmbeddings={() => {}}
         onSend={async () => true}
         onAbort={() => {}}
@@ -296,6 +348,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     );
 
     expect(screen.queryByText('测试拒答')).not.toBeInTheDocument();
+    expect(screen.queryByText('严苛核查')).not.toBeInTheDocument();
     const switcher = screen.getByTestId('chat-model-switcher');
     expect(switcher).toHaveTextContent('deepseek-chat');
     fireEvent.click(switcher);
@@ -531,7 +584,7 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(popover).toHaveAttribute('data-state', 'closed');
     fireEvent.click(trigger);
     expect(popover).toHaveAttribute('data-state', 'open');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.0.13');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.0.14');
     expect(popover).not.toHaveTextContent('本地优先 · 知识工程工作台');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(popover).toHaveAttribute('data-state', 'closed');
@@ -665,14 +718,27 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
       useStudioStore.getState().clearActiveJob('bg_test_aurora');
     });
 
-    // Global toaster renders at top-right (top-14 right-4)
+    // Global toaster renders at top-right with right-to-left slide-in and left-to-right slide-out animations
     act(() => {
+      useToastStore.getState().clearAll();
       pushToast('测试右上角通知', 'success');
     });
     const toaster = screen.getByTestId('global-toaster');
     expect(toaster.className).toContain('top-14');
     expect(toaster.className).toContain('right-4');
     expect(toaster.className).not.toContain('bottom-4');
+    const toastEl = within(toaster).getByTestId('toast-item-success');
+    expect(toastEl).toHaveAttribute('data-state', 'open');
+    expect(toastEl.className).toContain('toast-item-enter');
+    fireEvent.click(within(toastEl).getByRole('button', { name: '关闭通知' }));
+    expect(toastEl).toHaveAttribute('data-state', 'closing');
+    expect(toastEl.className).toContain('toast-item-exit');
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId('toast-item-success')).not.toBeInTheDocument();
+      },
+      { timeout: 1000 }
+    );
 
     // Unseen newly-generated artifact highlights Studio tab dot & card, clears on first click, and opens friendly title (no .json)
     act(() => {

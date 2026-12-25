@@ -6,11 +6,26 @@ import hashlib
 import json
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 from send2trash import send2trash
+
+
+def os_replace_with_retry(src: Path, dst: Path, *, max_attempts: int = 6) -> None:
+    """Windows-safe os.replace retrying transient WinError 5/32 locks (Defender/indexer/preview)."""
+    delay = 0.025
+    for attempt in range(max_attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt >= max_attempts - 1:
+                raise
+            time.sleep(delay)
+            delay = min(0.25, delay * 1.8)
 
 
 def atomic_write_bytes(target: Path, data: bytes, *, sync: bool = True) -> None:
@@ -23,7 +38,7 @@ def atomic_write_bytes(target: Path, data: bytes, *, sync: bool = True) -> None:
             if sync:
                 f.flush()
                 os.fsync(f.fileno())
-        os.replace(tmp_path, target)
+        os_replace_with_retry(tmp_path, target)
     except Exception:
         try:
             if tmp_path.exists():
@@ -54,7 +69,7 @@ def atomic_copy_stream(
             if sync:
                 dst_fh.flush()
                 os.fsync(dst_fh.fileno())
-        os.replace(tmp_path, target)
+        os_replace_with_retry(tmp_path, target)
         return hasher.hexdigest(), total_size
     except Exception:
         try:
@@ -86,7 +101,7 @@ async def atomic_write_upload(
             if sync:
                 dst_fh.flush()
                 os.fsync(dst_fh.fileno())
-        os.replace(tmp_path, target)
+        os_replace_with_retry(tmp_path, target)
         return hasher.hexdigest(), total_size
     except Exception:
         try:

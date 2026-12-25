@@ -22,6 +22,32 @@ export interface ReleaseNoteEntry {
  */
 export const APP_RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: 'v1.0.0',
+    date: '2026-12-25',
+    headline: '正式发布独立 Windows 安装包与应用内一键更新',
+    briefHighlights: [
+      '推出免 Python / 免 Rust 环境的独立 Windows 安装包，支持自定义安装目录与桌面快捷方式',
+      '支持应用内后台静默下载更新、SHA-256 校验、静默覆盖重启与 5 版本一键回退',
+      '内置独立卸载程序，并确保更新或重装期间用户笔记与密钥安全不丢失',
+    ],
+    sections: [
+      {
+        category: '新增',
+        items: [
+          '发布独立 Windows NSIS 中文安装程序，免配置运行环境，支持自由选择安装目录、可选桌面快捷方式与内置卸载程序',
+          '接入桌面端原生后台静默下载、完整性校验、5 版本本地缓存回退与自动覆盖更新重启引擎',
+        ],
+      },
+      {
+        category: '优化',
+        items: [
+          '桌面主程序内置托管本地引擎进程，无黑框静默启动、关闭主窗口即时释放资源零残留',
+          '用户笔记与系统凭据密钥同程序目录解耦存储，更新覆盖与重装均安全无损',
+        ],
+      },
+    ],
+  },
+  {
     version: 'v0.4.1',
     date: '2026-12-25',
     headline: '独立安装包打包前基线版本定稿',

@@ -11,8 +11,8 @@
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是融合 Obsidian 一体化实时预览、多格式文档库与关系图谱的本地笔记工作台；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与三大 Studio 学习引擎。
 
-[![Version](https://img.shields.io/badge/version-v0.4.1-47728A.svg)](#后续计划)
-[![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#本地运行指南)
+[![Version](https://img.shields.io/badge/version-v1.0.0-47728A.svg)](#后续计划)
+[![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#安装与使用指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)
 
@@ -122,11 +122,22 @@
 
 ---
 
-## 本地运行指南
+## 安装与使用指南
 
-当前处于源码运行阶段，需要本地具备 **Python 3.11+** 与 **Node.js 20+**（如需启动原生 Windows 桌面窗口，还需安装 **Rust**）。
+### 方式一：下载独立 Windows 安装包（推荐，免配置任何环境）
 
-### 1. 启动后端服务
+1. 前往本仓库右侧 **[Releases](https://github.com/Chrisleaves/NotebookAssistant/releases)** 页面下载最新版 `NotebookAssistant_x.x.x_x64-setup.exe`；
+2. 双击运行中文安装向导，可**自由选择安装目录**，安装完成页支持勾选**「创建桌面快捷方式」**；
+3. 安装目录内自带独立 **`uninstall.exe`** 卸载程序（同时支持在 Windows 设置 → 应用中卸载），且卸载或更新时默认保护你的本地笔记与凭据密钥；
+4. 后续有新版本发布时，应用内会自动静默检查并在顶栏浮现更新胶囊，支持后台静默下载、SHA-256 校验、一键更新重启及最近 5 个历史版本随时回退。
+
+> 提示：高保真 PPT 幻灯片预览将自动按 **Microsoft PowerPoint → WPS Office → LibreOffice** 优先级调用本机已安装的办公软件，无需额外配置；若本机均未安装，预览区会给出安装引导并保留一键重新渲染，且不影响右侧 AI 溯源问答。
+
+### 方式二：从源码本地开发运行
+
+如需二次开发或本地调试，需要具备 **Python 3.11+**、**Node.js 20+** 与 **Rust**。
+
+#### 1. 启动后端服务
 
 ```powershell
 cd src/backend
@@ -142,9 +153,7 @@ $env:NOTEBOOK_API_TOKEN="dev-local-token"
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 18765
 ```
 
-> 提示：高保真 PPT 幻灯片预览将自动按 **Microsoft PowerPoint → WPS Office → LibreOffice** 优先级调用本机已安装的办公软件，无需额外配置；若本机均未安装，预览区会给出安装引导并保留一键重新渲染，且不影响右侧 AI 溯源问答。
-
-### 2. 启动前端或桌面窗口
+#### 2. 启动前端或桌面窗口
 
 ```powershell
 cd src/frontend
@@ -157,12 +166,19 @@ npm run tauri dev
 npm run dev
 ```
 
+#### 3. 本机一键构建独立 Windows 安装包
+
+```powershell
+# 自动打包独立 Python 后端引擎并构建 NSIS 安装包，成品输出至 release_artifacts/
+.\scripts\build_release.ps1
+```
+
 ---
 
 ## 后续计划
 
 - [x] **核心功能、现代岛屿工作台与安全稳定加固（`v0.0.1` ~ `v0.4.0`）**：已完成多本隔离大厅、多格式文档预览、本机原生高保真 PPT 批量渲染、严控来源的 AI 溯源问答、三大聚焦学习 Studio 引擎（概念知识卡 / AI 问答自测 / 层级思维导图）、离线双链与引力关系图谱、13 家主流大模型适配、10 款字体 × 4 种语言切换与应用内更新/回退 UI；并在 **`v0.2.0` ~ `v0.4.0`** 完成仿 Antigravity 现代岛屿式全局布局、VSCode 风格纯炭黑深色模式、Obsidian 式阅读/编辑合一 Live Preview（紧贴光标纯图粘贴无假空行 + 双击纯语法 / 点空白纯图互斥切换 + 中性黑墨标题）、内置独立图片预览器与 3D 图像文件图标、左侧「笔记目录」垃圾桶一键批量删除、WebView2 兼容自由拖拽标签页与任意多窗口紧凑分屏、空画布状态持久化、全局界面零路径文本、更新后右下角常驻摘要卡 + 本次更新日志弹窗、6 步实景图文新手引导及全链路后端安全稳定加固（PDF 导出字体子集化 511 倍瘦身、非笔记写保护、密钥域名防护、工作区回滚、SSE 异常兜底与 Windows 多编码兼容）。
-- [ ] **独立 Windows 安装包交付（`v1.0.0`）**：封装独立后端运行环境与桌面静默安装替换器，推出免 Python / Rust 环境、支持自定义安装目录与一键自动更新/回退的 Windows `.exe` 安装程序。
+- [x] **独立 Windows 安装包与自动更新正式版（`v1.0.0`）**：封装免 Python / 免 Rust 环境的独立 Python 引擎与 Tauri 2.0 NSIS 中文安装程序，支持自定义安装目录、可选桌面快捷方式、独立 `uninstall.exe` 卸载程序、Windows Job Object 进程托管、应用内后台静默下载/SHA-256 校验/静默覆盖重启/5 版本一键回退，以及 GitHub Actions 标签自动构建发布工作流。
 
 ---
 

@@ -8,6 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::sidecar::SidecarState;
 use crate::watcher::WatcherRegistry;
 
 #[cfg(target_os = "windows")]
@@ -75,20 +76,19 @@ pub struct BackendConnection {
 }
 
 #[tauri::command]
-pub fn get_backend_connection() -> BackendConnection {
-    let base_url = std::env::var("NOTEBOOK_API_BASE_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:18765".to_string());
-    let token = std::env::var("NOTEBOOK_API_TOKEN")
-        .unwrap_or_else(|_| "dev-local-token".to_string());
-    let dev_mode = std::env::var("NOTEBOOK_DEV_MODE")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(cfg!(debug_assertions));
-
-    BackendConnection {
-        base_url,
-        token,
-        dev_mode,
+pub async fn get_backend_connection(
+    sidecar: State<'_, SidecarState>,
+) -> Result<BackendConnection, String> {
+    if !sidecar.dev_mode {
+        sidecar
+            .wait_until_ready(std::time::Duration::from_secs(15))
+            .await;
     }
+    Ok(BackendConnection {
+        base_url: sidecar.base_url.clone(),
+        token: sidecar.token.clone(),
+        dev_mode: sidecar.dev_mode,
+    })
 }
 
 #[tauri::command(rename_all = "snake_case")]

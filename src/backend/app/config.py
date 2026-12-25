@@ -3,11 +3,26 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_WORKSPACE_DIR = PROJECT_ROOT / "local_workspace"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+PROJECT_ROOT = (
+    Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parents[3]
+)
+
+
+def _default_workspace_dir() -> Path:
+    if IS_FROZEN:
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        if base:
+            return Path(base) / "NotebookAssistant" / "workspace"
+        return Path.home() / "NotebookAssistant" / "workspace"
+    return PROJECT_ROOT / "local_workspace"
+
+
+DEFAULT_WORKSPACE_DIR = _default_workspace_dir()
 
 
 def _parse_bool_env(name: str, default: bool) -> bool:

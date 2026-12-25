@@ -1,0 +1,83 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src/frontend/src-tauri
+
+      - name: Install Python backend dependencies & PyInstaller
+        working-directory: src/backend
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . "pyinstaller>=6.11.0"
+
+      - name: Install frontend dependencies
+        working-directory: src/frontend
+        shell: pwsh
+        run: npm ci
+
+      - name: Build standalone Windows NSIS installer
+        shell: pwsh
+        run: |
+          ./scripts/build_release.ps1 -PythonExe (Get-Command python).Source
+
+      - name: Compute installer SHA-256
+        id: hash
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path release_artifacts -Filter "*-setup.exe" | Select-Object -First 1
+          $sha = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "exe_path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+          "exe_name=$($exe.Name)" >> $env:GITHUB_OUTPUT
+          "sha256=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Release artifact (for workflow_dispatch runs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-nsis-installer
+          path: ${{ steps.hash.outputs.exe_path }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.hash.outputs.exe_path }}
+          generate_release_notes: true
+          body: |
+            ### Windows 独立安装包（免 Python / 免 Rust 环境）
+            - 下载 `${{ steps.hash.outputs.exe_name }}` 双击安装，支持自定义安装目录、可选桌面快捷方式与内置卸载程序（`uninstall.exe`）。
+            - 支持应用内静默下载更新与最近 5 个历史版本一键回退。
+
+            `SHA256: ${{ steps.hash.outputs.sha256 }}`

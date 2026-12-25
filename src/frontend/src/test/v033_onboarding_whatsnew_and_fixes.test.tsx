@@ -63,17 +63,17 @@ describe('v0.3.3 Visual Onboarding, Post-Update WhatsNew Card, ReleaseNotesModal
   it('shows onboarding only on first launch and post-update WhatsNew card only after an actual version upgrade', () => {
     // Brand-new install
     expect(shouldShowOnboardingOnLaunch()).toBe(true);
-    expect(shouldShowWhatsNewAfterUpdate('v0.4.1')).toBe(false);
+    expect(shouldShowWhatsNewAfterUpdate('v1.0.0')).toBe(false);
 
-    // Existing user updated from v0.4.0 -> v0.4.1
+    // Existing user updated from v0.4.1 -> v1.0.0
     window.localStorage.setItem(ONBOARDING_COMPLETED_KEY, 'true');
-    window.localStorage.setItem(LAST_SEEN_VERSION_KEY, 'v0.4.0');
-    expect(shouldShowOnboardingOnLaunch()).toBe(false);
-    expect(shouldShowWhatsNewAfterUpdate('v0.4.1')).toBe(true);
-
-    // Already on v0.4.1 -> silent
     window.localStorage.setItem(LAST_SEEN_VERSION_KEY, 'v0.4.1');
-    expect(shouldShowWhatsNewAfterUpdate('v0.4.1')).toBe(false);
+    expect(shouldShowOnboardingOnLaunch()).toBe(false);
+    expect(shouldShowWhatsNewAfterUpdate('v1.0.0')).toBe(true);
+
+    // Already on v1.0.0 -> silent
+    window.localStorage.setItem(LAST_SEEN_VERSION_KEY, 'v1.0.0');
+    expect(shouldShowWhatsNewAfterUpdate('v1.0.0')).toBe(false);
   });
 
   it('retracts bottom-right UpdateWhatsNewCard smoothly on click and opens ReleaseNotesModal on 了解详细', () => {
@@ -93,14 +93,14 @@ describe('v0.3.3 Visual Onboarding, Post-Update WhatsNew Card, ReleaseNotesModal
     );
 
     const card = screen.getByTestId('whats-new-card');
-    expect(card).toHaveTextContent('已更新至 v0.4.1');
+    expect(card).toHaveTextContent('已更新至 v1.0.0');
     expect(screen.getByTestId('whats-new-detail-btn')).toHaveTextContent('了解详细');
     expect(screen.getByTestId('whats-new-dismiss-btn')).toHaveTextContent('我知道了');
 
     // Click 了解详细 -> plays retract animation then fires callbacks and marks version seen
     fireEvent.click(screen.getByTestId('whats-new-detail-btn'));
     expect(screen.getByTestId('whats-new-card')).toHaveAttribute('data-phase', 'leaving');
-    expect(window.localStorage.getItem(LAST_SEEN_VERSION_KEY)).toBe('v0.4.1');
+    expect(window.localStorage.getItem(LAST_SEEN_VERSION_KEY)).toBe('v1.0.0');
 
     act(() => {
       vi.advanceTimersByTime(300);
@@ -111,10 +111,10 @@ describe('v0.3.3 Visual Onboarding, Post-Update WhatsNew Card, ReleaseNotesModal
     // ReleaseNotesModal renders ONLY current release changelog cleanly without older versions or path strings
     const modal = screen.getByTestId('release-notes-modal');
     expect(modal).toHaveTextContent('更新日志');
-    expect(modal).toHaveTextContent('v0.4.1');
+    expect(modal).toHaveTextContent('v1.0.0');
+    expect(modal).not.toHaveTextContent('v0.4.1');
     expect(modal).not.toHaveTextContent('v0.4.0');
     expect(modal).not.toHaveTextContent('v0.3.3');
-    expect(modal).not.toHaveTextContent('v0.3.1');
     expect(modal.textContent).not.toMatch(/notes\/|sources\/|update\//i);
   });
 

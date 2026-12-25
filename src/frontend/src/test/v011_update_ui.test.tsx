@@ -25,15 +25,15 @@ function makeQueryClient() {
 }
 
 const SAMPLE_RELEASE: ReleaseUpdateInfo = {
-  version: '1.0.0',
-  tagName: 'v1.0.0',
-  name: 'NotebookAssistant v1.0.0',
+  version: '1.1.0',
+  tagName: 'v1.1.0',
+  name: 'NotebookAssistant v1.1.0',
   notes: '1. 独立安装包\n2. 支持 5 版本一键回退',
   publishedAt: '2026-12-25T08:00:00Z',
-  htmlUrl: 'https://github.com/Chrisleaves/NotebookAssistant/releases/tag/v1.0.0',
-  assetName: 'NotebookAssistant_1.0.0_x64-setup.exe',
+  htmlUrl: 'https://github.com/Chrisleaves/NotebookAssistant/releases/tag/v1.1.0',
+  assetName: 'NotebookAssistant_1.1.0_x64-setup.exe',
   assetUrl:
-    'https://github.com/Chrisleaves/NotebookAssistant/releases/download/v1.0.0/NotebookAssistant_1.0.0_x64-setup.exe',
+    'https://github.com/Chrisleaves/NotebookAssistant/releases/download/v1.1.0/NotebookAssistant_1.1.0_x64-setup.exe',
   assetSizeBytes: 58 * 1024 * 1024,
   sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
 };
@@ -187,7 +187,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     expect(card.className).not.toContain('backdrop-blur');
     expect(card).not.toHaveTextContent('本地服务');
     expect(card).not.toHaveTextContent('Windows');
-    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v0.4.1');
+    expect(screen.getByTestId('app-version-badge')).toHaveTextContent('v1.0.0');
 
     // Manual check -> up-to-date -> pops top-right toast "当前已是最新版本"
     fireEvent.click(screen.getByTestId('manual-check-update-btn'));
@@ -247,7 +247,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
       expect(readyEl).toHaveAttribute('data-update-state', 'ready');
       expect(readyEl).toHaveTextContent('更新并重启');
     });
-    expect(screen.getByText('v1.0.0 已下载完成')).toBeInTheDocument();
+    expect(screen.getByText('v1.1.0 已下载完成')).toBeInTheDocument();
 
     // Verify WorkbenchTopBar also displays the exact synced "更新并重启" capsule
     unmount();
@@ -309,7 +309,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     // Cached list shows downloaded v1.0.0 + current v0.1.1 + older v0.1.0 (with 回退并重启 button)
     expect(within(modal).getByText('本地更新缓存')).toBeInTheDocument();
     expect(modal).not.toHaveTextContent('最多保留 5 个版本');
-    expect(within(modal).getByTestId('cached-update-row-1.0.0')).toBeInTheDocument();
+    expect(within(modal).getByTestId('cached-update-row-1.1.0')).toBeInTheDocument();
     expect(within(modal).getByTestId('cached-update-row-0.1.1')).toHaveTextContent('当前');
     expect(within(modal).getByTestId('rollback-apply-0.1.0')).toHaveTextContent('回退并重启');
 
@@ -324,7 +324,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     // Force restart through dirty banner triggers applying toast
     fireEvent.click(within(modal).getByTestId('update-dirty-force-restart-btn'));
     await waitFor(() => {
-      expect(screen.getByText('正在退出并切换至 v1.0.0...')).toBeInTheDocument();
+      expect(screen.getByText('正在退出并切换至 v1.1.0...')).toBeInTheDocument();
     });
   });
 });

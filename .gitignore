@@ -20,6 +20,8 @@ src/frontend/src-tauri/target/
 src/frontend/src-tauri/gen/schemas/
 src/frontend/src-tauri/binaries/*.exe
 src/frontend/src-tauri/resources/libreoffice/
+src/frontend/src-tauri/resources/engine/
+release_artifacts/
 *.tsbuildinfo
 
 # Local secrets & runtime env overrides

@@ -46,7 +46,6 @@ export function UpdateRollbackModal() {
     readyVersion,
     cachedUpdates,
     updateDirPath,
-    maxCachedCount,
     rollbackModalOpen,
     pendingDirtyRestartVersion,
     mirrorPrefix,
@@ -59,7 +58,6 @@ export function UpdateRollbackModal() {
       readyVersion: s.readyVersion,
       cachedUpdates: s.cachedUpdates,
       updateDirPath: s.updateDirPath,
-      maxCachedCount: s.maxCachedCount,
       rollbackModalOpen: s.rollbackModalOpen,
       pendingDirtyRestartVersion: s.pendingDirtyRestartVersion,
       mirrorPrefix: s.mirrorPrefix,
@@ -282,7 +280,7 @@ export function UpdateRollbackModal() {
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[13px] font-semibold text-foreground">
-                {t('update.historyTitle', { max: maxCachedCount })}
+                {t('update.historyTitle')}
               </h3>
               <button
                 type="button"

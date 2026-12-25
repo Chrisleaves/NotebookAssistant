@@ -307,6 +307,8 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     expect(within(modal).getByTestId('update-dirty-confirm-banner')).toBeInTheDocument();
 
     // Cached list shows downloaded v1.0.0 + current v0.1.1 + older v0.1.0 (with 回退并重启 button)
+    expect(within(modal).getByText('本地更新缓存')).toBeInTheDocument();
+    expect(modal).not.toHaveTextContent('最多保留 5 个版本');
     expect(within(modal).getByTestId('cached-update-row-1.0.0')).toBeInTheDocument();
     expect(within(modal).getByTestId('cached-update-row-0.1.1')).toHaveTextContent('当前');
     expect(within(modal).getByTestId('rollback-apply-0.1.0')).toHaveTextContent('回退并重启');

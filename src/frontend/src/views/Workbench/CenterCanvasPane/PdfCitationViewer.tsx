@@ -60,6 +60,7 @@ interface PdfPageSlotProps {
   pdf: PDFDocumentProxy;
   pageNumber: number;
   scale: number;
+  renderScale: number;
   defaultSize: { width: number; height: number };
   shouldRender: boolean;
   highlight: PageHighlightState | null;
@@ -70,6 +71,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
   pdf,
   pageNumber,
   scale,
+  renderScale,
   defaultSize,
   shouldRender,
   highlight,
@@ -77,6 +79,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
 }: PdfPageSlotProps) {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hasPaintedRef = useRef(false);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
 
   const displayWidth = Math.max(120, Math.round((naturalSize?.width ?? defaultSize.width) * scale));
@@ -84,6 +87,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
 
   useEffect(() => {
     if (!shouldRender) {
+      hasPaintedRef.current = false;
       const canvas = canvasRef.current;
       if (canvas) {
         canvas.width = 0;
@@ -95,6 +99,7 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
     let loadedPage: PDFPageProxy | null = null;
+    let offscreenCanvas: HTMLCanvasElement | null = null;
 
     async function renderPage() {
       try {
@@ -112,14 +117,14 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
             : { width: baseVp.width, height: baseVp.height }
         );
 
-        const viewport = page.getViewport({ scale });
+        const viewport = page.getViewport({ scale: renderScale });
         const canvas = canvasRef.current;
         if (!canvas || cancelled) {
           page.cleanup();
           return;
         }
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
+        const visibleCtx = canvas.getContext('2d');
+        if (!visibleCtx) {
           page.cleanup();
           return;
         }
@@ -129,15 +134,46 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
         const rawArea = viewport.width * baseDpr * viewport.height * baseDpr;
         const areaFactor = rawArea > MAX_CANVAS_PIXELS ? Math.sqrt(MAX_CANVAS_PIXELS / rawArea) : 1;
         const effectiveDpr = Math.max(0.5, baseDpr * areaFactor);
+        const pixelW = Math.max(1, Math.floor(viewport.width * effectiveDpr));
+        const pixelH = Math.max(1, Math.floor(viewport.height * effectiveDpr));
 
-        canvas.width = Math.max(1, Math.floor(viewport.width * effectiveDpr));
-        canvas.height = Math.max(1, Math.floor(viewport.height * effectiveDpr));
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        ctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
+        // Double-buffer offscreen once the page has painted at least once so zooming NEVER flashes white
+        let targetCanvas: HTMLCanvasElement = canvas;
+        let targetCtx: CanvasRenderingContext2D = visibleCtx;
+        if (hasPaintedRef.current && typeof document !== 'undefined') {
+          const buffer = document.createElement('canvas');
+          const bufCtx = buffer.getContext('2d');
+          if (bufCtx) {
+            offscreenCanvas = buffer;
+            targetCanvas = buffer;
+            targetCtx = bufCtx;
+          }
+        }
 
-        renderTask = page.render({ canvasContext: ctx, viewport });
+        targetCanvas.width = pixelW;
+        targetCanvas.height = pixelH;
+        targetCtx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
+
+        renderTask = page.render({ canvasContext: targetCtx, viewport });
         await renderTask.promise;
+
+        if (!cancelled && offscreenCanvas && canvasRef.current) {
+          const dest = canvasRef.current;
+          const destCtx = dest.getContext('2d');
+          if (destCtx) {
+            dest.width = offscreenCanvas.width;
+            dest.height = offscreenCanvas.height;
+            destCtx.setTransform(1, 0, 0, 1, 0, 0);
+            destCtx.drawImage(offscreenCanvas, 0, 0);
+          }
+          offscreenCanvas.width = 0;
+          offscreenCanvas.height = 0;
+          offscreenCanvas = null;
+        }
+        if (!cancelled) {
+          hasPaintedRef.current = true;
+        }
+
         // Release PDF.js operator list / font / image decode caches immediately after painting canvas
         try {
           page.cleanup();
@@ -146,6 +182,12 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
         }
       } catch {
         // Ignore cancellation during rapid scrolling or zooming
+      } finally {
+        if (offscreenCanvas) {
+          offscreenCanvas.width = 0;
+          offscreenCanvas.height = 0;
+          offscreenCanvas = null;
+        }
       }
     }
 
@@ -163,17 +205,24 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
       } catch {
         // Ignore cleanup errors on already-destroyed document
       }
+      if (offscreenCanvas) {
+        offscreenCanvas.width = 0;
+        offscreenCanvas.height = 0;
+        offscreenCanvas = null;
+      }
     };
-  }, [pdf, pageNumber, scale, shouldRender]);
+  }, [pdf, pageNumber, renderScale, shouldRender]);
 
   // Release GPU/Skia bitmap memory strictly when leaving the virtualized window or unmounting
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!shouldRender && canvas) {
+      hasPaintedRef.current = false;
       canvas.width = 0;
       canvas.height = 0;
     }
     return () => {
+      hasPaintedRef.current = false;
       if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
@@ -194,7 +243,11 @@ const PdfPageSlot = React.memo(function PdfPageSlot({
       style={{ width: displayWidth, height: displayHeight }}
     >
       {shouldRender ? (
-        <canvas ref={canvasRef} data-testid={`pdf-canvas-${pageNumber}`} className="block" />
+        <canvas
+          ref={canvasRef}
+          data-testid={`pdf-canvas-${pageNumber}`}
+          className="block h-full w-full"
+        />
       ) : (
         <div
           data-pdf-virtual-placeholder="true"
@@ -495,6 +548,19 @@ export function PdfCitationViewer({
   const effectiveScale = zoomMode === 'fit-width' ? fitScale : manualScale;
   effectiveScaleRef.current = effectiveScale;
 
+  // Debounce high-DPI PDF.js re-render during Free Operation wheel zoom so CSS scaling stays 60fps & zero-flash
+  const [settledRenderScale, setSettledRenderScale] = useState(effectiveScale);
+  useEffect(() => {
+    if (zoomMode !== 'free') {
+      setSettledRenderScale(effectiveScale);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSettledRenderScale(effectiveScale);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [effectiveScale, zoomMode]);
+
   // In Free Operation Mode: mouse wheel zooms smoothly around cursor; in Fit-Width mode: wheel scrolls pages naturally
   useEffect(() => {
     const el = scrollViewportRef.current;
@@ -502,7 +568,7 @@ export function PdfCitationViewer({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const curScale = effectiveScaleRef.current;
-      const factor = e.deltaY > 0 ? 0.9 : 1.12;
+      const factor = e.deltaY > 0 ? 0.92 : 1.09;
       const nextScale = Number(Math.min(3.0, Math.max(0.4, curScale * factor)).toFixed(3));
       if (nextScale === curScale) return;
 
@@ -1116,6 +1182,7 @@ export function PdfCitationViewer({
                     pdf={pdfDoc}
                     pageNumber={pageNumber}
                     scale={effectiveScale}
+                    renderScale={settledRenderScale}
                     defaultSize={basePageSize}
                     shouldRender={activeRenderPages.has(pageNumber)}
                     highlight={pageHighlight?.pageNo === pageNumber ? pageHighlight : null}

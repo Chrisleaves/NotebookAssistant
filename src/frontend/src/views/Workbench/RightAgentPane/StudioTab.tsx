@@ -186,34 +186,46 @@ function ModalSourcePicker({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-[13.5px] font-medium text-foreground">
           {t('studio.modalSourceLabel')}
         </span>
-        <button
-          type="button"
-          data-testid="studio-source-picker-toggle"
-          aria-expanded={open}
-          onClick={onToggleOpen}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
-            selectedIds.length > 0
-              ? 'border-accent/40 bg-accent-soft/60 text-accent hover:bg-accent-soft'
-              : 'border-warning-border bg-warning-bg text-warning hover:opacity-90'
+        <div className="flex items-center gap-1.5">
+          {sources.length > 0 && (
+            <button
+              type="button"
+              data-testid="studio-source-select-all-btn"
+              onClick={() => onChangeSelected(allSelected ? [] : sources.map((src) => src.id))}
+              className="rounded-lg border border-border bg-canvas px-2 py-1 text-[12px] font-medium text-secondary-foreground hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
+            >
+              {allSelected ? t('studio.sourcePickerClear') : t('studio.sourcePickerAll')}
+            </button>
           )}
-        >
-          <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>
-            {t('studio.modalPickSources', { selected: selectedIds.length, total: sources.length })}
-          </span>
-          <ChevronDown
+          <button
+            type="button"
+            data-testid="studio-source-picker-toggle"
+            aria-expanded={open}
+            onClick={onToggleOpen}
             className={cn(
-              'h-3.5 w-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              open && 'rotate-180'
+              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer',
+              selectedIds.length > 0
+                ? 'border-accent/40 bg-accent-soft/60 text-accent hover:bg-accent-soft'
+                : 'border-warning-border bg-warning-bg text-warning hover:opacity-90'
             )}
-            aria-hidden="true"
-          />
-        </button>
+          >
+            <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {t('studio.modalPickSources', { selected: selectedIds.length, total: sources.length })}
+            </span>
+            <ChevronDown
+              className={cn(
+                'h-3.5 w-3.5 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                open && 'rotate-180'
+              )}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
       </div>
 
       {/* Smooth animated CSS Grid expand / collapse */}
@@ -616,10 +628,9 @@ export function StudioTab({ notebookId }: StudioTabProps) {
     setCardsCountError(null);
     setQuizQuestionTypes(['single_choice', 'multiple_choice', 'fill_blank']);
 
-    const initialSources =
-      selectedSourceIds.length > 0 ? [...selectedSourceIds] : allSources.map((s) => s.id);
-    setModalSourceIds(initialSources);
-    setSourcePickerOpen(initialSources.length === 0);
+    // Default all sources UNCHECKED so the user explicitly picks (or clicks Select All)
+    setModalSourceIds([]);
+    setSourcePickerOpen(false);
     setOpenModal(kind);
   };
 
@@ -645,7 +656,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
   const canSubmitDirectModal = Boolean(
     openModal &&
       cardsTitle.trim().length > 0 &&
-      cardsCountText.trim().length > 0 &&
+      modalSourceIds.length > 0 &&
+      (openModal === 'mindmap' || cardsCountText.trim().length > 0) &&
       !cardsCountError &&
       !cardsTitleError
   );

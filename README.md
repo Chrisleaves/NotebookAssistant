@@ -7,7 +7,7 @@
 **面向 Windows 的本地优先 AI 笔记本与知识研读工作台**  
 离线时，它是融合 Obsidian 一体化实时预览、多格式文档库与关系图谱的本地笔记工作台；联网接入你自己的大模型 API Key 后，即可开启严控来源的 AI 溯源问答与三大 Studio 学习引擎。
 
-[![Version](https://img.shields.io/badge/version-v1.1.1-47728A.svg)](https://github.com/Chrisleaves/NotebookAssistant/releases)
+[![Version](https://img.shields.io/badge/version-v1.1.2-47728A.svg)](https://github.com/Chrisleaves/NotebookAssistant/releases)
 [![Windows](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#安装与使用指南)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8D8.svg)](#技术栈概览)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](#技术栈概览)

@@ -217,9 +217,10 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
     fireEvent.blur(quizCountInput);
     expect(screen.getByRole('alert')).toHaveTextContent('1–20');
 
-    // Fill valid title + count and submit -> preflight catches missing API key BEFORE starting background job or opening tabs
+    // Fill valid title + count + select sources and submit -> preflight catches missing API key BEFORE starting background job or opening tabs
     fireEvent.change(quizTitleInput, { target: { value: '高可用自测' } });
     fireEvent.change(quizCountInput, { target: { value: '5' } });
+    fireEvent.click(await screen.findByTestId('studio-source-select-all-btn'));
     fireEvent.click(screen.getByRole('button', { name: '开始生成问答' }));
 
     await screen.findByTestId('api-key-missing-dialog');

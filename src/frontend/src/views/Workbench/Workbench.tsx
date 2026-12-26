@@ -357,9 +357,7 @@ export function Workbench({ notebookId }: WorkbenchProps) {
       for (const docId of previewDocIds) {
         void queryClient.invalidateQueries({ queryKey: ['preview', notebookId, docId] });
       }
-      if (flags.toast && Date.now() > suppressWatcherToastUntilRef.current) {
-        pushToast('检测到本地文件变动，已自动同步工程树', 'info');
-      }
+      // Keep local file-change syncing completely silent (no disruptive toast popup)
       flags.tree = false;
       flags.notebook = false;
       flags.notebooks = false;

@@ -208,9 +208,10 @@ describe('v0.2.0 Obsidian Live Preview, VSCode Split Tabs, Draggable Tabs, Study
     fireEvent.click(pickerToggle);
     expect(drawer).toHaveAttribute('data-state', 'open');
 
-    // Fill title + count -> submit button enables
+    // Fill title + count + select sources -> submit button enables
     fireEvent.change(titleInput, { target: { value: '物联网核心测验' } });
     fireEvent.change(countInput, { target: { value: '4' } });
+    fireEvent.click(await within(modal).findByTestId('studio-source-select-all-btn'));
     await waitFor(() => {
       expect(submitBtn).not.toBeDisabled();
     });

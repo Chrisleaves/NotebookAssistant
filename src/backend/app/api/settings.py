@@ -140,13 +140,11 @@ def usage_summary(
     since_iso = since_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
     by_provider_map: dict[str, dict[str, Any]] = {}
+    by_notebook_map: dict[str, dict[str, Any]] = {}
     daily_map: dict[str, dict[str, Any]] = {}
 
-    # Pre-seed contiguous date buckets for clean bar-chart display (up to 90 days)
-    span = min(days, 90)
-    for offset in range(span - 1, -1, -1):
-        day_str = (now_utc - timedelta(days=offset)).strftime("%Y-%m-%d")
-        daily_map[day_str] = {
+    def _new_daily_bucket(day_str: str) -> dict[str, Any]:
+        return {
             "date": day_str,
             "chat_prompt_tokens": 0,
             "chat_completion_tokens": 0,
@@ -155,29 +153,66 @@ def usage_summary(
             "studio_completion_tokens": 0,
             "studio_tokens": 0,
             "total_tokens": 0,
+            "request_count": 0,
+            "by_notebook": {},
         }
+
+    # Pre-seed contiguous date buckets for clean bar-chart display (up to 90 days)
+    span = min(days, 90)
+    for offset in range(span - 1, -1, -1):
+        day_str = (now_utc - timedelta(days=offset)).strftime("%Y-%m-%d")
+        daily_map[day_str] = _new_daily_bucket(day_str)
 
     chat_prompt_total = 0
     chat_completion_total = 0
     studio_prompt_total = 0
     studio_completion_total = 0
+    total_request_count = 0
 
-    def _merge_usage(db: NotebookDB) -> None:
-        nonlocal chat_prompt_total, chat_completion_total, studio_prompt_total, studio_completion_total
+    def _ensure_notebook_bucket(nb_id: str, nb_title: str) -> dict[str, Any]:
+        nb_bucket = by_notebook_map.get(nb_id)
+        if nb_bucket is None:
+            nb_bucket = {
+                "notebook_id": nb_id,
+                "notebook_title": nb_title,
+                "request_count": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "chat_tokens": 0,
+                "studio_tokens": 0,
+            }
+            by_notebook_map[nb_id] = nb_bucket
+        return nb_bucket
+
+    def _merge_usage(db: NotebookDB, nb_id: str, nb_title: str) -> None:
+        nonlocal chat_prompt_total, chat_completion_total, studio_prompt_total, studio_completion_total, total_request_count
+        nb_bucket = _ensure_notebook_bucket(nb_id, nb_title)
+
         for row in db.query_usage_since(since_iso):
             pid = row["provider_id"]
             if pid not in by_provider_map:
                 by_provider_map[pid] = {
                     "provider_id": pid,
+                    "request_count": 0,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "estimated_cost_usd": 0.0,
                 }
-            by_provider_map[pid]["prompt_tokens"] += row["prompt_tokens"]
-            by_provider_map[pid]["completion_tokens"] += row["completion_tokens"]
+            rc = int(row.get("request_count") or 0)
+            pt = int(row["prompt_tokens"] or 0)
+            ct = int(row["completion_tokens"] or 0)
+            by_provider_map[pid]["request_count"] += rc
+            by_provider_map[pid]["prompt_tokens"] += pt
+            by_provider_map[pid]["completion_tokens"] += ct
             by_provider_map[pid]["estimated_cost_usd"] = round(
                 by_provider_map[pid]["estimated_cost_usd"] + row["estimated_cost_usd"], 6
             )
+            nb_bucket["request_count"] += rc
+            nb_bucket["prompt_tokens"] += pt
+            nb_bucket["completion_tokens"] += ct
+            nb_bucket["total_tokens"] += pt + ct
+            total_request_count += rc
 
         for drow in db.query_usage_daily_since(since_iso):
             day_str = drow["day"]
@@ -185,18 +220,10 @@ def usage_summary(
                 continue
             bucket = daily_map.get(day_str)
             if bucket is None:
-                bucket = {
-                    "date": day_str,
-                    "chat_prompt_tokens": 0,
-                    "chat_completion_tokens": 0,
-                    "chat_tokens": 0,
-                    "studio_prompt_tokens": 0,
-                    "studio_completion_tokens": 0,
-                    "studio_tokens": 0,
-                    "total_tokens": 0,
-                }
+                bucket = _new_daily_bucket(day_str)
                 daily_map[day_str] = bucket
 
+            rc = int(drow.get("request_count") or 0)
             pt = int(drow["prompt_tokens"] or 0)
             ct = int(drow["completion_tokens"] or 0)
             tot = pt + ct
@@ -204,29 +231,41 @@ def usage_summary(
                 bucket["studio_prompt_tokens"] += pt
                 bucket["studio_completion_tokens"] += ct
                 bucket["studio_tokens"] += tot
+                nb_bucket["studio_tokens"] += tot
                 studio_prompt_total += pt
                 studio_completion_total += ct
             else:
                 bucket["chat_prompt_tokens"] += pt
                 bucket["chat_completion_tokens"] += ct
                 bucket["chat_tokens"] += tot
+                nb_bucket["chat_tokens"] += tot
                 chat_prompt_total += pt
                 chat_completion_total += ct
             bucket["total_tokens"] += tot
+            bucket["request_count"] += rc
+            if tot > 0:
+                bucket["by_notebook"][nb_id] = int(bucket["by_notebook"].get(nb_id, 0)) + tot
 
     if notebook_id:
-        _, _, db = container.workspace.get_notebook_db(notebook_id)
-        _merge_usage(db)
+        entry, _, db = container.workspace.get_notebook_db(notebook_id)
+        _merge_usage(db, str(entry["id"]), str(entry.get("title") or entry["id"]))
     else:
         for entry in container.workspace.list_notebook_entries(archived=False):
+            nb_id = str(entry["id"])
+            nb_title = str(entry.get("title") or nb_id)
+            _ensure_notebook_bucket(nb_id, nb_title)
             nb_root = container.workspace.resolve_notebook_root(entry)
             if not nb_root.exists():
                 continue
             with container.workspace.borrow_db_no_evict(nb_root) as db:
                 if db is not None:
-                    _merge_usage(db)
+                    _merge_usage(db, nb_id, nb_title)
 
     by_provider = sorted(by_provider_map.values(), key=lambda x: x["provider_id"])
+    by_notebook = sorted(
+        by_notebook_map.values(),
+        key=lambda x: (-int(x["total_tokens"]), str(x["notebook_title"])),
+    )
     daily = [daily_map[k] for k in sorted(daily_map.keys())]
     total_prompt = sum(x["prompt_tokens"] for x in by_provider)
     total_completion = sum(x["completion_tokens"] for x in by_provider)
@@ -237,6 +276,7 @@ def usage_summary(
             "total_prompt_tokens": total_prompt,
             "total_completion_tokens": total_completion,
             "estimated_cost_usd": total_cost,
+            "request_count": total_request_count,
             "chat_prompt_tokens": chat_prompt_total,
             "chat_completion_tokens": chat_completion_total,
             "chat_tokens": chat_prompt_total + chat_completion_total,
@@ -244,6 +284,7 @@ def usage_summary(
             "studio_completion_tokens": studio_completion_total,
             "studio_tokens": studio_prompt_total + studio_completion_total,
             "by_provider": by_provider,
+            "by_notebook": by_notebook,
             "daily": daily,
         },
         request_id=get_request_id(request),

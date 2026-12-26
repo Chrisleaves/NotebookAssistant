@@ -1675,6 +1675,7 @@ class NotebookDB:
             rows = conn.execute(
                 """
                 SELECT provider_id,
+                       COUNT(*) AS request_count,
                        SUM(prompt_tokens) AS prompt_tokens,
                        SUM(completion_tokens) AS completion_tokens,
                        SUM(estimated_cost_usd) AS estimated_cost_usd
@@ -1687,6 +1688,7 @@ class NotebookDB:
         return [
             {
                 "provider_id": r["provider_id"],
+                "request_count": int(r["request_count"] or 0),
                 "prompt_tokens": int(r["prompt_tokens"] or 0),
                 "completion_tokens": int(r["completion_tokens"] or 0),
                 "estimated_cost_usd": float(r["estimated_cost_usd"] or 0.0),
@@ -1702,6 +1704,7 @@ class NotebookDB:
                 """
                 SELECT substr(created_at, 1, 10) AS day,
                        task_type,
+                       COUNT(*) AS request_count,
                        SUM(prompt_tokens) AS prompt_tokens,
                        SUM(completion_tokens) AS completion_tokens
                 FROM token_usage_logs
@@ -1715,6 +1718,7 @@ class NotebookDB:
             {
                 "day": str(r["day"] or ""),
                 "task_type": str(r["task_type"] or "chat"),
+                "request_count": int(r["request_count"] or 0),
                 "prompt_tokens": int(r["prompt_tokens"] or 0),
                 "completion_tokens": int(r["completion_tokens"] or 0),
             }

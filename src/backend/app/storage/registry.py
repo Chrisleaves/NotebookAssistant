@@ -378,11 +378,18 @@ class WorkspaceManager:
 
             if "workspace_root" in patch and patch["workspace_root"]:
                 ws_str = str(patch["workspace_root"]).strip()
-                candidate = Path(ws_str)
-                if not candidate.is_absolute():
-                    candidate = (PROJECT_ROOT / candidate).resolve()
+                current_display = _display_workspace_path(self.workspace_root)
+                normalized_ws = ws_str.replace("\\", "/").rstrip("/")
+                if normalized_ws in {"./local_workspace", "local_workspace"}:
+                    candidate = DEFAULT_WORKSPACE_DIR.resolve()
+                elif ws_str == current_display:
+                    candidate = self.workspace_root.resolve()
                 else:
-                    candidate = candidate.resolve()
+                    candidate = Path(ws_str)
+                    if not candidate.is_absolute():
+                        candidate = (PROJECT_ROOT / candidate).resolve()
+                    else:
+                        candidate = candidate.resolve()
                 if candidate.exists() and not candidate.is_dir():
                     raise AppError(
                         ErrorCode.VALIDATION_ERROR,

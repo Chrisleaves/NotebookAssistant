@@ -189,9 +189,21 @@ export interface ProviderTestResponse {
 
 export interface UsageByProvider {
   provider_id: string;
+  request_count?: number;
   prompt_tokens: number;
   completion_tokens: number;
   estimated_cost_usd: number;
+}
+
+export interface UsageByNotebook {
+  notebook_id: string;
+  notebook_title: string;
+  request_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  chat_tokens: number;
+  studio_tokens: number;
 }
 
 export interface DailyUsagePoint {
@@ -203,12 +215,15 @@ export interface DailyUsagePoint {
   studio_completion_tokens: number;
   studio_tokens: number;
   total_tokens: number;
+  request_count?: number;
+  by_notebook?: Record<string, number>;
 }
 
 export interface UsageSummary {
   total_prompt_tokens: number;
   total_completion_tokens: number;
   estimated_cost_usd: number;
+  request_count?: number;
   chat_prompt_tokens?: number;
   chat_completion_tokens?: number;
   chat_tokens?: number;
@@ -216,6 +231,7 @@ export interface UsageSummary {
   studio_completion_tokens?: number;
   studio_tokens?: number;
   by_provider: UsageByProvider[];
+  by_notebook?: UsageByNotebook[];
   daily?: DailyUsagePoint[];
 }
 

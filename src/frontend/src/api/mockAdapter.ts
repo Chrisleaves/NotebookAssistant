@@ -2056,32 +2056,88 @@ export const mockAdapter = {
   async getUsageSummary(params?: { notebookId?: string; days?: number }): Promise<UsageSummary> {
     const days = params?.days ?? 30;
     const dayScale = days <= 7 ? 0.34 : days <= 30 ? 1 : 2.15;
-    const nbScale = params?.notebookId ? 0.68 : 1;
+    const allNotebooks = Array.from(notebooksMap.values()).filter((nb) => !nb.archived);
+    const nbShareWeights = [0.56, 0.28, 0.16];
+    const targetIdx = params?.notebookId
+      ? Math.max(
+          0,
+          allNotebooks.findIndex((nb) => nb.id === params.notebookId)
+        )
+      : -1;
+    const nbScale =
+      params?.notebookId && targetIdx >= 0
+        ? nbShareWeights[targetIdx % nbShareWeights.length]
+        : params?.notebookId
+          ? 0.45
+          : 1;
     const factor = dayScale * nbScale;
 
-    const by_provider = usageState.by_provider.map((row) => ({
+    const by_provider = usageState.by_provider.map((row, idx) => ({
       provider_id: row.provider_id,
+      request_count: Math.max(1, Math.round((idx === 0 ? 34 : 11) * factor)),
       prompt_tokens: Math.round(row.prompt_tokens * factor),
       completion_tokens: Math.round(row.completion_tokens * factor),
       estimated_cost_usd: Number((row.estimated_cost_usd * factor).toFixed(4)),
     }));
     const total_prompt_tokens = by_provider.reduce((s, r) => s + r.prompt_tokens, 0);
     const total_completion_tokens = by_provider.reduce((s, r) => s + r.completion_tokens, 0);
+    const request_count = by_provider.reduce((s, r) => s + (r.request_count ?? 0), 0);
     const estimated_cost_usd = Number(
       by_provider.reduce((s, r) => s + r.estimated_cost_usd, 0).toFixed(4)
     );
     const grand = total_prompt_tokens + total_completion_tokens;
     const chat_tokens = Math.round(grand * 0.68);
     const studio_tokens = Math.max(0, grand - chat_tokens);
-    const span = Math.min(days, 30);
+
+    const scopedNotebooks = params?.notebookId
+      ? allNotebooks.filter((nb) => nb.id === params.notebookId)
+      : allNotebooks;
+    const activeNbs =
+      scopedNotebooks.length > 0
+        ? scopedNotebooks
+        : [
+            {
+              id: params?.notebookId || 'nb_01JF0A11',
+              title: '默认笔记本',
+            },
+          ];
+    const rawWeights = activeNbs.map((_, i) => nbShareWeights[i % nbShareWeights.length]);
+    const weightSum = rawWeights.reduce((s, w) => s + w, 0) || 1;
+    const by_notebook = activeNbs.map((nb, i) => {
+      const share = rawWeights[i] / weightSum;
+      const nbPrompt = Math.round(total_prompt_tokens * share);
+      const nbComp = Math.round(total_completion_tokens * share);
+      const nbTotal = nbPrompt + nbComp;
+      const nbChat = Math.round(nbTotal * 0.68);
+      return {
+        notebook_id: nb.id,
+        notebook_title: nb.title,
+        request_count: Math.max(1, Math.round(request_count * share)),
+        prompt_tokens: nbPrompt,
+        completion_tokens: nbComp,
+        total_tokens: nbTotal,
+        chat_tokens: nbChat,
+        studio_tokens: Math.max(0, nbTotal - nbChat),
+      };
+    });
+
+    const span = Math.min(days, 90);
     const now = new Date();
-    const weights = [0.75, 1.15, 0.55, 1.45, 0.9, 1.3, 1.1];
+    const weights = [0.75, 1.15, 0.55, 1.45, 0.9, 1.3, 1.1, 0.35, 1.6, 0.8];
     const daily = Array.from({ length: span }, (_, idx) => {
       const d = new Date(now.getTime() - (span - 1 - idx) * 86_400_000);
       const date = d.toISOString().slice(0, 10);
       const w = weights[idx % weights.length];
       const dayChat = Math.round((chat_tokens / span) * w);
       const dayStudio = Math.round((studio_tokens / span) * (idx % 2 === 0 ? 1.25 : 0.75));
+      const dayTotal = dayChat + dayStudio;
+      const dayNbMap: Record<string, number> = {};
+      activeNbs.forEach((nb, nbIdx) => {
+        const share = rawWeights[nbIdx] / weightSum;
+        const jitter = ((idx + nbIdx) % 3 === 0 ? 1.15 : 0.92) * share;
+        const val = Math.round(dayTotal * jitter);
+        if (val > 0) dayNbMap[nb.id] = val;
+      });
       return {
         date,
         chat_prompt_tokens: Math.round(dayChat * 0.78),
@@ -2090,13 +2146,16 @@ export const mockAdapter = {
         studio_prompt_tokens: Math.round(dayStudio * 0.72),
         studio_completion_tokens: Math.round(dayStudio * 0.28),
         studio_tokens: dayStudio,
-        total_tokens: dayChat + dayStudio,
+        total_tokens: dayTotal,
+        request_count: Math.max(dayTotal > 0 ? 1 : 0, Math.round((request_count / span) * w)),
+        by_notebook: dayNbMap,
       };
     });
     return {
       total_prompt_tokens,
       total_completion_tokens,
       estimated_cost_usd,
+      request_count,
       chat_prompt_tokens: Math.round(chat_tokens * 0.78),
       chat_completion_tokens: Math.round(chat_tokens * 0.22),
       chat_tokens,
@@ -2104,6 +2163,7 @@ export const mockAdapter = {
       studio_completion_tokens: Math.round(studio_tokens * 0.28),
       studio_tokens,
       by_provider,
+      by_notebook,
       daily,
     };
   },

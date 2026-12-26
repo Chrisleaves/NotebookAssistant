@@ -812,3 +812,54 @@
 .na-guide-slide-prev {
   animation: na-guide-slide-prev 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* Usage bar-chart smooth upward growth animation */
+@keyframes na-bar-grow {
+  0% {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.na-bar-grow {
+  transform-origin: bottom center;
+  animation: na-bar-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Refined draggable horizontal scrollbar directly beneath 30d/90d usage charts */
+.na-chart-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--accent-primary) / 0.45) hsl(var(--surface-muted) / 0.85);
+}
+
+.na-chart-scrollbar::-webkit-scrollbar {
+  height: 9px;
+}
+
+.na-chart-scrollbar::-webkit-scrollbar-track {
+  background: hsl(var(--surface-muted) / 0.85);
+  border-radius: 999px;
+}
+
+.na-chart-scrollbar::-webkit-scrollbar-thumb {
+  background: hsl(var(--accent-primary) / 0.48);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.na-chart-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--accent-primary) / 0.72);
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+
+.na-chart-scrollbar::-webkit-scrollbar-thumb:active {
+  background: hsl(var(--accent-primary));
+  border: 1px solid transparent;
+  background-clip: content-box;
+}

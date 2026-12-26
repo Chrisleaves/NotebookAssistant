@@ -405,7 +405,7 @@ const StreamingDraftSection = React.memo(function StreamingDraftSection({
 export function AskTab({ notebookId }: AskTabProps) {
   const { t, language } = useI18n();
   const queryClient = useQueryClient();
-  const openModelSettings = useAppStore.getState().openModelSettings;
+  const { openModelSettings, openUsageModal } = useAppStore.getState();
   const { selectedSourceIds, totalTokens, recommendedMode } = useScopeStore(
     useShallow((s) => ({
       selectedSourceIds: s.selectedSourceIds,
@@ -1068,6 +1068,7 @@ export function AskTab({ notebookId }: AskTabProps) {
         activeModel={activeModel}
         onSelectModel={setSelectedModel}
         onOpenModelSettings={() => openModelSettings('models')}
+        onOpenUsage={() => openUsageModal()}
         onSyncEmbeddings={handleSyncEmbeddings}
         onSend={handleSend}
         onAbort={abortStream}

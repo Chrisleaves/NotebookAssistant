@@ -153,7 +153,6 @@ export function AppSettingsModal() {
   const handleSave = () => {
     if (!draft) return;
     saveMutation.mutate({
-      workspace_root: draft.workspace_root.trim() || './local_workspace',
       theme: draft.theme,
       font_scale: draft.font_scale,
       font_family: draft.font_family,

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BarChart3,
   Check,
   ChevronDown,
   Send,
@@ -36,6 +37,7 @@ interface ChatComposerProps {
   activeModel?: ChatModelChoice | null;
   onSelectModel?: (choice: ChatModelChoice) => void;
   onOpenModelSettings?: () => void;
+  onOpenUsage?: () => void;
   onSyncEmbeddings: () => void;
   onSend: (query: string, options?: ChatSendOptions) => Promise<boolean>;
   onAbort: () => void;
@@ -47,6 +49,7 @@ export const ChatComposer = React.memo(function ChatComposer({
   activeModel = null,
   onSelectModel = () => {},
   onOpenModelSettings = () => {},
+  onOpenUsage,
   onSend,
   onAbort,
 }: ChatComposerProps) {
@@ -263,22 +266,40 @@ export const ChatComposer = React.memo(function ChatComposer({
             </div>
           </div>
 
-          {isStreaming ? (
-            <Button size="sm" variant="destructive" onClick={onAbort}>
-              <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              {t('ask.stop')}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              data-testid="ask-send-btn"
-              disabled={!draft.trim()}
-              onClick={() => void submitDraft()}
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden="true" />
-              {t('ask.send')}
-            </Button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenUsage && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="composer-usage-btn"
+                onClick={onOpenUsage}
+                aria-label={t('nav.usage')}
+                title={t('nav.usage')}
+                className="h-8 gap-1 px-2 text-[0.8rem] font-medium text-secondary-foreground hover:bg-muted/80 hover:text-foreground"
+              >
+                <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.7} aria-hidden="true" />
+                <span>{t('nav.usage')}</span>
+              </Button>
+            )}
+
+            {isStreaming ? (
+              <Button size="sm" variant="destructive" onClick={onAbort}>
+                <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                {t('ask.stop')}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                data-testid="ask-send-btn"
+                disabled={!draft.trim()}
+                onClick={() => void submitDraft()}
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('ask.send')}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </div>

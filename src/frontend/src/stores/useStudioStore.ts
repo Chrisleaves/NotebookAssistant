@@ -69,6 +69,13 @@ export interface MindmapStreamState {
   error?: string;
 }
 
+export interface MindmapViewState {
+  collapsedMap: Record<string, boolean>;
+  zoom: number;
+  pan: { x: number; y: number };
+  selectedNodeId: string | null;
+}
+
 export interface ActiveStudioJob {
   tabId: string;
   type: StudioArtifactType;
@@ -129,8 +136,10 @@ interface StudioState {
   deckStreams: Record<string, DeckStreamState>;
   cardsStreams: Record<string, CardsStreamState>;
   mindmapStreams: Record<string, MindmapStreamState>;
+  mindmapViewStates: Record<string, MindmapViewState>;
 
   setPreferredPptxTemplateId: (templateId: string | null) => void;
+  saveMindmapViewState: (key: string, viewState: MindmapViewState) => void;
   markArtifactUnseen: (artifactId: string) => void;
   markArtifactSeen: (artifactId: string) => void;
   startBackgroundJob: (job: ActiveStudioJob) => void;
@@ -224,8 +233,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   deckStreams: {},
   cardsStreams: {},
   mindmapStreams: {},
+  mindmapViewStates: {},
 
   setPreferredPptxTemplateId: (preferredPptxTemplateId) => set({ preferredPptxTemplateId }),
+  saveMindmapViewState: (key, viewState) =>
+    set((s) => ({
+      mindmapViewStates: {
+        ...s.mindmapViewStates,
+        [key]: viewState,
+      },
+    })),
 
   markArtifactUnseen: (artifactId) =>
     set((s) =>
@@ -924,6 +941,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       deckStreams: {},
       cardsStreams: {},
       mindmapStreams: {},
+      mindmapViewStates: {},
     });
   },
 }));

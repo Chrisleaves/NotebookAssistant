@@ -81,6 +81,7 @@ interface AppState {
   appSettingsInitialTab: AppSettingsTabKey;
   modelSettingsOpen: boolean;
   modelSettingsInitialTab: ModelSettingsTabKey;
+  usageModalOpen: boolean;
   onboardingGuideOpen: boolean;
   releaseNotesOpen: boolean;
   whatsNewCardOpen: boolean;
@@ -115,6 +116,8 @@ interface AppState {
   setAppSettingsOpen: (open: boolean) => void;
   openModelSettings: (tab?: ModelSettingsTabKey) => void;
   setModelSettingsOpen: (open: boolean) => void;
+  openUsageModal: () => void;
+  setUsageModalOpen: (open: boolean) => void;
   setOnboardingGuideOpen: (open: boolean) => void;
   setReleaseNotesOpen: (open: boolean) => void;
   setWhatsNewCardOpen: (open: boolean) => void;
@@ -201,6 +204,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   appSettingsInitialTab: 'general',
   modelSettingsOpen: false,
   modelSettingsInitialTab: 'models',
+  usageModalOpen: false,
   onboardingGuideOpen: false,
   releaseNotesOpen: false,
   whatsNewCardOpen: false,
@@ -399,10 +403,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       modelSettingsOpen: true,
       modelSettingsInitialTab: tab,
       appSettingsOpen: false,
+      usageModalOpen: false,
       apiKeyAlert: null,
     }),
 
   setModelSettingsOpen: (open) => set({ modelSettingsOpen: open }),
+  openUsageModal: () =>
+    set({
+      usageModalOpen: true,
+      appSettingsOpen: false,
+      modelSettingsOpen: false,
+    }),
+  setUsageModalOpen: (open) => set({ usageModalOpen: open }),
   setOnboardingGuideOpen: (open) => set({ onboardingGuideOpen: open }),
   setReleaseNotesOpen: (open) => set({ releaseNotesOpen: open }),
   setWhatsNewCardOpen: (open) => set({ whatsNewCardOpen: open }),

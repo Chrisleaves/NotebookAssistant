@@ -146,6 +146,13 @@ class ProviderGateway:
         if not model_name and isinstance(slot_cfg, dict):
             model_name = slot_cfg.get("model")
 
+        # Reasoning & Vision default seamlessly to the primary Chat slot when left unset
+        if (not provider_id or not model_name) and slot in {"reasoning", "vision"} and model_override is None:
+            chat_cfg = slots.get("chat")
+            if isinstance(chat_cfg, dict):
+                provider_id = provider_id or chat_cfg.get("provider_id")
+                model_name = model_name or chat_cfg.get("model")
+
         if not provider_id or not model_name:
             raise AppError(
                 ErrorCode.PROVIDER_NOT_CONFIGURED,

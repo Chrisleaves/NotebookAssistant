@@ -1,6 +1,6 @@
 [package]
 name = "notebook-assistant-shell"
-version = "1.0.2"
+version = "1.1.0"
 description = "NotebookAssistant Tauri 2.0 Desktop Shell"
 edition = "2021"
 

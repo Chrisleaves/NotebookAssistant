@@ -26,27 +26,36 @@ export interface NotebookCoverPreset {
 }
 
 export const NOTEBOOK_COVERS: readonly NotebookCoverPreset[] = [
-  { id: 'misty-sea', name: '雾海晨岚', url: '/covers/misty-sea.jpg' },
-  { id: 'snowy-pines', name: '远山松雪', url: '/covers/snowy-pines.jpg' },
-  { id: 'bamboo-stream', name: '竹影清溪', url: '/covers/bamboo-stream.jpg' },
-  { id: 'cloud-lake', name: '微光云湖', url: '/covers/cloud-lake.jpg' },
-  { id: 'dawn-meadow', name: '暖晨花原', url: '/covers/dawn-meadow.jpg' },
+  { id: 'china-guilin', name: '中国 · 桂林山水', url: '/covers/china-guilin.jpg' },
+  { id: 'usa-yosemite', name: '美国 · 优胜美地', url: '/covers/usa-yosemite.jpg' },
+  { id: 'japan-fuji', name: '日本 · 富士山樱', url: '/covers/japan-fuji.jpg' },
+  { id: 'switzerland-alps', name: '瑞士 · 阿尔卑斯', url: '/covers/switzerland-alps.jpg' },
+  { id: 'norway-fjord', name: '挪威 · 静谧峡湾', url: '/covers/norway-fjord.jpg' },
 ] as const;
+
+const LEGACY_COVER_URL_MAP: Record<string, string> = {
+  '/covers/misty-sea.jpg': '/covers/china-guilin.jpg',
+  '/covers/snowy-pines.jpg': '/covers/usa-yosemite.jpg',
+  '/covers/bamboo-stream.jpg': '/covers/japan-fuji.jpg',
+  '/covers/cloud-lake.jpg': '/covers/switzerland-alps.jpg',
+  '/covers/dawn-meadow.jpg': '/covers/norway-fjord.jpg',
+};
 
 export const DEFAULT_NOTEBOOK_COVER = NOTEBOOK_COVERS[0].url;
 
 export function isPresetNotebookCover(url?: string | null): boolean {
   if (!url) return false;
-  return NOTEBOOK_COVERS.some((item) => item.url === url);
+  const mapped = LEGACY_COVER_URL_MAP[url.trim()] ?? url.trim();
+  return NOTEBOOK_COVERS.some((item) => item.url === mapped);
 }
 
 /**
  * Resolves the cover image URL for a notebook card.
- * Existing notebooks created before scenic covers deterministically map to one of the 5 presets.
+ * Legacy preset URLs seamlessly map to the 5 HD world-landmark scenic covers.
  */
 export function resolveNotebookCover(coverImage?: string | null, seed?: string): string {
   const trimmed = coverImage?.trim();
-  if (trimmed) return trimmed;
+  if (trimmed) return LEGACY_COVER_URL_MAP[trimmed] ?? trimmed;
   if (!seed) return DEFAULT_NOTEBOOK_COVER;
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {

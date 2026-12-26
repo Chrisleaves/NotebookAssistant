@@ -160,32 +160,10 @@ describe('Phase 3A: Graph View, Custom PPTX Templates, and Embedding Slot UI', (
     });
   });
 
-  it('binds optional embedding slot, syncs notebook vectors, and reflects status in AskTab', async () => {
-    // First ensure OpenAI has an embedding model enabled in mock settings
-    const current = await mockAdapter.getSettings();
-    const updatedProviders = current.providers.map((p) =>
-      p.id === 'openai'
-        ? { ...p, models: [...p.models, 'text-embedding-3-large'] }
-        : p
-    );
-    await mockAdapter.updateSettings({
-      providers: updatedProviders.map(({ has_api_key: _h, masked_key: _m, ...rest }) => rest),
-    });
-
+  it('streamlines ModelSlotsTab to 3 task slots (chat/reasoning/vision) with chat fallback and zero embedding clutter', async () => {
     const qc = makeQueryClient();
 
-    // When embedding slot is null, AskTab renders zero embedding chip clutter
-    const askRender = render(
-      <QueryClientProvider client={qc}>
-        <AskTab notebookId="nb_01JF0A11" />
-      </QueryClientProvider>
-    );
-    await waitFor(() => {
-      expect(screen.queryByTestId('ask-embedding-sync-chip')).not.toBeInTheDocument();
-    });
-    askRender.unmount();
-
-    // Open ModelSettingsModal -> Slots tab -> bind embedding slot to OpenAI -> auto-picks text-embedding-3-large
+    // Open ModelSettingsModal -> Slots tab -> only 3 slots rendered, reasoning/vision can follow chat
     act(() => {
       useAppStore.getState().openModelSettings('slots');
     });
@@ -196,34 +174,21 @@ describe('Phase 3A: Graph View, Custom PPTX Templates, and Embedding Slot UI', (
       </QueryClientProvider>
     );
 
-    const embProviderSelect = (await screen.findByLabelText(
-      '可选向量槽位 (Embedding) 厂商'
-    )) as HTMLSelectElement;
-    fireEvent.change(embProviderSelect, { target: { value: 'openai' } });
+    expect(await screen.findByTestId('slot-card-chat')).toBeInTheDocument();
+    expect(screen.getByTestId('slot-card-reasoning')).toBeInTheDocument();
+    expect(screen.getByTestId('slot-card-vision')).toBeInTheDocument();
+    expect(screen.queryByTestId('slot-card-embedding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ask-embedding-sync-chip')).not.toBeInTheDocument();
 
-    const embModelSelect = screen.getByLabelText(
-      '可选向量槽位 (Embedding) 模型'
+    // Clear reasoning slot -> falls back to chat slot cleanly
+    const reasoningProviderSelect = screen.getByLabelText(
+      '深度推理槽位 (Reasoning) 厂商'
     ) as HTMLSelectElement;
-    expect(embModelSelect.value).toBe('text-embedding-3-large');
-
-    // Save slots -> activates embedding sync button & AskTab chip
+    fireEvent.change(reasoningProviderSelect, { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: /保存槽位路由/ }));
-    const syncBtn = await screen.findByTestId('slots-sync-embeddings-btn');
-    fireEvent.click(syncBtn);
 
     await waitFor(() => {
-      expect(screen.getByTestId('embedding-slot-panel').textContent).toContain('100%');
-    });
-
-    // AskTab now displays the lightweight hybrid semantic chip with 100% coverage
-    const chip = await screen.findByTestId('ask-embedding-sync-chip');
-    expect(chip.textContent).toContain('混合语义 100%');
-
-    // Unbind embedding slot -> chip disappears cleanly
-    fireEvent.change(embProviderSelect, { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: /保存槽位路由/ }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('ask-embedding-sync-chip')).not.toBeInTheDocument();
+      expect(screen.getByTestId('slot-card-reasoning').textContent).toContain('默认跟随主对话槽位');
     });
   });
 });

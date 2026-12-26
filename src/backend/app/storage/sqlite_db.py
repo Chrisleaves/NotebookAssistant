@@ -1694,6 +1694,33 @@ class NotebookDB:
             for r in rows
         ]
 
+    def query_usage_daily_since(self, since_iso: str) -> list[dict[str, Any]]:
+        if not self.db_path.exists():
+            return []
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day,
+                       task_type,
+                       SUM(prompt_tokens) AS prompt_tokens,
+                       SUM(completion_tokens) AS completion_tokens
+                FROM token_usage_logs
+                WHERE created_at >= ?
+                GROUP BY day, task_type
+                ORDER BY day ASC
+                """,
+                (since_iso,),
+            ).fetchall()
+        return [
+            {
+                "day": str(r["day"] or ""),
+                "task_type": str(r["task_type"] or "chat"),
+                "prompt_tokens": int(r["prompt_tokens"] or 0),
+                "completion_tokens": int(r["completion_tokens"] or 0),
+            }
+            for r in rows
+        ]
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------

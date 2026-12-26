@@ -66,7 +66,8 @@ describe('Split AppSettingsModal & ModelSettingsModal progressive wizard', () =>
     const modelModal = await screen.findByTestId('model-settings-modal');
     expect(within(modelModal).getByRole('tab', { name: /已建模型/ })).toBeInTheDocument();
     expect(within(modelModal).getByRole('tab', { name: /任务槽位/ })).toBeInTheDocument();
-    expect(within(modelModal).getByRole('tab', { name: /用量与费用/ })).toBeInTheDocument();
+    expect(within(modelModal).queryByRole('tab', { name: /用量与费用/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('topbar-usage-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('app-settings-modal')).not.toBeInTheDocument();
   });
 

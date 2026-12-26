@@ -168,25 +168,17 @@ export function ModelConfigEditorStep({
       setRawCount(res.raw_count);
       setFetchedOnce(true);
 
-      const chatAndReasoning = res.models
-        .filter((m) => isConversationalCategory(m.category))
-        .map((m) => m.id);
-      const recommended =
-        chatAndReasoning.length > 0 ? chatAndReasoning : res.models.map((m) => m.id);
-
-      if (recommended.length > 0) {
-        setEnabledModels(recommended);
-        setSelectedTestModel((prev) =>
-          prev && res.models.some((m) => m.id === prev) ? prev : recommended[0]
-        );
-      }
+      // Keep model selection strictly user-driven: never auto-check fetched models
+      setSelectedTestModel((prev) =>
+        prev && res.models.some((m) => m.id === prev)
+          ? prev
+          : enabledModels[0] || res.models[0]?.id || ''
+      );
 
       pushToast(
         `已拉取 ${res.models.length} 个可用模型`,
         'success',
-        chatAndReasoning.length > 0
-          ? `默认勾选 ${chatAndReasoning.length} 个对话/推理模型，可在下方自由调整`
-          : '请在下方勾选常用模型并选择测试模型'
+        '请在下方按需勾选要启用的模型，或点击「全选」快速勾选'
       );
     } catch (err) {
       const msg = (err as Error).message;
@@ -208,15 +200,6 @@ export function ModelConfigEditorStep({
       }
       return next;
     });
-  };
-
-  const handleSelectAllChat = () => {
-    const chatIds = fetchedModels
-      .filter((m) => isConversationalCategory(m.category))
-      .map((m) => m.id);
-    if (chatIds.length === 0) return;
-    setEnabledModels((prev) => Array.from(new Set([...chatIds, ...prev])));
-    setSelectedTestModel((prev) => prev || chatIds[0]);
   };
 
   const handleAddManualModel = () => {
@@ -410,7 +393,7 @@ export function ModelConfigEditorStep({
               htmlFor="model-config-api-key"
               className="mb-1 block text-[12px] font-medium text-secondary-foreground"
             >
-              API Key（保存时安全写入 Windows 凭据管理器，永不明文回显）
+              API Key
             </label>
             <div className="flex flex-wrap gap-1.5 sm:flex-nowrap">
               <Input
@@ -552,8 +535,29 @@ export function ModelConfigEditorStep({
                     {nonChatCount > 0 ? `（含 ${nonChatCount} 个非对话）` : ''}
                   </span>
                 </label>
-                <Button size="xs" variant="ghost" onClick={handleSelectAllChat}>
-                  全选对话
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  data-testid="select-all-fetched-models-btn"
+                  onClick={() => {
+                    const visibleIds = visibleFetched.map((m) => m.id);
+                    const allChecked =
+                      visibleIds.length > 0 &&
+                      visibleIds.every((id) => enabledModels.includes(id));
+                    if (allChecked) {
+                      setEnabledModels((prev) => prev.filter((id) => !visibleIds.includes(id)));
+                    } else {
+                      setEnabledModels((prev) => Array.from(new Set([...prev, ...visibleIds])));
+                      if (!selectedTestModel && visibleIds[0]) {
+                        setSelectedTestModel(visibleIds[0]);
+                      }
+                    }
+                  }}
+                >
+                  {visibleFetched.length > 0 &&
+                  visibleFetched.every((m) => enabledModels.includes(m.id))
+                    ? '取消全选'
+                    : '全选'}
                 </Button>
               </div>
             </div>
@@ -624,11 +628,7 @@ export function ModelConfigEditorStep({
         <div className="flex items-center gap-1.5 pt-0.5">
           <Input
             aria-label="手动添加自定义模型 ID"
-            placeholder={
-              template.manualModelHint
-                ? `手动输入模型 ID（${template.manualModelHint}）`
-                : '手动输入自定义模型 ID 兜底'
-            }
+            placeholder="手动输入模型 ID"
             value={manualModelInput}
             onChange={(e) => setManualModelInput(e.target.value)}
             onKeyDown={(e) => {

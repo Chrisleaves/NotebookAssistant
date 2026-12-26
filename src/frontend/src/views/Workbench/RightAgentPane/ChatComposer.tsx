@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
-  Database,
-  Loader2,
   Send,
   Settings2,
   Square,
@@ -12,9 +10,8 @@ import type { NotebookTreeResponse } from '@/api/types';
 import type { ChatModelChoice } from '@/stores/useChatStore';
 import { inferVendorKey } from '@/components/ModelSettingsModal/providerTemplates';
 import { VendorBrandLogo } from '@/components/ModelSettingsModal/VendorBrandLogo';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { cn, formatTokenCount } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n';
 
 export interface ChatSendOptions {
@@ -45,17 +42,11 @@ interface ChatComposerProps {
 }
 
 export const ChatComposer = React.memo(function ChatComposer({
-  selectedCount,
-  totalTokens,
-  recommendedMode,
-  embeddingStatus,
-  syncingEmbeddings,
   isStreaming,
   modelGroups = [],
   activeModel = null,
   onSelectModel = () => {},
   onOpenModelSettings = () => {},
-  onSyncEmbeddings,
   onSend,
   onAbort,
 }: ChatComposerProps) {
@@ -119,43 +110,7 @@ export const ChatComposer = React.memo(function ChatComposer({
   };
 
   return (
-    <div className="shrink-0 border-t border-border bg-elevated/95 p-3 space-y-2.5">
-      {/* Transparent Grounding Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-canvas/85 px-3 py-2 text-[0.8rem]">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="whitespace-nowrap text-secondary-foreground tabular-nums">
-            {t('ask.scopeSummary', { count: selectedCount, tokens: formatTokenCount(totalTokens) })}
-          </span>
-          <Badge
-            variant={recommendedMode === 'zero_loss' ? 'zeroloss' : 'hybrid'}
-            className="whitespace-nowrap"
-          >
-            {recommendedMode === 'zero_loss'
-              ? t('ask.modeZeroLoss')
-              : embeddingStatus?.enabled
-                ? t('ask.modeHybridVector')
-                : t('ask.modeHybridFts')}
-          </Badge>
-          {embeddingStatus?.enabled && (
-            <button
-              type="button"
-              data-testid="ask-embedding-sync-chip"
-              disabled={syncingEmbeddings}
-              onClick={onSyncEmbeddings}
-              title={`已启用云端语义向量 (${embeddingStatus.model_id})：${embeddingStatus.embedded_units}/${embeddingStatus.total_units} 单元，点击补建当前本向量索引`}
-              className="inline-flex items-center gap-1 rounded-md border border-grounding-zeroloss-border bg-grounding-zeroloss-bg px-2 py-0.5 text-[12px] font-medium text-grounding-zeroloss hover:opacity-85 transition-opacity cursor-pointer whitespace-nowrap disabled:opacity-60"
-            >
-              {syncingEmbeddings ? (
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              ) : (
-                <Database className="h-3 w-3" aria-hidden="true" />
-              )}
-              <span>混合语义 {Math.round(embeddingStatus.coverage * 100)}%</span>
-            </button>
-          )}
-        </div>
-      </div>
-
+    <div className="shrink-0 border-t border-border bg-elevated/95 p-3">
       {/* Isolated Input Box (Zero Parent Re-renders while Typing) */}
       <div className="relative rounded-xl border border-border bg-canvas shadow-subtle transition-colors focus-within:border-accent focus-within:ring-1 focus-within:ring-accent">
         <textarea

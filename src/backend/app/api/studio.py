@@ -105,7 +105,7 @@ class CardsGenerateRequest(BaseModel):
     mode: str = "flashcard"
     title: str = ""
     focus: str = ""
-    count: int = 12
+    count: int | None = None
     question_types: list[str] | None = None
     source_ids: list[str] | None = None
 
@@ -684,7 +684,7 @@ async def stream_generate_cards(
                 mode=mode_clean,
                 title=payload.title,
                 focus=payload.focus,
-                count=payload.count,
+                count=payload.count if payload.count is not None else 12,
                 question_types=payload.question_types,
                 source_ids=source_ids,
                 zero_loss_token_limit=limit,

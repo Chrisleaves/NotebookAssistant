@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { BarChart3, Cpu, KeyRound, Layers, Loader2 } from 'lucide-react';
+import { Cpu, KeyRound, Layers, Loader2 } from 'lucide-react';
 import {
   deleteProviderSecret,
   fetchSettings,
@@ -29,7 +29,6 @@ import {
   type SaveModelConfigPayload,
 } from '@/components/ModelSettingsModal/ModelConfigEditorStep';
 import { ModelSlotsTab } from '@/components/ModelSettingsModal/ModelSlotsTab';
-import { UsageSummaryTab } from '@/components/ModelSettingsModal/UsageSummaryTab';
 import {
   allocateNewProviderConfig,
   cleanupSlotsAfterProviderDelete,
@@ -74,7 +73,7 @@ export function ModelSettingsModal() {
 
   useEffect(() => {
     if (modelSettingsOpen) {
-      setActiveTab(modelSettingsInitialTab);
+      setActiveTab(modelSettingsInitialTab === 'slots' ? 'slots' : 'models');
       setViewState({ mode: 'list' });
       setSlotsDirty(false);
     }
@@ -305,10 +304,6 @@ export function ModelSettingsModal() {
                 <Layers className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
                 {t('aiSettings.tabSlots')}
               </TabsTrigger>
-              <TabsTrigger value="usage">
-                <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
-                {t('aiSettings.tabUsage')}
-              </TabsTrigger>
             </TabsList>
           </div>
 
@@ -394,23 +389,12 @@ export function ModelSettingsModal() {
                     }}
                   />
                 </TabsContent>
-
-                <TabsContent value="usage" className="mt-0">
-                  <UsageSummaryTab
-                    enabled={modelSettingsOpen && activeTab === 'usage'}
-                    activeNotebookId={activeNotebookId}
-                    providers={settings.providers}
-                  />
-                </TabsContent>
               </>
             )}
           </AnimatedModalBody>
         </Tabs>
 
-        <div className="flex items-center justify-between border-t border-border bg-sidebar/40 px-5 py-2.5">
-          <span className="text-[12px] text-muted-foreground">
-            {t('aiSettings.footerHint')}
-          </span>
+        <div className="flex items-center justify-end border-t border-border bg-sidebar/40 px-5 py-2.5">
           <Button variant="ghost" size="sm" onClick={() => setModelSettingsOpen(false)}>
             {t('common.close')}
           </Button>

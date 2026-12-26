@@ -7,12 +7,10 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Hand,
   ListTree,
   Loader2,
-  Maximize2,
   StickyNote,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import { fetchSourcePreview } from '@/api/endpoints/tree';
 import { buildAuthorizedUrl } from '@/api/client';
@@ -342,8 +340,16 @@ export function PdfCitationViewer({
   const isPptxMode = mode === 'pptx';
   const targetCitation = useWorkbenchStore((s) => s.targetCitation);
 
-  const [zoomMode, setZoomMode] = useState<'fit-width' | 'manual'>('fit-width');
+  const [zoomMode, setZoomMode] = useState<'fit-width' | 'free'>('fit-width');
   const [manualScale, setManualScale] = useState(1.0);
+  const [isFreeDragging, setIsFreeDragging] = useState(false);
+  const freeDragRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const effectiveScaleRef = useRef(1.0);
   const [basePageSize, setBasePageSize] = useState(() =>
     isPptxMode ? { width: 960, height: 540 } : { width: 595, height: 842 }
   );
@@ -487,6 +493,37 @@ export function PdfCitationViewer({
   }, [debouncedViewportWidth, basePageSize.width]);
 
   const effectiveScale = zoomMode === 'fit-width' ? fitScale : manualScale;
+  effectiveScaleRef.current = effectiveScale;
+
+  // In Free Operation Mode: mouse wheel zooms smoothly around cursor; in Fit-Width mode: wheel scrolls pages naturally
+  useEffect(() => {
+    const el = scrollViewportRef.current;
+    if (!el || zoomMode !== 'free') return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const curScale = effectiveScaleRef.current;
+      const factor = e.deltaY > 0 ? 0.9 : 1.12;
+      const nextScale = Number(Math.min(3.0, Math.max(0.4, curScale * factor)).toFixed(3));
+      if (nextScale === curScale) return;
+
+      const rect = el.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      const offsetY = e.clientY - rect.top;
+      const ratio = nextScale / curScale;
+      const nextScrollLeft = Math.max(0, (el.scrollLeft + offsetX) * ratio - offsetX);
+      const nextScrollTop = Math.max(0, (el.scrollTop + offsetY) * ratio - offsetY);
+
+      setManualScale(nextScale);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          el.scrollLeft = nextScrollLeft;
+          el.scrollTop = nextScrollTop;
+        });
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomMode, scrollViewportRef]);
 
   // IntersectionObserver for page virtualization (only renders visible pages ± VIRTUAL_BUFFER_PAGES)
   useEffect(() => {
@@ -745,11 +782,15 @@ export function PdfCitationViewer({
   const currentSlideNo = visiblePages[0] ?? pinnedPage ?? 1;
   const currentSlideNotes = slideNotesByPage.get(currentSlideNo) ?? [];
 
-  const handleStepZoom = (delta: number) => {
-    const base = effectiveScale;
-    const next = Math.min(2.2, Math.max(0.4, Number((base + delta).toFixed(2))));
-    setManualScale(next);
-    setZoomMode('manual');
+  const handleToggleFreeMode = () => {
+    if (zoomMode === 'free') {
+      setZoomMode('fit-width');
+      setIsFreeDragging(false);
+      freeDragRef.current = null;
+    } else {
+      setManualScale(fitScale);
+      setZoomMode('free');
+    }
   };
 
   return (
@@ -805,37 +846,27 @@ export function PdfCitationViewer({
             </Button>
             <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
             <Button
-              variant={zoomMode === 'fit-width' ? 'secondary' : 'ghost'}
+              variant={zoomMode === 'free' ? 'secondary' : 'ghost'}
               size="xs"
-              data-testid="pdf-fit-width-btn"
-              aria-pressed={zoomMode === 'fit-width'}
-              title={t('pdf.fitWidth')}
-              onClick={() => setZoomMode('fit-width')}
+              data-testid="pdf-free-mode-btn"
+              aria-pressed={zoomMode === 'free'}
+              title={t('pdf.freeModeHint')}
+              onClick={handleToggleFreeMode}
+              className={cn(
+                zoomMode === 'free' &&
+                  'border border-accent/40 bg-accent-soft text-accent hover:bg-accent-soft'
+              )}
             >
-              <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">{t('pdf.fitWidth')}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="缩小"
-              onClick={() => handleStepZoom(-0.15)}
-            >
-              <ZoomOut className="h-4 w-4" aria-hidden="true" />
-            </Button>
-            <span
-              data-testid="pdf-zoom-percent"
-              className="w-12 text-center font-mono text-[12.5px] text-secondary-foreground tabular-nums"
-            >
-              {Math.round(effectiveScale * 100)}%
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="放大"
-              onClick={() => handleStepZoom(0.15)}
-            >
-              <ZoomIn className="h-4 w-4" aria-hidden="true" />
+              <Hand className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('pdf.freeMode')}</span>
+              {zoomMode === 'free' && (
+                <span
+                  data-testid="pdf-zoom-percent"
+                  className="ml-0.5 font-mono text-[11.5px] tabular-nums opacity-85"
+                >
+                  {Math.round(effectiveScale * 100)}%
+                </span>
+              )}
             </Button>
           </div>
         </div>
@@ -998,7 +1029,42 @@ export function PdfCitationViewer({
           <div
             ref={scrollViewportRef}
             data-testid="pdf-scroll-container"
-            className="min-w-0 flex-1 overflow-auto px-3 py-5 sm:px-5"
+            data-free-mode={zoomMode === 'free' ? 'true' : 'false'}
+            onMouseDown={(e) => {
+              if (zoomMode !== 'free' || e.button !== 0) return;
+              const el = scrollViewportRef.current;
+              if (!el) return;
+              e.preventDefault();
+              setIsFreeDragging(true);
+              freeDragRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                scrollLeft: el.scrollLeft,
+                scrollTop: el.scrollTop,
+              };
+            }}
+            onMouseMove={(e) => {
+              if (!freeDragRef.current) return;
+              const el = scrollViewportRef.current;
+              if (!el) return;
+              const dx = e.clientX - freeDragRef.current.startX;
+              const dy = e.clientY - freeDragRef.current.startY;
+              el.scrollLeft = freeDragRef.current.scrollLeft - dx;
+              el.scrollTop = freeDragRef.current.scrollTop - dy;
+            }}
+            onMouseUp={() => {
+              freeDragRef.current = null;
+              setIsFreeDragging(false);
+            }}
+            onMouseLeave={() => {
+              freeDragRef.current = null;
+              setIsFreeDragging(false);
+            }}
+            className={cn(
+              'min-w-0 flex-1 overflow-auto px-3 py-5 sm:px-5',
+              zoomMode === 'free' &&
+                (isFreeDragging ? 'cursor-grabbing select-none' : 'cursor-grab select-none')
+            )}
           >
             {!previewOverride && previewQuery.isError && !preview ? (
               <div className="mx-auto max-w-md rounded-2xl border border-border bg-elevated p-6 text-center space-y-3 shadow-card">

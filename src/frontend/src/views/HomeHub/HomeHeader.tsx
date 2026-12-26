@@ -1,4 +1,4 @@
-import { Moon, Settings, Sun } from 'lucide-react';
+import { BarChart3, Moon, Settings, Sun } from 'lucide-react';
 import { useAppStore } from '@/stores/useAppStore';
 import { useI18n } from '@/i18n';
 import { AiCatSettingsIcon } from '@/components/AiCatSettingsIcon';
@@ -16,7 +16,7 @@ interface HomeHeaderProps {
 export function HomeHeader(_props: HomeHeaderProps) {
   const { t } = useI18n();
   const theme = useAppStore((s) => s.theme);
-  const { setTheme, openAppSettings, openModelSettings } = useAppStore.getState();
+  const { setTheme, openAppSettings, openModelSettings, openUsageModal } = useAppStore.getState();
 
   const toggleQuickTheme = () => {
     setTheme(theme === 'dark' ? 'light' : 'dark');
@@ -72,9 +72,22 @@ export function HomeHeader(_props: HomeHeaderProps) {
         />
       </div>
 
-      {/* Right: Update Capsule (when available/downloading/ready) | AI设置(图标+文字) | Desktop Rounded Window Controls */}
+      {/* Right: Update Capsule (when available/downloading/ready) | 用量 | AI设置 | Desktop Rounded Window Controls */}
       <div className="flex shrink-0 items-center gap-1.5 justify-self-end" data-tauri-drag-region>
         <UpdateCapsule />
+
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="topbar-usage-btn"
+          onClick={() => openUsageModal()}
+          aria-label={t('nav.usage')}
+          title={t('nav.usage')}
+          className="h-8 gap-1.5 px-2.5 text-[0.86rem] font-medium text-secondary-foreground hover:text-foreground"
+        >
+          <BarChart3 className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+          <span className="whitespace-nowrap">{t('nav.usage')}</span>
+        </Button>
 
         <Button
           variant="ghost"

@@ -81,9 +81,10 @@ MINDMAP_SYSTEM_PROMPT = """你是严谨的知识图谱与思维导图构建专�
   }
 }
 铁律：
-1. 节点标签简明准确（建议 ≤ 28 字），按因果/包含/对比关系提炼归纳，层次控制在 2~4 层，避免直接摘抄冗长原句；
-2. 每个关键事实分支与叶节点必须标注合法原文页级锚点（如 S1-P1 / S1-SL5），严禁编造不存在的锚点或数据；
-3. 只输出合法 JSON 对象，不附加额外解释。"""
+1. 根据来源文档的实际知识结构与章节逻辑，自主规划合理的一级主分支数量（通常 3~7 个）及 2~4 层子分支，既完整覆盖核心概念与公式关系，又不空洞凑数；
+2. 节点标签简明准确（建议 ≤ 28 字），按因果/包含/对比关系提炼归纳，避免直接摘抄冗长原句；
+3. 每个关键事实分支与叶节点必须标注合法原文页级锚点（如 S1-P1 / S1-SL5），严禁编造不存在的锚点或数据；
+4. 只输出合法 JSON 对象，不附加额外解释。"""
 
 QUIZ_SYSTEM_PROMPT = """你是严谨的 AI 出题与评测专家，必须严格基于限定来源原文设计高质量自测题集 JSON，覆盖「单选题（single_choice）」「多选题（multiple_choice）」「填空题（fill_blank）」三种题型。
 严格输出如下 JSON 结构：
@@ -393,12 +394,17 @@ async def generate_cards_or_mindmap_stream(
         if mode_clean == "quiz"
         else ""
     )
+    scale_line = (
+        "分支规划：请依据所选来源原文的知识结构与逻辑脉络，自主规划最合适的一级主分支数量与多级子分支，无需机械固定分支数。\n\n"
+        if mode_clean == "mindmap"
+        else f"目标数量：{safe_count}\n\n"
+    )
     user_prompt = (
         f"产物标题：{artifact_title}\n"
         f"{focus_line}"
         f"{quiz_types_line}"
         f"模式说明：{mode_guidance}\n"
-        f"目标数量/主分支规模：{safe_count}\n\n"
+        f"{scale_line}"
         f"{packed.context_text}\n\n"
         f"请严格基于上述来源原文"
         f"{'并优先聚焦侧重内容方向，' if focus_text else ''}"

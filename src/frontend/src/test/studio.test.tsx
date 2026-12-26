@@ -39,7 +39,7 @@ import { CardsWall } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/Cards
 import { MindmapView } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/MindmapView';
 import { AskTab } from '@/views/Workbench/RightAgentPane/AskTab';
 import { VisionConfirmDialog } from '@/views/Workbench/LeftTreePane/VisionConfirmDialog';
-import { ModelSettingsModal } from '@/components/ModelSettingsModal/ModelSettingsModal';
+import { UsageModal } from '@/components/UsageModal';
 
 function makeQueryClient() {
   return new QueryClient({
@@ -521,11 +521,13 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
     );
   });
 
-  it('displays /usage/summary stats tab in ModelSettingsModal with day range switching', async () => {
-    useAppStore.getState().openModelSettings('usage');
+  it('displays standalone UsageModal with day range switching, daily Chat/Studio chart, and zero USD cost', async () => {
+    act(() => {
+      useAppStore.getState().openUsageModal();
+    });
     render(
       <QueryClientProvider client={makeQueryClient()}>
-        <ModelSettingsModal />
+        <UsageModal />
       </QueryClientProvider>
     );
 
@@ -533,16 +535,19 @@ describe('Phase 2 Studio Canvases & Enhanced Interactions UI', () => {
       expect(screen.getByTestId('settings-usage-panel')).toBeInTheDocument();
     });
     await waitFor(() => {
-      expect(screen.getByText('按模型厂商消耗分布（降序）')).toBeInTheDocument();
+      expect(screen.getByTestId('usage-daily-chart')).toBeInTheDocument();
     });
+    expect(screen.getByText('按模型厂商消耗分布（降序）')).toBeInTheDocument();
     expect(screen.getAllByText('DeepSeek').length).toBeGreaterThanOrEqual(2);
 
     fireEvent.click(screen.getByRole('button', { name: '近 7 天' }));
     await waitFor(() => {
-      expect(screen.getByText('预估总费用')).toBeInTheDocument();
+      expect(screen.getByTestId('usage-chat-tokens')).toBeInTheDocument();
+      expect(screen.getByTestId('usage-studio-tokens')).toBeInTheDocument();
     });
+    expect(screen.queryByText(/预估总费用|预估费用|USD/)).not.toBeInTheDocument();
     act(() => {
-      useAppStore.getState().setModelSettingsOpen(false);
+      useAppStore.getState().setUsageModalOpen(false);
     });
   });
 

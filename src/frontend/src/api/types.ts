@@ -194,11 +194,29 @@ export interface UsageByProvider {
   estimated_cost_usd: number;
 }
 
+export interface DailyUsagePoint {
+  date: string;
+  chat_prompt_tokens: number;
+  chat_completion_tokens: number;
+  chat_tokens: number;
+  studio_prompt_tokens: number;
+  studio_completion_tokens: number;
+  studio_tokens: number;
+  total_tokens: number;
+}
+
 export interface UsageSummary {
   total_prompt_tokens: number;
   total_completion_tokens: number;
   estimated_cost_usd: number;
+  chat_prompt_tokens?: number;
+  chat_completion_tokens?: number;
+  chat_tokens?: number;
+  studio_prompt_tokens?: number;
+  studio_completion_tokens?: number;
+  studio_tokens?: number;
   by_provider: UsageByProvider[];
+  daily?: DailyUsagePoint[];
 }
 
 // --- 3.2 Notebook Home Hub ---
@@ -930,7 +948,7 @@ export interface CardsGenerateRequest {
   mode: CardsMode;
   title: string;
   focus?: string;
-  count: number;
+  count?: number;
   question_types?: QuizQuestionType[];
   source_ids: string[];
 }

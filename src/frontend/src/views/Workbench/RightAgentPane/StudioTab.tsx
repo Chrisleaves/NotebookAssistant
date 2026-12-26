@@ -383,16 +383,19 @@ export function StudioTab({ notebookId }: StudioTabProps) {
       return;
     }
     const meta = CARDS_MODAL_META[mode];
-    const minCount = mode === 'mindmap' ? 2 : 1;
-    const { value: countVal, error } = parseValidatedRange(
-      cardsCountText,
-      minCount,
-      20,
-      meta.countLabel
-    );
-    if (error || countVal === null) {
-      setCardsCountError(error);
-      return;
+    let countVal: number | undefined;
+    if (mode !== 'mindmap') {
+      const { value: parsedCount, error } = parseValidatedRange(
+        cardsCountText,
+        1,
+        20,
+        meta.countLabel
+      );
+      if (error || parsedCount === null) {
+        setCardsCountError(error);
+        return;
+      }
+      countVal = parsedCount;
     }
     setCardsCountError(null);
     if (mode === 'quiz' && quizQuestionTypes.length === 0) {
@@ -430,7 +433,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
         tabId,
         title: cleanTitle,
         sourceIds: chosenSources,
-        expectedCount: countVal,
+        expectedCount: 6,
         controller,
       });
       setOpenModal(null);
@@ -442,7 +445,6 @@ export function StudioTab({ notebookId }: StudioTabProps) {
             mode: 'mindmap',
             title: cleanTitle,
             focus: focusText,
-            count: countVal,
             source_ids: chosenSources,
           },
           (evt) => {
@@ -491,13 +493,14 @@ export function StudioTab({ notebookId }: StudioTabProps) {
 
     // Concept Card / Quiz
     const targetMode: CardsMode = mode;
+    const resolvedCount = countVal ?? 6;
     const tabId = `bg_cards_${Date.now()}`;
     startCardsStream({
       tabId,
       title: cleanTitle,
       mode: targetMode,
       sourceIds: chosenSources,
-      expectedCount: countVal,
+      expectedCount: resolvedCount,
       controller,
     });
     setOpenModal(null);
@@ -509,7 +512,7 @@ export function StudioTab({ notebookId }: StudioTabProps) {
           mode: targetMode,
           title: cleanTitle,
           focus: focusText,
-          count: countVal,
+          count: resolvedCount,
           question_types: targetMode === 'quiz' ? [...quizQuestionTypes] : undefined,
           source_ids: chosenSources,
         },
@@ -886,8 +889,8 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3.5 text-[13.5px]">
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2">
+                <div className={cn('grid gap-2.5', directMode === 'mindmap' ? 'grid-cols-1' : 'grid-cols-3')}>
+                  <div className={directMode === 'mindmap' ? 'col-span-1' : 'col-span-2'}>
                     <label
                       htmlFor="studio-cards-title"
                       className="mb-1.5 block font-medium text-foreground"
@@ -919,48 +922,49 @@ export function StudioTab({ notebookId }: StudioTabProps) {
                       )}
                     />
                   </div>
-                  <div>
-                    <label
-                      htmlFor="studio-cards-count"
-                      className="mb-1.5 block font-medium text-foreground"
-                    >
-                      {localizedCountLabel}{' '}
-                      <span className="text-destructive" aria-hidden="true">
-                        *
-                      </span>
-                    </label>
-                    <Input
-                      id="studio-cards-count"
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      value={cardsCountText}
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        if (/^\d*$/.test(next)) {
-                          setCardsCountText(next);
-                          setCardsCountError(null);
-                        }
-                      }}
-                      onBlur={() => {
-                        if (!directMode) return;
-                        const minCount = directMode === 'mindmap' ? 2 : 1;
-                        const { error } = parseValidatedRange(
-                          cardsCountText,
-                          minCount,
-                          20,
-                          localizedCountLabel
-                        );
-                        setCardsCountError(error);
-                      }}
-                      placeholder={directMode === 'mindmap' ? '2–20' : '1–20'}
-                      aria-invalid={Boolean(cardsCountError)}
-                      className={cn(
-                        'font-mono tabular-nums',
-                        cardsCountError && 'border-destructive focus-visible:ring-destructive'
-                      )}
-                    />
-                  </div>
+                  {directMode !== 'mindmap' && (
+                    <div>
+                      <label
+                        htmlFor="studio-cards-count"
+                        className="mb-1.5 block font-medium text-foreground"
+                      >
+                        {localizedCountLabel}{' '}
+                        <span className="text-destructive" aria-hidden="true">
+                          *
+                        </span>
+                      </label>
+                      <Input
+                        id="studio-cards-count"
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={cardsCountText}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          if (/^\d*$/.test(next)) {
+                            setCardsCountText(next);
+                            setCardsCountError(null);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (!directMode) return;
+                          const { error } = parseValidatedRange(
+                            cardsCountText,
+                            1,
+                            20,
+                            localizedCountLabel
+                          );
+                          setCardsCountError(error);
+                        }}
+                        placeholder="1–20"
+                        aria-invalid={Boolean(cardsCountError)}
+                        className={cn(
+                          'font-mono tabular-nums',
+                          cardsCountError && 'border-destructive focus-visible:ring-destructive'
+                        )}
+                      />
+                    </div>
+                  )}
                 </div>
                 {cardsTitleError && (
                   <p role="alert" className="text-[12px] text-destructive">

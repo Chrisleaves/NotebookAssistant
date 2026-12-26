@@ -190,8 +190,8 @@ export function NotebookCard({
               className={cn(
                 'pointer-events-none absolute inset-0 bg-gradient-to-b',
                 isCustomCover
-                  ? 'from-white/48 via-white/60 to-white/86 dark:from-[#162027]/55 dark:via-[#1B2831]/72 dark:to-[#1C2831]/92'
-                  : 'from-white/18 via-white/32 to-white/76 dark:from-[#162027]/45 dark:via-[#1B2831]/62 dark:to-[#1C2831]/88'
+                  ? 'from-white/52 via-white/64 to-white/88 dark:from-[#161a1f]/58 dark:via-[#161a1f]/74 dark:to-[#161a1f]/92'
+                  : 'from-white/36 via-white/52 to-white/86 dark:from-[#161a1f]/52 dark:via-[#161a1f]/68 dark:to-[#161a1f]/90'
               )}
             />
 

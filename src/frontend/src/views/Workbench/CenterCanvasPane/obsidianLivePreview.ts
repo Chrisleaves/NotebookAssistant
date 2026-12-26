@@ -8,6 +8,7 @@ import {
   WidgetType,
 } from '@codemirror/view';
 import { fetchNoteAssetObjectUrl } from '@/api/endpoints/tree';
+import { renderKatexHtml } from '@/lib/math';
 
 export interface LivePreviewContext {
   notebookId: string;
@@ -255,6 +256,28 @@ class NoteImageWidget extends WidgetType {
 
   ignoreEvent(): boolean {
     return true;
+  }
+}
+
+class KatexMathWidget extends WidgetType {
+  constructor(
+    readonly tex: string,
+    readonly displayMode: boolean
+  ) {
+    super();
+  }
+
+  eq(other: KatexMathWidget): boolean {
+    return other.tex === this.tex && other.displayMode === this.displayMode;
+  }
+
+  toDOM(): HTMLElement {
+    const el = document.createElement(this.displayMode ? 'div' : 'span');
+    el.className = this.displayMode
+      ? 'cm-lp-math-block my-2 overflow-x-auto text-center'
+      : 'cm-lp-math-inline inline-block align-baseline';
+    el.innerHTML = renderKatexHtml(this.tex, this.displayMode);
+    return el;
   }
 }
 
@@ -570,6 +593,26 @@ function buildLivePreviewDecorations(view: EditorView, ctx: LivePreviewContext):
         if (!isRangeTouched(selection, start, end)) {
           addReplace(start, start + 1);
           addReplace(end - 1, end);
+        }
+      }
+
+      // Inline & single-line display LaTeX math: $$...$$ or $...$
+      const MATH_RE = /\$\$([^\n]+?)\$\$|\$([^\n$]+?)\$/g;
+      while ((m = MATH_RE.exec(text)) !== null) {
+        const start = line.from + m.index;
+        const end = start + m[0].length;
+        if (overlapsReplaced(start, end)) continue;
+        const isDisplay = m[1] !== undefined;
+        const tex = (isDisplay ? m[1] : m[2] || '').trim();
+        if (!tex || (!isDisplay && /^\d+([.,]\d+)?$/.test(tex))) continue;
+        if (!isRangeTouched(selection, start, end)) {
+          addReplace(
+            start,
+            end,
+            Decoration.replace({
+              widget: new KatexMathWidget(tex, isDisplay),
+            })
+          );
         }
       }
 

@@ -1,14 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Database, Loader2, Plus, RefreshCw, Save, Sparkles } from 'lucide-react';
-import { fetchNotebookTree, syncNotebookEmbeddings } from '@/api/endpoints/tree';
+import { Loader2, Plus, Save } from 'lucide-react';
 import type { ModelSlots, ProviderConfig } from '@/api/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { pushToast } from '@/components/ui/toast';
-import {
-  isLikelyEmbeddingModel,
-  SLOT_META,
-} from '@/components/ModelSettingsModal/providerTemplates';
+import { SLOT_META } from '@/components/ModelSettingsModal/providerTemplates';
 import { useI18n } from '@/i18n';
 
 interface ModelSlotsTabProps {
@@ -23,11 +17,11 @@ interface ModelSlotsTabProps {
   onJumpToCreateModel: () => void;
 }
 
+const VISIBLE_SLOT_KEYS = new Set<keyof ModelSlots>(['chat', 'reasoning', 'vision']);
+
 export function ModelSlotsTab({
   configuredProviders,
   slots,
-  savedEmbeddingSlot,
-  activeNotebookId,
   dirty,
   saving,
   onChangeSlots,
@@ -35,35 +29,7 @@ export function ModelSlotsTab({
   onJumpToCreateModel,
 }: ModelSlotsTabProps) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
 
-  const treeStatusQuery = useQuery({
-    queryKey: ['tree', activeNotebookId],
-    queryFn: () => fetchNotebookTree(activeNotebookId!),
-    enabled: Boolean(activeNotebookId && savedEmbeddingSlot?.provider_id),
-  });
-
-  const syncMutation = useMutation({
-    mutationFn: (force: boolean) => {
-      if (!activeNotebookId) throw new Error('请先进入任意笔记本后再同步向量索引');
-      return syncNotebookEmbeddings(activeNotebookId, { force });
-    },
-    onSuccess: (res, force) => {
-      if (activeNotebookId) {
-        void queryClient.invalidateQueries({ queryKey: ['tree', activeNotebookId] });
-        void queryClient.invalidateQueries({ queryKey: ['notebook', activeNotebookId] });
-      }
-      void queryClient.invalidateQueries({ queryKey: ['usage'] });
-      pushToast(
-        force ? '已完成当前本向量索引全量重建' : '已完成当前本向量索引同步',
-        'success',
-        `模型 ${res.model_id} · 已索引 ${res.embedded_units}/${res.total_units} 单元（新增 ${res.newly_embedded} 条）`
-      );
-    },
-    onError: (err: Error) => pushToast('向量索引同步失败', 'error', err.message),
-  });
-
-  const embStatus = treeStatusQuery.data?.embedding_status;
   if (configuredProviders.length === 0) {
     return (
       <div
@@ -84,10 +50,16 @@ export function ModelSlotsTab({
     );
   }
 
+  const visibleSlots = SLOT_META.filter((m) => VISIBLE_SLOT_KEYS.has(m.key));
+  const chatProvider = configuredProviders.find((p) => p.id === slots.chat?.provider_id);
+  const chatFallbackLabel =
+    chatProvider && slots.chat?.model
+      ? `${t('aiSettings.followChatDefault')}（${slots.chat.model}）`
+      : t('aiSettings.followChatDefault');
+
   return (
     <div className="space-y-3" data-testid="model-slots-tab">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-secondary-foreground">{t('aiSettings.slotsHint')}</p>
+      <div className="flex items-center justify-end">
         <Button size="xs" disabled={!dirty || saving} onClick={onSaveSlots}>
           {saving ? (
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -98,27 +70,27 @@ export function ModelSlotsTab({
         </Button>
       </div>
 
-      {SLOT_META.map((slotMeta) => {
+      {visibleSlots.map((slotMeta) => {
+        const isFollowable = slotMeta.key === 'reasoning' || slotMeta.key === 'vision';
         const slotTitle =
           slotMeta.key === 'chat'
             ? t('aiSettings.slotChatTitle')
             : slotMeta.key === 'reasoning'
               ? t('aiSettings.slotReasoningTitle')
-              : slotMeta.key === 'vision'
-                ? t('aiSettings.slotVisionTitle')
-                : t('aiSettings.slotEmbeddingTitle');
+              : t('aiSettings.slotVisionTitle');
         const slotDesc =
           slotMeta.key === 'chat'
             ? t('aiSettings.slotChatDesc')
             : slotMeta.key === 'reasoning'
               ? t('aiSettings.slotReasoningDesc')
-              : slotMeta.key === 'vision'
-                ? t('aiSettings.slotVisionDesc')
-                : t('aiSettings.slotEmbeddingDesc');
+              : t('aiSettings.slotVisionDesc');
+
         const current = slots[slotMeta.key];
         const activeProvider = configuredProviders.find((p) => p.id === current?.provider_id);
         const availableModels = activeProvider?.models || [];
-        const hasMissingProvider = Boolean(current?.provider_id) && !activeProvider;
+        // Only warn on primary Chat slot if its bound provider was removed; Reasoning/Vision gracefully fall back to Chat
+        const hasMissingProvider =
+          slotMeta.key === 'chat' && Boolean(current?.provider_id) && !activeProvider;
         const hasStaleModel =
           Boolean(current?.model) &&
           Boolean(activeProvider) &&
@@ -127,6 +99,7 @@ export function ModelSlotsTab({
         return (
           <div
             key={slotMeta.key}
+            data-testid={`slot-card-${slotMeta.key}`}
             className="rounded-lg border border-border bg-canvas/50 p-3.5"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -134,7 +107,7 @@ export function ModelSlotsTab({
                 <div className="text-xs font-semibold text-foreground">{slotTitle}</div>
                 <div className="text-[12px] text-muted-foreground">{slotDesc}</div>
               </div>
-              {slotMeta.optional && <Badge variant="neutral">{t('aiSettings.optional')}</Badge>}
+              {isFollowable && <Badge variant="neutral">{t('aiSettings.optional')}</Badge>}
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -153,23 +126,17 @@ export function ModelSlotsTab({
                       return;
                     }
                     const picked = configuredProviders.find((x) => x.id === pid);
-                    const defaultModel =
-                      slotMeta.key === 'embedding'
-                        ? picked?.models.find(isLikelyEmbeddingModel) || picked?.models[0] || ''
-                        : picked?.models[0] || '';
                     onChangeSlots({
                       ...slots,
                       [slotMeta.key]: {
                         provider_id: pid,
-                        model: defaultModel,
+                        model: picked?.models[0] || '',
                       },
                     });
                   }}
                 >
                   <option value="">
-                    {slotMeta.optional
-                      ? t('aiSettings.disabledNull')
-                      : t('aiSettings.selectConfiguredModel')}
+                    {isFollowable ? chatFallbackLabel : t('aiSettings.selectConfiguredModel')}
                   </option>
                   {configuredProviders.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -191,7 +158,7 @@ export function ModelSlotsTab({
                 <select
                   aria-label={`${slotMeta.title} 模型`}
                   disabled={!activeProvider}
-                  className="h-8 w-full rounded-md border border-border bg-elevated px-2.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  className="h-8 w-full rounded-md border border-border bg-elevated px-2.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
                   value={activeProvider ? current?.model || '' : ''}
                   onChange={(e) => {
                     if (!activeProvider || !current) return;
@@ -201,7 +168,11 @@ export function ModelSlotsTab({
                     });
                   }}
                 >
-                  {!activeProvider && <option value="">{t('aiSettings.disabledLabel')}</option>}
+                  {!activeProvider && (
+                    <option value="">
+                      {isFollowable ? chatFallbackLabel : t('aiSettings.disabledLabel')}
+                    </option>
+                  )}
                   {activeProvider && availableModels.length === 0 && !current?.model && (
                     <option value="">请先在「已建模型」编辑并启用模型</option>
                   )}
@@ -216,73 +187,6 @@ export function ModelSlotsTab({
                 </select>
               </div>
             </div>
-
-            {/* Embedding Slot Inline Telemetry & Manual Sync Control */}
-            {slotMeta.key === 'embedding' && activeProvider && (
-              <div
-                data-testid="embedding-slot-panel"
-                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-elevated/80 px-2.5 py-2 text-[12px]"
-              >
-                <div className="flex flex-wrap items-center gap-1.5 text-secondary-foreground min-w-0">
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-grounding-zeroloss" aria-hidden="true" />
-                  {dirty ? (
-                    <span>请先点击右上角「保存槽位路由」以激活向量索引同步</span>
-                  ) : activeNotebookId && embStatus?.enabled ? (
-                    <span className="tabular-nums">
-                      混合语义召回已启用 · 当前本已向量化{' '}
-                      <strong className="font-mono text-foreground">
-                        {embStatus.embedded_units}/{embStatus.total_units}
-                      </strong>{' '}
-                      单元 ({Math.round(embStatus.coverage * 100)}%)
-                    </span>
-                  ) : activeNotebookId ? (
-                    <span>向量槽位已就绪，超窗口检索将自动启用混合语义召回</span>
-                  ) : (
-                    <span>向量槽位已就绪（进入任意 Notebook 后可在此一键补建/重建向量索引）</span>
-                  )}
-                </div>
-
-                {activeNotebookId && !dirty && savedEmbeddingSlot?.provider_id && (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      data-testid="slots-sync-embeddings-btn"
-                      disabled={syncMutation.isPending}
-                      onClick={() => syncMutation.mutate(false)}
-                    >
-                      {syncMutation.isPending ? (
-                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Database className="h-3 w-3" aria-hidden="true" />
-                      )}
-                      补建索引
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      data-testid="slots-rebuild-embeddings-btn"
-                      disabled={syncMutation.isPending}
-                      onClick={() => syncMutation.mutate(true)}
-                      title="强制重建当前本全部文档向量"
-                    >
-                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                      重建
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {slotMeta.key === 'embedding' &&
-              activeProvider &&
-              availableModels.length > 0 &&
-              !availableModels.some(isLikelyEmbeddingModel) && (
-                <p className="mt-1.5 text-[12px] text-muted-foreground">
-                  提示：当前配置尚未勾选专门的向量模型，可返回「已建模型」→ 编辑中勾选或手动添加（如{' '}
-                  <code>text-embedding-3-small</code> / <code>BAAI/bge-m3</code>）。
-                </p>
-              )}
           </div>
         );
       })}

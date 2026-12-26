@@ -14,6 +14,7 @@ import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useWorkbenchStore } from '@/stores/useWorkbenchStore';
 import { useToastStore } from '@/components/ui/toast';
 import { APP_DISPLAY_VERSION } from '@/lib/appVersion';
+const APP_VERSION = APP_DISPLAY_VERSION.replace(/^v/i, '');
 import { HomeHeader } from '@/views/HomeHub/HomeHeader';
 import { WorkbenchTopBar } from '@/views/Workbench/WorkbenchTopBar';
 import { UpdateRollbackModal } from '@/components/UpdateRollbackModal';
@@ -26,23 +27,23 @@ function makeQueryClient() {
 }
 
 const SAMPLE_RELEASE: ReleaseUpdateInfo = {
-  version: '1.1.0',
-  tagName: 'v1.1.0',
-  name: 'NotebookAssistant v1.1.0',
+  version: '9.9.0',
+  tagName: 'v9.9.0',
+  name: 'NotebookAssistant v9.9.0',
   notes: '1. 独立安装包\n2. 支持 5 版本一键回退',
   publishedAt: '2026-12-25T08:00:00Z',
-  htmlUrl: 'https://github.com/Chrisleaves/NotebookAssistant/releases/tag/v1.1.0',
-  assetName: 'NotebookAssistant_1.1.0_x64-setup.exe',
+  htmlUrl: 'https://github.com/Chrisleaves/NotebookAssistant/releases/tag/v9.9.0',
+  assetName: 'NotebookAssistant_9.9.0_x64-setup.exe',
   assetUrl:
-    'https://github.com/Chrisleaves/NotebookAssistant/releases/download/v1.1.0/NotebookAssistant_1.1.0_x64-setup.exe',
+    'https://github.com/Chrisleaves/NotebookAssistant/releases/download/v9.9.0/NotebookAssistant_9.9.0_x64-setup.exe',
   assetSizeBytes: 58 * 1024 * 1024,
   sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
 };
 
 const SAMPLE_CACHED: CachedUpdateEntry[] = [
   {
-    version: '0.1.1',
-    filename: 'NotebookAssistant_0.1.1_x64-setup.exe',
+    version: APP_VERSION,
+    filename: `NotebookAssistant_${APP_VERSION}_x64-setup.exe`,
     size_bytes: 54 * 1024 * 1024,
     downloaded_at: '2026-12-24T12:00:00Z',
     sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -248,7 +249,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
       expect(readyEl).toHaveAttribute('data-update-state', 'ready');
       expect(readyEl).toHaveTextContent('更新并重启');
     });
-    expect(screen.getByText('v1.1.0 已下载完成')).toBeInTheDocument();
+    expect(screen.getByText('v9.9.0 已下载完成')).toBeInTheDocument();
 
     // Verify WorkbenchTopBar also displays the exact synced "更新并重启" capsule
     unmount();
@@ -307,11 +308,11 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     const modal = await screen.findByTestId('update-rollback-modal');
     expect(within(modal).getByTestId('update-dirty-confirm-banner')).toBeInTheDocument();
 
-    // Cached list shows downloaded v1.0.0 + current v0.1.1 + older v0.1.0 (with 回退并重启 button)
+    // Cached list shows downloaded v9.9.0 + current + older v0.1.0 (with 回退并重启 button)
     expect(within(modal).getByText('本地更新缓存')).toBeInTheDocument();
     expect(modal).not.toHaveTextContent('最多保留 5 个版本');
-    expect(within(modal).getByTestId('cached-update-row-1.1.0')).toBeInTheDocument();
-    expect(within(modal).getByTestId('cached-update-row-0.1.1')).toHaveTextContent('当前');
+    expect(within(modal).getByTestId('cached-update-row-9.9.0')).toBeInTheDocument();
+    expect(within(modal).getByTestId(`cached-update-row-${APP_VERSION}`)).toHaveTextContent('当前');
     expect(within(modal).getByTestId('rollback-apply-0.1.0')).toHaveTextContent('回退并重启');
 
     // Expand optional mirror prefix and verify persistence
@@ -325,7 +326,7 @@ describe('v0.1.1 In-App Update UI, Solid BrandVersionMenu & 5-Version Rollback',
     // Force restart through dirty banner triggers applying toast
     fireEvent.click(within(modal).getByTestId('update-dirty-force-restart-btn'));
     await waitFor(() => {
-      expect(screen.getByText('正在退出并切换至 v1.1.0...')).toBeInTheDocument();
+      expect(screen.getByText('正在退出并切换至 v9.9.0...')).toBeInTheDocument();
     });
   });
 });

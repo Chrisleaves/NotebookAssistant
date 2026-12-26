@@ -418,8 +418,8 @@ describe('v0.0.6 UX Fixes, Apple × Ink Motion & Performance', () => {
 
     // No scanned-page yellow warning banner even on doc_scanned_pdf
     expect(screen.queryByText(/扫描图像页/)).not.toBeInTheDocument();
-    // Default Fit-Width is active
-    expect(screen.getByTestId('pdf-fit-width-btn')).toHaveAttribute('aria-pressed', 'true');
+    // Default Fit-Width is active (Free Operation Mode starts off)
+    expect(screen.getByTestId('pdf-free-mode-btn')).toHaveAttribute('aria-pressed', 'false');
     // Concise outline button replaces noisy "锚点目录"
     expect(screen.getByTestId('pdf-outline-toggle')).toHaveTextContent('页码/章节目录');
     expect(screen.queryByText(/锚点目录/)).not.toBeInTheDocument();

@@ -26,6 +26,7 @@ import {
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { StudioKindIcon } from '@/components/StudioKindIcon';
+import { MathText } from '@/components/MathText';
 import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -519,7 +520,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
 
                   {/* Question Stem */}
                   <p className="text-[1.12rem] font-semibold leading-relaxed text-foreground">
-                    {item.front}
+                    <MathText text={item.front} />
                   </p>
 
                   {/* Answer Controls */}
@@ -602,7 +603,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                               {optKey}
                             </span>
                             <span className="min-w-0 flex-1">
-                              {opt.replace(/^[A-Fa-f][.、．:：\s]+/, '')}
+                              <MathText text={opt.replace(/^[A-Fa-f][.、．:：\s]+/, '')} />
                             </span>
                           </button>
                         );
@@ -620,7 +621,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                         {t('studio.quizExplanation')}
                       </div>
                       <p className="text-[1rem] leading-[1.85] text-foreground">
-                        {item.back}
+                        <MathText text={item.back} />
                       </p>
                       {item.citations.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -777,11 +778,11 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
 
                       <div className="my-auto flex flex-col items-center justify-center px-3 text-center space-y-3">
                         <h2 className="text-[1.45rem] sm:text-[1.6rem] font-bold leading-snug tracking-tight text-foreground">
-                          {currentCard.title}
+                          <MathText text={currentCard.title} />
                         </h2>
                         {currentCard.front && currentCard.front !== currentCard.title && (
                           <p className="max-w-lg text-[0.98rem] leading-relaxed text-secondary-foreground">
-                            {currentCard.front}
+                            <MathText text={currentCard.front} />
                           </p>
                         )}
                       </div>
@@ -806,7 +807,7 @@ export function CardsWall({ notebookId, tabId, artifactId, relPath }: CardsWallP
                       </div>
 
                       <div className="my-4 min-h-0 flex-1 overflow-y-auto pr-1 text-[1.04rem] leading-[1.85] text-foreground">
-                        {currentCard.back}
+                        <MathText text={currentCard.back} />
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/75 pt-3.5">

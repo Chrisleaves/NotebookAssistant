@@ -69,15 +69,20 @@ jobs:
           name: windows-nsis-installer
           path: ${{ steps.hash.outputs.exe_path }}
 
+      - name: Generate Release Notes from releaseNotes.ts
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          node scripts/render_release_body.mjs `
+            --tag "${{ github.ref_name }}" `
+            --exe-name "${{ steps.hash.outputs.exe_name }}" `
+            --sha256 "${{ steps.hash.outputs.sha256 }}" `
+            --output release_notes.md
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.hash.outputs.exe_path }}
-          generate_release_notes: true
-          body: |
-            ### Windows 独立安装包（免 Python / 免 Rust 环境）
-            - 下载 `${{ steps.hash.outputs.exe_name }}` 双击安装，支持自定义安装目录、可选桌面快捷方式与内置卸载程序（`uninstall.exe`）。
-            - 支持应用内静默下载更新与最近 5 个历史版本一键回退。
-
-            `SHA256: ${{ steps.hash.outputs.sha256 }}`
+          generate_release_notes: false
+          body_path: release_notes.md

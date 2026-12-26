@@ -29,6 +29,7 @@ import {
   StudioCitationChip,
 } from '@/views/Workbench/CenterCanvasPane/StudioCanvas/StudioCitationChip';
 import { StudioKindIcon } from '@/components/StudioKindIcon';
+import { MathText } from '@/components/MathText';
 import { useI18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -96,14 +97,14 @@ function findAncestorBranchIds(root: MindmapNode, targetId: string): string[] | 
 }
 
 function estimateNodeSize(node: MindmapNode, depth: number): { width: number; height: number } {
-  const baseWidth = depth === 0 ? 228 : depth === 1 ? 220 : 244;
+  const baseWidth = depth === 0 ? 252 : depth === 1 ? 256 : 276;
   const charsPerLine = depth === 0 ? 12 : 14;
   const charLines = Math.max(1, Math.ceil(node.label.length / charsPerLine));
   const citeCount = Math.min(2, node.citations.length);
   const citeRows = citeCount > 0 ? citeCount : 0;
   const height = Math.max(
-    depth === 0 ? 60 : 50,
-    charLines * 22 + citeRows * 28 + (citeRows > 0 ? 24 : 20)
+    depth === 0 ? 64 : 56,
+    charLines * 25 + citeRows * 24 + (citeRows > 0 ? 24 : 22)
   );
   return { width: baseWidth, height };
 }
@@ -289,12 +290,21 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     detailQuery.data?.id ||
     (resolvedId.startsWith('draft_') ? undefined : resolvedId);
 
-  const initKey = mindmap?.root && !isStreaming ? `${activeArtifactId || tabId}:${mindmap.title || ''}` : null;
+  const initKey =
+    mindmap?.root && !isStreaming ? `${activeArtifactId || tabId}:${mindmap.title || ''}` : null;
 
-  // Derive immediate all-collapsed map on the very first frame of a new mindmap so layout never flashes expanded
+  // Check if this mindmap already has persisted expand/zoom/pan state across tab switches
+  const savedViewState = initKey
+    ? useStudioStore.getState().mindmapViewStates[initKey] ?? null
+    : null;
+
+  // Derive immediate collapsed map on first frame: restore saved state if present, otherwise collapse all
   const effectiveCollapsedMap = useMemo(() => {
     if (!mindmap?.root) return collapsedMap;
     if (initKey && initializedKey !== initKey) {
+      if (savedViewState) {
+        return savedViewState.collapsedMap;
+      }
       const allCollapsed: Record<string, boolean> = {};
       for (const id of collectBranchIds(mindmap.root)) {
         allCollapsed[id] = true;
@@ -302,12 +312,23 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
       return allCollapsed;
     }
     return collapsedMap;
-  }, [mindmap?.root, initKey, initializedKey, collapsedMap]);
+  }, [mindmap?.root, initKey, initializedKey, collapsedMap, savedViewState]);
 
-  // Commit initial all-collapsed state once per mindmap artifact
+  // Restore persisted state when returning from another tab, or commit initial all-collapsed state once
   useEffect(() => {
     if (!mindmap?.root || !initKey) return;
     if (initializedKey === initKey) return;
+    const persisted = useStudioStore.getState().mindmapViewStates[initKey];
+    if (persisted) {
+      setCollapsedMap(persisted.collapsedMap);
+      setZoom(persisted.zoom);
+      setPan(persisted.pan);
+      setSelectedNodeId(persisted.selectedNodeId);
+      autoFittedKeyRef.current = initKey;
+      pendingAutoFitRef.current = false;
+      setInitializedKey(initKey);
+      return;
+    }
     const allCollapsed: Record<string, boolean> = {};
     for (const id of collectBranchIds(mindmap.root)) {
       allCollapsed[id] = true;
@@ -315,6 +336,17 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
     setCollapsedMap(allCollapsed);
     setInitializedKey(initKey);
   }, [mindmap?.root, initKey, initializedKey]);
+
+  // Continuously persist expand/collapse, zoom, pan and selection so tab switches never reset the mindmap
+  useEffect(() => {
+    if (!initKey || initializedKey !== initKey) return;
+    useStudioStore.getState().saveMindmapViewState(initKey, {
+      collapsedMap,
+      zoom,
+      pan,
+      selectedNodeId,
+    });
+  }, [initKey, initializedKey, collapsedMap, zoom, pan, selectedNodeId]);
 
   // Direct mouse-wheel zoom anchored smoothly around the cursor pointer (no Ctrl required)
   useEffect(() => {
@@ -848,19 +880,19 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                   >
                     <div
                       className={cn(
-                        'leading-snug',
+                        'leading-snug tracking-tight',
                         depth === 0
-                          ? 'text-[14px] font-bold'
+                          ? 'text-[16px] font-bold'
                           : depth === 1
-                            ? 'text-[13.5px] font-semibold'
-                            : 'text-[13px] font-medium'
+                            ? 'text-[15.5px] font-bold'
+                            : 'text-[15px] font-semibold'
                       )}
                     >
-                      {node.label}
+                      <MathText text={node.label} />
                     </div>
 
                     {node.citations.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
+                      <div className="mt-2 flex flex-wrap gap-1">
                         {node.citations.slice(0, 2).map((c, ci) => (
                           <StudioCitationChip
                             key={`${node.id}-c-${ci}`}
@@ -868,8 +900,8 @@ export function MindmapView({ notebookId, tabId, artifactId, relPath }: MindmapV
                             compact
                             className={
                               depth === 0
-                                ? 'border-white/30 bg-white/15 text-white hover:bg-white/25'
-                                : undefined
+                                ? 'border-white/25 bg-white/12 px-1.5 py-0 text-[10.5px] text-white/90 hover:bg-white/22'
+                                : 'border-border/70 bg-canvas/70 px-1.5 py-0 text-[10.5px] font-normal text-muted-foreground opacity-80 hover:border-accent/45 hover:text-accent hover:opacity-100'
                             }
                           />
                         ))}

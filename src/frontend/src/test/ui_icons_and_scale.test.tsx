@@ -622,24 +622,26 @@ describe('3D Vector FileTypeBadgeIcon, 3-Tier Font Scale & Bundled Engine Badge'
     expect(within(modal).queryByText(/挂载本地已有文件夹/)).not.toBeInTheDocument();
     expect(within(modal).queryByText(/封面色条/)).not.toBeInTheDocument();
 
-    // All 5 scenic presets + custom upload button are available
+    // All 5 scenic presets + custom upload button are available with distinct country captions
     expect(NOTEBOOK_COVERS).toHaveLength(5);
     for (const preset of NOTEBOOK_COVERS) {
-      expect(within(modal).getByTestId(`cover-preset-${preset.id}`)).toBeInTheDocument();
+      const btn = within(modal).getByTestId(`cover-preset-${preset.id}`);
+      expect(btn).toBeInTheDocument();
+      expect(btn).toHaveTextContent(preset.name);
     }
     expect(within(modal).getByTestId('cover-custom-upload-btn')).toBeInTheDocument();
 
-    // Pick 3rd preset (bamboo-stream), enter title, and submit
-    fireEvent.click(within(modal).getByTestId('cover-preset-bamboo-stream'));
+    // Pick 3rd preset (japan-fuji), enter title, and submit
+    fireEvent.click(within(modal).getByTestId('cover-preset-japan-fuji'));
     fireEvent.change(within(modal).getByLabelText(/笔记本标题/), {
-      target: { value: '竹影研究笔记' },
+      target: { value: '富士山研究笔记' },
     });
     fireEvent.click(within(modal).getByRole('button', { name: '创建并进入' }));
 
     expect(onCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: '竹影研究笔记',
-        cover_image: '/covers/bamboo-stream.jpg',
+        title: '富士山研究笔记',
+        cover_image: '/covers/japan-fuji.jpg',
         mount_path: null,
       })
     );

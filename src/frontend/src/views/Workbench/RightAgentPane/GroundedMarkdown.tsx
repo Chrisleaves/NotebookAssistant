@@ -1,10 +1,16 @@
 import React, { useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import type { CitationObject } from '@/api/types';
+import { normalizeLatexDelimiters } from '@/lib/math';
 import { CitationPopover } from '@/views/Workbench/RightAgentPane/CitationPopover';
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS: Parameters<typeof ReactMarkdown>[0]['rehypePlugins'] = [
+  [rehypeKatex, { throwOnError: false, strict: false }],
+];
 
 interface GroundedMarkdownProps {
   content: string;
@@ -44,11 +50,18 @@ function injectCitations(
     ));
   }
 
-  if (React.isValidElement<{ children?: React.ReactNode }>(node) && node.props.children) {
-    return React.cloneElement(node, {
-      ...node.props,
-      children: injectCitations(node.props.children, citationByIndex),
-    });
+  if (React.isValidElement<{ children?: React.ReactNode; className?: string }>(node)) {
+    // Never walk into KaTeX math trees so mathematical brackets like [1] stay untouched
+    const cls = typeof node.props.className === 'string' ? node.props.className : '';
+    if (cls.includes('katex')) {
+      return node;
+    }
+    if (node.props.children) {
+      return React.cloneElement(node, {
+        ...node.props,
+        children: injectCitations(node.props.children, citationByIndex),
+      });
+    }
   }
 
   return node;
@@ -58,6 +71,8 @@ export const GroundedMarkdown = React.memo(function GroundedMarkdown({
   content,
   citations,
 }: GroundedMarkdownProps) {
+  const normalizedContent = useMemo(() => normalizeLatexDelimiters(content), [content]);
+
   const citationByIndex = useMemo(() => {
     const map = new Map<number, CitationObject>();
     for (const c of citations) {
@@ -80,8 +95,12 @@ export const GroundedMarkdown = React.memo(function GroundedMarkdown({
 
   return (
     <div className="nb-prose text-[0.885rem] leading-[1.68]">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
-        {content}
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={components}
+      >
+        {normalizedContent}
       </ReactMarkdown>
     </div>
   );

@@ -40,6 +40,11 @@ const ModelSettingsModal = lazy(() =>
     default: m.ModelSettingsModal,
   }))
 );
+const UsageModal = lazy(() =>
+  import('@/components/UsageModal').then((m) => ({
+    default: m.UsageModal,
+  }))
+);
 const UpdateRollbackModal = lazy(() =>
   import('@/components/UpdateRollbackModal').then((m) => ({
     default: m.UpdateRollbackModal,
@@ -83,6 +88,7 @@ function AppShell() {
     language,
     appSettingsOpen,
     modelSettingsOpen,
+    usageModalOpen,
     onboardingGuideOpen,
     releaseNotesOpen,
     whatsNewCardOpen,
@@ -96,6 +102,7 @@ function AppShell() {
       language: s.language,
       appSettingsOpen: s.appSettingsOpen,
       modelSettingsOpen: s.modelSettingsOpen,
+      usageModalOpen: s.usageModalOpen,
       onboardingGuideOpen: s.onboardingGuideOpen,
       releaseNotesOpen: s.releaseNotesOpen,
       whatsNewCardOpen: s.whatsNewCardOpen,
@@ -343,6 +350,11 @@ function AppShell() {
       {modelSettingsOpen && (
         <Suspense fallback={null}>
           <ModelSettingsModal />
+        </Suspense>
+      )}
+      {usageModalOpen && (
+        <Suspense fallback={null}>
+          <UsageModal />
         </Suspense>
       )}
       {updateModalOpen && (

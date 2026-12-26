@@ -120,6 +120,14 @@ async def test_provider(
     return ok(result, request_id=get_request_id(request))
 
 
+def _is_studio_task_type(task_type: str) -> bool:
+    lower = (task_type or "").strip().lower()
+    return (
+        lower.startswith("studio")
+        or lower in {"cards", "concept", "flashcard", "compare", "quiz", "mindmap", "report", "deck"}
+    )
+
+
 @router.get("/usage/summary")
 def usage_summary(
     request: Request,
@@ -127,12 +135,35 @@ def usage_summary(
     days: int = Query(default=30, ge=1, le=3650),
     container: AppContainer = Depends(get_container),
 ):
-    since_dt = datetime.now(timezone.utc) - timedelta(days=days)
+    now_utc = datetime.now(timezone.utc)
+    since_dt = now_utc - timedelta(days=days)
     since_iso = since_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
     by_provider_map: dict[str, dict[str, Any]] = {}
+    daily_map: dict[str, dict[str, Any]] = {}
+
+    # Pre-seed contiguous date buckets for clean bar-chart display (up to 90 days)
+    span = min(days, 90)
+    for offset in range(span - 1, -1, -1):
+        day_str = (now_utc - timedelta(days=offset)).strftime("%Y-%m-%d")
+        daily_map[day_str] = {
+            "date": day_str,
+            "chat_prompt_tokens": 0,
+            "chat_completion_tokens": 0,
+            "chat_tokens": 0,
+            "studio_prompt_tokens": 0,
+            "studio_completion_tokens": 0,
+            "studio_tokens": 0,
+            "total_tokens": 0,
+        }
+
+    chat_prompt_total = 0
+    chat_completion_total = 0
+    studio_prompt_total = 0
+    studio_completion_total = 0
 
     def _merge_usage(db: NotebookDB) -> None:
+        nonlocal chat_prompt_total, chat_completion_total, studio_prompt_total, studio_completion_total
         for row in db.query_usage_since(since_iso):
             pid = row["provider_id"]
             if pid not in by_provider_map:
@@ -148,6 +179,41 @@ def usage_summary(
                 by_provider_map[pid]["estimated_cost_usd"] + row["estimated_cost_usd"], 6
             )
 
+        for drow in db.query_usage_daily_since(since_iso):
+            day_str = drow["day"]
+            if not day_str:
+                continue
+            bucket = daily_map.get(day_str)
+            if bucket is None:
+                bucket = {
+                    "date": day_str,
+                    "chat_prompt_tokens": 0,
+                    "chat_completion_tokens": 0,
+                    "chat_tokens": 0,
+                    "studio_prompt_tokens": 0,
+                    "studio_completion_tokens": 0,
+                    "studio_tokens": 0,
+                    "total_tokens": 0,
+                }
+                daily_map[day_str] = bucket
+
+            pt = int(drow["prompt_tokens"] or 0)
+            ct = int(drow["completion_tokens"] or 0)
+            tot = pt + ct
+            if _is_studio_task_type(drow["task_type"]):
+                bucket["studio_prompt_tokens"] += pt
+                bucket["studio_completion_tokens"] += ct
+                bucket["studio_tokens"] += tot
+                studio_prompt_total += pt
+                studio_completion_total += ct
+            else:
+                bucket["chat_prompt_tokens"] += pt
+                bucket["chat_completion_tokens"] += ct
+                bucket["chat_tokens"] += tot
+                chat_prompt_total += pt
+                chat_completion_total += ct
+            bucket["total_tokens"] += tot
+
     if notebook_id:
         _, _, db = container.workspace.get_notebook_db(notebook_id)
         _merge_usage(db)
@@ -161,6 +227,7 @@ def usage_summary(
                     _merge_usage(db)
 
     by_provider = sorted(by_provider_map.values(), key=lambda x: x["provider_id"])
+    daily = [daily_map[k] for k in sorted(daily_map.keys())]
     total_prompt = sum(x["prompt_tokens"] for x in by_provider)
     total_completion = sum(x["completion_tokens"] for x in by_provider)
     total_cost = round(sum(x["estimated_cost_usd"] for x in by_provider), 6)
@@ -170,7 +237,14 @@ def usage_summary(
             "total_prompt_tokens": total_prompt,
             "total_completion_tokens": total_completion,
             "estimated_cost_usd": total_cost,
+            "chat_prompt_tokens": chat_prompt_total,
+            "chat_completion_tokens": chat_completion_total,
+            "chat_tokens": chat_prompt_total + chat_completion_total,
+            "studio_prompt_tokens": studio_prompt_total,
+            "studio_completion_tokens": studio_completion_total,
+            "studio_tokens": studio_prompt_total + studio_completion_total,
             "by_provider": by_provider,
+            "daily": daily,
         },
         request_id=get_request_id(request),
     )

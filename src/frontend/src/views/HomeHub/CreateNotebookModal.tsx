@@ -147,8 +147,8 @@ export function CreateNotebookModal({
               className={cn(
                 'pointer-events-none absolute inset-0 bg-gradient-to-b',
                 isCustomCover
-                  ? 'from-white/48 via-white/60 to-white/85 dark:from-[#162027]/55 dark:via-[#1B2831]/72 dark:to-[#1C2831]/92'
-                  : 'from-white/18 via-white/32 to-white/74 dark:from-[#162027]/45 dark:via-[#1B2831]/62 dark:to-[#1C2831]/88'
+                  ? 'from-white/52 via-white/64 to-white/88 dark:from-[#161a1f]/58 dark:via-[#161a1f]/74 dark:to-[#161a1f]/92'
+                  : 'from-white/40 via-white/56 to-white/86 dark:from-[#161a1f]/52 dark:via-[#161a1f]/68 dark:to-[#161a1f]/90'
               )}
             />
             <div className="relative z-10 flex items-center gap-3">
@@ -159,7 +159,7 @@ export function CreateNotebookModal({
                 <div className="truncate text-[1.02rem] font-bold text-foreground drop-shadow-[0_1px_3px_rgba(255,255,255,0.85)] dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.45)]">
                   {title.trim() || t('nbModal.untitled')}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-secondary-foreground/90">
+                <div className="mt-0.5 text-[11.5px] font-medium text-foreground/75 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)] dark:text-secondary-foreground dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
                   {t('nbModal.coverPreviewSub')}
                 </div>
               </div>
@@ -265,16 +265,16 @@ export function CreateNotebookModal({
                     />
                     <div
                       aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-white/75 via-white/15 to-transparent dark:from-[#162027]/75 dark:via-[#162027]/20"
+                      className="absolute inset-0 bg-gradient-to-t from-white/88 via-white/32 to-transparent dark:from-[#161a1f]/88 dark:via-[#161a1f]/32"
                     />
-                    <span className="absolute bottom-1 left-2 text-[11px] font-medium text-foreground">
-                      {preset.id === 'misty-sea'
+                    <span className="absolute bottom-1 left-2 text-[11px] font-semibold text-foreground drop-shadow-[0_1px_2px_rgba(255,255,255,0.8)] dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+                      {preset.id === 'china-guilin'
                         ? t('nbModal.coverMistySea')
-                        : preset.id === 'snowy-pines'
+                        : preset.id === 'usa-yosemite'
                           ? t('nbModal.coverSnowyPines')
-                          : preset.id === 'bamboo-stream'
+                          : preset.id === 'japan-fuji'
                             ? t('nbModal.coverBambooStream')
-                            : preset.id === 'cloud-lake'
+                            : preset.id === 'switzerland-alps'
                               ? t('nbModal.coverCloudLake')
                               : t('nbModal.coverDawnMeadow')}
                     </span>

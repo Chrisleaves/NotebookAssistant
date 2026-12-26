@@ -1,6 +1,7 @@
 import { memo, type CSSProperties } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   ChevronDown,
   Moon,
   PanelLeft,
@@ -41,7 +42,7 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
 }: WorkbenchTopBarProps) {
   const { t } = useI18n();
   const theme = useAppStore((s) => s.theme);
-  const { goHome, openNotebook, setTheme, openAppSettings, openModelSettings } =
+  const { goHome, openNotebook, setTheme, openAppSettings, openModelSettings, openUsageModal } =
     useAppStore.getState();
   const { leftCollapsed, rightCollapsed } = useWorkbenchStore(
     useShallow((s) => ({
@@ -200,9 +201,22 @@ export const WorkbenchTopBar = memo(function WorkbenchTopBar({
         />
       </div>
 
-      {/* Right: Update Capsule (when available/downloading/ready) | AI设置(图标+文字) | Right-Pane Toggle | Desktop Window Controls */}
+      {/* Right: Update Capsule (when available/downloading/ready) | 用量 | AI设置(图标+文字) | Right-Pane Toggle | Desktop Window Controls */}
       <div className="flex items-center gap-1 shrink-0" data-tauri-drag-region>
         <UpdateCapsule />
+
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="topbar-usage-btn"
+          onClick={() => openUsageModal()}
+          aria-label={t('nav.usage')}
+          title={t('nav.usage')}
+          className="h-8 gap-1.5 px-2 text-[0.86rem] font-medium text-secondary-foreground hover:text-foreground"
+        >
+          <BarChart3 className="h-4 w-4" strokeWidth={1.7} aria-hidden="true" />
+          <span className="whitespace-nowrap">{t('nav.usage')}</span>
+        </Button>
 
         <Button
           variant="ghost"

@@ -2070,11 +2070,41 @@ export const mockAdapter = {
     const estimated_cost_usd = Number(
       by_provider.reduce((s, r) => s + r.estimated_cost_usd, 0).toFixed(4)
     );
+    const grand = total_prompt_tokens + total_completion_tokens;
+    const chat_tokens = Math.round(grand * 0.68);
+    const studio_tokens = Math.max(0, grand - chat_tokens);
+    const span = Math.min(days, 30);
+    const now = new Date();
+    const weights = [0.75, 1.15, 0.55, 1.45, 0.9, 1.3, 1.1];
+    const daily = Array.from({ length: span }, (_, idx) => {
+      const d = new Date(now.getTime() - (span - 1 - idx) * 86_400_000);
+      const date = d.toISOString().slice(0, 10);
+      const w = weights[idx % weights.length];
+      const dayChat = Math.round((chat_tokens / span) * w);
+      const dayStudio = Math.round((studio_tokens / span) * (idx % 2 === 0 ? 1.25 : 0.75));
+      return {
+        date,
+        chat_prompt_tokens: Math.round(dayChat * 0.78),
+        chat_completion_tokens: Math.round(dayChat * 0.22),
+        chat_tokens: dayChat,
+        studio_prompt_tokens: Math.round(dayStudio * 0.72),
+        studio_completion_tokens: Math.round(dayStudio * 0.28),
+        studio_tokens: dayStudio,
+        total_tokens: dayChat + dayStudio,
+      };
+    });
     return {
       total_prompt_tokens,
       total_completion_tokens,
       estimated_cost_usd,
+      chat_prompt_tokens: Math.round(chat_tokens * 0.78),
+      chat_completion_tokens: Math.round(chat_tokens * 0.22),
+      chat_tokens,
+      studio_prompt_tokens: Math.round(studio_tokens * 0.72),
+      studio_completion_tokens: Math.round(studio_tokens * 0.28),
+      studio_tokens,
       by_provider,
+      daily,
     };
   },
 
